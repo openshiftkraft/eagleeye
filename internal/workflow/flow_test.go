@@ -46,7 +46,7 @@ func TestCheckFlowRefuses(t *testing.T) {
 		msg += e.Error() + "\n"
 	}
 	for _, want := range []string{
-		`reads issue, commit, mergeRequest, pipeline, job, release, tag, not "pod"`,
+		`reads issue, branch, commit, mergeRequest, pipeline, job, release, tag, not "pod"`,
 		`next[1]: no step "nowhere"`,
 		"2 transitions without when",
 		`takes ref keys pipeline, task, namespace, approvalTask, not job`,

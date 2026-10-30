@@ -34,7 +34,7 @@ var Types = map[string]Type{
 	"tekton": {Name: "tekton", Title: "Tekton", RefKeys: []string{"pipeline", "task", "namespace", "approvalTask"},
 		Objects: []string{"pipelineRun", "taskRun", "approvalTask"}, CanStart: true, HasGates: true},
 	"gitlab-ci": {Name: "gitlab-ci", Title: "GitLab", RefKeys: []string{"project", "ref", "pipeline", "job", "environment"},
-		Objects: []string{"issue", "commit", "mergeRequest", "pipeline", "job", "release", "tag"}, CanStart: true, HasGates: true},
+		Objects: []string{"issue", "branch", "commit", "mergeRequest", "pipeline", "job", "release", "tag"}, CanStart: true, HasGates: true},
 	"argocd": {Name: "argocd", Title: "Argo CD", RefKeys: []string{"application", "namespace"},
 		Objects: []string{"application"}, CanStart: true, HasGates: true, CanDeploy: true},
 	"gitops-promoter": {Name: "gitops-promoter", Title: "GitOps Promoter", RefKeys: []string{"promotionStrategy", "key", "namespace"},
