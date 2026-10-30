@@ -89,9 +89,7 @@ const StepDetails: FC<{ spec: WorkflowSpec; step: FlowStep }> = ({ spec, step })
         </>
       )}
     </Row>
-    <Row term="Repeats for">
-      <Code>{step.forEach}</Code>
-    </Row>
+    <Row term="Repeats for">{step.forEach && <Code>{step.forEach}</Code>}</Row>
     <Row term="State">
       {step.state && (
         <List isPlain>
@@ -319,13 +317,26 @@ export const WorkflowDesignerPage: FC = () => {
 
       <PageSection>
         <Grid hasGutter>
+          <GridItem lg={5}>
+            <Card isFullHeight>
+              <CardHeader>
+                <CardTitle>{step ? 'Step' : 'Workflow'}</CardTitle>
+              </CardHeader>
+              <CardBody>
+                {spec && (step ? <StepDetails spec={spec} step={step} /> : <WorkflowDetails spec={spec} />)}
+              </CardBody>
+            </Card>
+          </GridItem>
           <GridItem lg={7}>
             <Card isFullHeight>
               <CardHeader>
                 <CardTitle>YAML</CardTitle>
               </CardHeader>
               <CardBody>
-                <YAMLEditor value={yaml} onChange={(v: string) => setYaml(v ?? '')} minHeight="42vh" />
+                {/* the editor fills its container: give it a real height */}
+                <div style={{ height: 460 }}>
+                  <YAMLEditor value={yaml} onChange={(v: string) => setYaml(v ?? '')} minHeight="460px" height="460px" />
+                </div>
                 {check && (check.errors.length > 0 || check.warnings.length > 0) && (
                   <List style={{ marginTop: 12 }}>
                     {check.errors.map((e) => (
@@ -346,16 +357,6 @@ export const WorkflowDesignerPage: FC = () => {
                     ))}
                   </List>
                 )}
-              </CardBody>
-            </Card>
-          </GridItem>
-          <GridItem lg={5}>
-            <Card isFullHeight>
-              <CardHeader>
-                <CardTitle>{step ? 'Step' : 'Workflow'}</CardTitle>
-              </CardHeader>
-              <CardBody>
-                {spec && (step ? <StepDetails spec={spec} step={step} /> : <WorkflowDetails spec={spec} />)}
               </CardBody>
             </Card>
           </GridItem>
