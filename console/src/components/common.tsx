@@ -1,4 +1,13 @@
-import { Content, Label } from '@patternfly/react-core';
+import {
+  Content,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
+  ExpandableSection,
+  Label,
+} from '@patternfly/react-core';
+import { useState } from 'react';
 import type { FC, ReactNode } from 'react';
 
 import type { Link, State } from './types';
@@ -55,3 +64,56 @@ export const when = (t?: string) =>
   t
     ? new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
     : '';
+
+const seg = (s: string) => encodeURIComponent(s);
+export const runPath = (namespace: string, name: string) => `/eagleeye/runs/${seg(namespace)}/${seg(name)}`;
+export const impactPath = (namespace: string, name: string) => `/eagleeye/impact/${seg(namespace)}/${seg(name)}`;
+export const appPath = (namespace: string, name: string) => `/eagleeye/apps/${seg(namespace)}/${seg(name)}`;
+
+// Tool values in words for newcomers.
+export const ownerWord = (owner?: string) =>
+  owner === 'ao' ? 'Automation Orchestrator' : owner === 'renovate' ? 'Renovate' : undefined;
+
+export const mergeWord = (approval?: string) =>
+  approval === 'auto_approve' ? 'Automatic' : approval === 'needs_approval' ? 'A person' : undefined;
+
+export const outcomeWord = (outcome?: string) =>
+  outcome === 'pending_mr' ? 'MR opened' : outcome === 'already_current' ? 'Already current' : undefined;
+
+export const policyWord = (valid: boolean, error?: string) =>
+  valid ? 'Valid' : (REASON[error ?? ''] ?? 'Invalid policy');
+
+export const Links: FC<{ links?: Link[] }> = ({ links }) =>
+  links && links.length > 0 ? (
+    <>
+      {links.map((l, i) => (
+        <span key={l.url}>
+          {i > 0 && ' · '}
+          <Ext link={l} />
+        </span>
+      ))}
+    </>
+  ) : null;
+
+/** Identifiers, only on demand. */
+export const Details: FC<{ rows: [string, string][] }> = ({ rows }) => {
+  const [open, setOpen] = useState(false);
+  if (rows.length === 0) return null;
+  return (
+    <ExpandableSection toggleText="Details" isExpanded={open} onToggle={(_e, v) => setOpen(v)}>
+      <DescriptionList isCompact isHorizontal>
+        {rows.map(([k, v]) => (
+          <DescriptionListGroup key={k}>
+            <DescriptionListTerm>{k}</DescriptionListTerm>
+            <DescriptionListDescription>
+              <code>{v}</code>
+            </DescriptionListDescription>
+          </DescriptionListGroup>
+        ))}
+      </DescriptionList>
+    </ExpandableSection>
+  );
+};
+
+export const rowsOf = (d?: Record<string, string>, prefix = ''): [string, string][] =>
+  Object.entries(d ?? {}).map(([k, v]) => [prefix ? `${prefix} ${k}` : k, v]);

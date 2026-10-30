@@ -39,7 +39,10 @@
     "description": "Software supply chain remediation runs: trigger, impact, tickets, agents, merge requests, gates, builds and deployments.",
     "exposedModules": {
       "RunsPage": "./components/RunsPage",
-      "RunPage": "./components/RunPage"
+      "RunPage": "./components/RunPage",
+      "ImpactPage": "./components/ImpactPage",
+      "AppPage": "./components/AppPage",
+      "TicketsPage": "./components/TicketsPage"
     },
     "dependencies": {
       "@console/pluginAPI": ">=5.0.0-0 || >=4.23.0-0"

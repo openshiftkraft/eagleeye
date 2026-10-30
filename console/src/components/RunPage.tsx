@@ -6,11 +6,6 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
-  DescriptionList,
-  DescriptionListDescription,
-  DescriptionListGroup,
-  DescriptionListTerm,
-  ExpandableSection,
   Flex,
   FlexItem,
   Label,
@@ -23,12 +18,12 @@ import {
   Title,
 } from '@patternfly/react-core';
 import { DocumentTitle } from '@openshift-console/dynamic-plugin-sdk';
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import type { FC } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { fetchRun, usePolled } from './api';
-import { Ext, Muted, StateLabel, when } from './common';
+import { Details, Ext, Links, Muted, StateLabel, appPath, impactPath, mergeWord, rowsOf, when } from './common';
 import type { AppRun, State, Step } from './types';
 
 const VARIANT: Record<State, 'success' | 'info' | 'warning' | 'danger' | 'pending' | 'default'> = {
@@ -39,18 +34,6 @@ const VARIANT: Record<State, 'success' | 'info' | 'warning' | 'danger' | 'pendin
   Pending: 'pending',
   Skipped: 'default',
 };
-
-const Links: FC<{ step: Step }> = ({ step }) =>
-  step.links && step.links.length > 0 ? (
-    <Muted>
-      {step.links.map((l, i) => (
-        <span key={l.url}>
-          {i > 0 && ' · '}
-          <Ext link={l} />
-        </span>
-      ))}
-    </Muted>
-  ) : null;
 
 const StepBody: FC<{ step: Step }> = ({ step }) => (
   <Stack>
@@ -75,9 +58,13 @@ const StepBody: FC<{ step: Step }> = ({ step }) => (
         </Muted>
       </StackItem>
     ))}
-    <StackItem>
-      <Links step={step} />
-    </StackItem>
+    {step.links && step.links.length > 0 && (
+      <StackItem>
+        <Muted>
+          <Links links={step.links} />
+        </Muted>
+      </StackItem>
+    )}
   </Stack>
 );
 
@@ -98,41 +85,18 @@ const Steps: FC<{ steps: Step[]; label: string }> = ({ steps, label }) => (
   </ProgressStepper>
 );
 
-/** Identifiers of the run or app and of each step, only on demand. */
-const Details: FC<{ own?: Record<string, string>; steps: Step[] }> = ({ own, steps }) => {
-  const [open, setOpen] = useState(false);
-  const rows: [string, string][] = [
-    ...Object.entries(own ?? {}),
-    ...steps.flatMap((s) => Object.entries(s.details ?? {}).map(([k, v]) => [`${s.name} ${k}`, v] as [string, string])),
-  ];
-  if (rows.length === 0) return null;
-  return (
-    <ExpandableSection toggleText="Details" isExpanded={open} onToggle={(_e, v) => setOpen(v)}>
-      <DescriptionList isCompact isHorizontal>
-        {rows.map(([k, v]) => (
-          <DescriptionListGroup key={k}>
-            <DescriptionListTerm>{k}</DescriptionListTerm>
-            <DescriptionListDescription>
-              <code>{v}</code>
-            </DescriptionListDescription>
-          </DescriptionListGroup>
-        ))}
-      </DescriptionList>
-    </ExpandableSection>
-  );
-};
+const stepRows = (steps: Step[]) => steps.flatMap((s) => rowsOf(s.details, s.name));
 
-const mergeWord = (approval?: string) =>
-  approval === 'auto_approve' ? 'Merge: automatic' : approval === 'needs_approval' ? 'Merge: a person' : undefined;
-
-const AppCard: FC<{ ar: AppRun }> = ({ ar }) => {
+const AppCard: FC<{ ar: AppRun; namespace: string }> = ({ ar, namespace }) => {
   const merge = mergeWord(ar.policy?.approval);
   return (
     <Card isCompact>
       <CardHeader>
         <Flex alignItems={{ default: 'alignItemsCenter' }} spaceItems={{ default: 'spaceItemsSm' }}>
           <FlexItem>
-            <CardTitle>{ar.app}</CardTitle>
+            <CardTitle>
+              <Link to={appPath(namespace, ar.app)}>{ar.app}</Link>
+            </CardTitle>
           </FlexItem>
           <FlexItem>
             <StateLabel state={ar.state} reason={ar.reason} />
@@ -147,7 +111,7 @@ const AppCard: FC<{ ar: AppRun }> = ({ ar }) => {
           {merge && (
             <FlexItem>
               <Label isCompact variant="outline">
-                {merge}
+                Merge: {merge.toLowerCase()}
               </Label>
             </FlexItem>
           )}
@@ -155,7 +119,7 @@ const AppCard: FC<{ ar: AppRun }> = ({ ar }) => {
       </CardHeader>
       <CardBody>
         <Steps steps={ar.steps} label={ar.name} />
-        <Details own={ar.details} steps={ar.steps} />
+        <Details rows={[...rowsOf(ar.details), ...stepRows(ar.steps)]} />
       </CardBody>
     </Card>
   );
@@ -201,6 +165,12 @@ export const RunPage: FC = () => {
               <Muted>
                 {when(run.startedAt)}
                 {run.finishedAt && ` – ${when(run.finishedAt)}`}
+                {run.advisory && (
+                  <>
+                    {' · '}
+                    <Link to={impactPath(run.namespace, run.advisory.name)}>Impact</Link>
+                  </>
+                )}
                 {run.links?.map((l) => (
                   <span key={l.url}>
                     {' · '}
@@ -216,13 +186,13 @@ export const RunPage: FC = () => {
                 </CardHeader>
                 <CardBody>
                   <Steps steps={run.steps} label="run" />
-                  <Details own={run.details} steps={run.steps} />
+                  <Details rows={[...rowsOf(run.details), ...stepRows(run.steps)]} />
                 </CardBody>
               </Card>
             </StackItem>
             {run.appRuns.map((ar) => (
               <StackItem key={ar.name}>
-                <AppCard ar={ar} />
+                <AppCard ar={ar} namespace={run.namespace} />
               </StackItem>
             ))}
           </Stack>

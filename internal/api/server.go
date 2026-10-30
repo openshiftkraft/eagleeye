@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -42,25 +43,38 @@ func Fixed(c client.Reader) ReaderFor {
 func Handler(readerFor ReaderFor) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
-	mux.HandleFunc("GET /api/runs", func(w http.ResponseWriter, r *http.Request) {
-		c, err := readerFor(r)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		runs, err := ListRuns(r.Context(), c)
-		reply(w, runs, err)
-	})
-	mux.HandleFunc("GET /api/runs/{namespace}/{name}", func(w http.ResponseWriter, r *http.Request) {
-		c, err := readerFor(r)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		run, err := GetRun(r.Context(), c, r.PathValue("namespace"), r.PathValue("name"))
-		reply(w, run, err)
-	})
+	mux.HandleFunc("GET /api/runs", list(readerFor, ListRuns))
+	mux.HandleFunc("GET /api/runs/{namespace}/{name}", one(readerFor, GetRun))
+	mux.HandleFunc("GET /api/impact", list(readerFor, ListImpact))
+	mux.HandleFunc("GET /api/impact/{namespace}/{name}", one(readerFor, GetImpact))
+	mux.HandleFunc("GET /api/apps", list(readerFor, ListApps))
+	mux.HandleFunc("GET /api/apps/{namespace}/{name}", one(readerFor, GetApp))
+	mux.HandleFunc("GET /api/tickets", list(readerFor, ListTickets))
 	return mux
+}
+
+func list[T any](readerFor ReaderFor, f func(context.Context, client.Reader) (T, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := readerFor(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		v, err := f(r.Context(), c)
+		reply(w, v, err)
+	}
+}
+
+func one[T any](readerFor ReaderFor, f func(context.Context, client.Reader, string, string) (T, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := readerFor(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		v, err := f(r.Context(), c, r.PathValue("namespace"), r.PathValue("name"))
+		reply(w, v, err)
+	}
 }
 
 func reply(w http.ResponseWriter, v any, err error) {

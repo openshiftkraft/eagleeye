@@ -36,6 +36,7 @@ type RunView struct {
 }
 
 type AdvisoryView struct {
+	Name         string          `json:"name"`
 	Package      string          `json:"package"`
 	FixedVersion string          `json:"fixedVersion"`
 	CVE          string          `json:"cve,omitempty"`
@@ -86,37 +87,23 @@ type ItemView struct {
 
 // ListRuns returns every Run the reader can see, newest first.
 func ListRuns(ctx context.Context, c client.Reader) ([]RunSummary, error) {
-	var runs v1alpha1.RunList
-	if err := c.List(ctx, &runs); err != nil {
+	ix, err := load(ctx, c, "")
+	if err != nil {
 		return nil, err
 	}
-	out := make([]RunSummary, 0, len(runs.Items))
-	for i := range runs.Items {
-		r := &runs.Items[i]
-		var adv v1alpha1.Advisory
-		if r.Status.Advisory != "" {
-			_ = c.Get(ctx, client.ObjectKey{Namespace: r.Namespace, Name: r.Status.Advisory}, &adv)
-		}
-		out = append(out, summary(r, &adv))
+	out := []RunSummary{}
+	for _, r := range all[*v1alpha1.Run](ix, "Run") {
+		out = append(out, ix.summary(r))
 	}
-	slices.SortFunc(out, func(a, b RunSummary) int {
-		return -strings.Compare(timeKey(a.StartedAt), timeKey(b.StartedAt))
-	})
+	slices.SortFunc(out, func(a, b RunSummary) int { return newestFirst(a.StartedAt, b.StartedAt) })
 	return out, nil
 }
 
-func timeKey(t *metav1.Time) string {
-	if t == nil {
-		return ""
-	}
-	return t.UTC().Format("2006-01-02T15:04:05")
-}
-
-func summary(r *v1alpha1.Run, adv *v1alpha1.Advisory) RunSummary {
+func (ix *index) summary(r *v1alpha1.Run) RunSummary {
 	return RunSummary{
 		Namespace:  r.Namespace,
 		Name:       r.Name,
-		Title:      title(r, adv),
+		Title:      ix.title(r),
 		State:      r.Status.State,
 		Reason:     r.Status.Reason,
 		StartedAt:  r.Status.StartedAt,
@@ -125,25 +112,13 @@ func summary(r *v1alpha1.Run, adv *v1alpha1.Advisory) RunSummary {
 	}
 }
 
-// title names a run by what it remediates: "woodstox-core 6.0.3.rhlw-00001".
-func title(r *v1alpha1.Run, adv *v1alpha1.Advisory) string {
-	if adv == nil || adv.Status.Package == "" {
-		return r.Name
-	}
-	pkg := adv.Status.Package
-	if i := strings.LastIndex(pkg, "/"); i >= 0 {
-		pkg = pkg[i+1:]
-	}
-	return strings.TrimSpace(pkg + " " + adv.Status.FixedVersion)
-}
-
 // GetRun builds the view of one Run from every object in its namespace.
 func GetRun(ctx context.Context, c client.Reader, ns, name string) (*RunView, error) {
 	ix, err := load(ctx, c, ns)
 	if err != nil {
 		return nil, err
 	}
-	run, ok := ix.objs["Run/"+name].(*v1alpha1.Run)
+	run, ok := get[*v1alpha1.Run](ix, ns, "Run/"+name)
 	if !ok {
 		var r v1alpha1.Run // surfaces the API's NotFound / Forbidden
 		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &r); err != nil {
@@ -151,34 +126,33 @@ func GetRun(ctx context.Context, c client.Reader, ns, name string) (*RunView, er
 		}
 		run = &r
 	}
-	adv, _ := ix.objs["Advisory/"+run.Status.Advisory].(*v1alpha1.Advisory)
 	v := &RunView{
-		RunSummary: summary(run, adv),
+		RunSummary: ix.summary(run),
 		Impact:     run.Status.Impact,
-		Ticket:     ix.ticket(run.Status.Ticket),
-		Steps:      ix.steps(run.Status.Steps, ""),
+		Ticket:     ix.ticket(ns, run.Status.Ticket),
+		Steps:      ix.steps(ns, run.Status.Steps, ""),
 		AppRuns:    []AppRunView{},
 		Links:      run.Status.Links,
 		Details:    run.Status.Identifiers,
 	}
-	if adv != nil {
+	if adv, ok := get[*v1alpha1.Advisory](ix, ns, "Advisory/"+run.Status.Advisory); ok {
 		v.Advisory = &AdvisoryView{
-			Package: adv.Status.Package, FixedVersion: adv.Status.FixedVersion,
+			Name: adv.Name, Package: adv.Status.Package, FixedVersion: adv.Status.FixedVersion,
 			CVE: adv.Status.CVE, Severity: adv.Status.Severity, Links: adv.Status.Links,
 		}
 	}
 	for _, arName := range run.Status.AppRuns {
-		ar, ok := ix.objs["AppRun/"+arName].(*v1alpha1.AppRun)
+		ar, ok := get[*v1alpha1.AppRun](ix, ns, "AppRun/"+arName)
 		if !ok {
 			continue
 		}
 		av := AppRunView{
 			Name: ar.Name, App: ar.Spec.App, State: ar.Status.State, Reason: ar.Status.Reason,
-			Policy: ar.Status.Policy, Ticket: ix.ticket(ar.Status.Ticket),
-			Steps: ix.steps(ar.Status.Steps, ar.Status.Change),
+			Policy: ar.Status.Policy, Ticket: ix.ticket(ns, ar.Status.Ticket),
+			Steps: ix.steps(ns, ar.Status.Steps, ar.Status.Change),
 			Links: ar.Status.Links, Details: ar.Status.Identifiers,
 		}
-		if app, ok := ix.objs["App/"+ar.Spec.App].(*v1alpha1.App); ok {
+		if app, ok := get[*v1alpha1.App](ix, ns, "App/"+ar.Spec.App); ok {
 			av.GitlabPath = app.Spec.GitlabPath
 		}
 		v.AppRuns = append(v.AppRuns, av)
@@ -186,95 +160,17 @@ func GetRun(ctx context.Context, c client.Reader, ns, name string) (*RunView, er
 	return v, nil
 }
 
-type index struct {
-	objs   map[string]client.Object
-	checks []*v1alpha1.Check
-}
-
-func load(ctx context.Context, c client.Reader, ns string) (*index, error) {
-	ix := &index{objs: map[string]client.Object{}}
-	lists := []client.ObjectList{
-		&v1alpha1.RunList{}, &v1alpha1.AdvisoryList{}, &v1alpha1.AppList{}, &v1alpha1.AppRunList{},
-		&v1alpha1.WorkItemList{}, &v1alpha1.AgentRunList{}, &v1alpha1.ChangeList{}, &v1alpha1.CheckList{},
-		&v1alpha1.GateList{}, &v1alpha1.BuildList{}, &v1alpha1.DeploymentList{},
-	}
-	for _, l := range lists {
-		if err := c.List(ctx, l, client.InNamespace(ns)); err != nil {
-			return nil, err
-		}
-	}
-	add := func(kind string, o client.Object) { ix.objs[kind+"/"+o.GetName()] = o }
-	for _, l := range lists {
-		switch l := l.(type) {
-		case *v1alpha1.RunList:
-			for i := range l.Items {
-				add("Run", &l.Items[i])
-			}
-		case *v1alpha1.AdvisoryList:
-			for i := range l.Items {
-				add("Advisory", &l.Items[i])
-			}
-		case *v1alpha1.AppList:
-			for i := range l.Items {
-				add("App", &l.Items[i])
-			}
-		case *v1alpha1.AppRunList:
-			for i := range l.Items {
-				add("AppRun", &l.Items[i])
-			}
-		case *v1alpha1.WorkItemList:
-			for i := range l.Items {
-				add("WorkItem", &l.Items[i])
-			}
-		case *v1alpha1.AgentRunList:
-			for i := range l.Items {
-				add("AgentRun", &l.Items[i])
-			}
-		case *v1alpha1.ChangeList:
-			for i := range l.Items {
-				add("Change", &l.Items[i])
-			}
-		case *v1alpha1.CheckList:
-			for i := range l.Items {
-				add("Check", &l.Items[i])
-				ix.checks = append(ix.checks, &l.Items[i])
-			}
-		case *v1alpha1.GateList:
-			for i := range l.Items {
-				add("Gate", &l.Items[i])
-			}
-		case *v1alpha1.BuildList:
-			for i := range l.Items {
-				add("Build", &l.Items[i])
-			}
-		case *v1alpha1.DeploymentList:
-			for i := range l.Items {
-				add("Deployment", &l.Items[i])
-			}
-		}
-	}
-	return ix, nil
-}
-
-func (ix *index) ticket(name string) *TicketView {
-	wi, ok := ix.objs["WorkItem/"+name].(*v1alpha1.WorkItem)
-	if !ok {
-		return nil
-	}
-	return &TicketView{Number: wi.Status.Number, TicketState: wi.Status.TicketState, State: wi.Status.State, Links: wi.Status.Links}
-}
-
 // steps resolves each step's ref; change is the AppRun's Change, whose checks go under Verify.
-func (ix *index) steps(steps []v1alpha1.StepStatus, change string) []StepView {
+func (ix *index) steps(ns string, steps []v1alpha1.StepStatus, change string) []StepView {
 	out := make([]StepView, 0, len(steps))
 	for _, s := range steps {
 		sv := StepView{Name: s.Step, State: s.State, Reason: s.Reason, Links: s.Links}
-		if o, ok := ix.objs[s.Ref]; ok {
-			ix.fill(&sv, o)
+		if o, ok := ix.objs[ns+"/"+s.Ref]; ok {
+			fill(&sv, o)
 		}
 		if s.Step == "Verify" && change != "" && s.State != v1alpha1.Skipped {
-			for _, ch := range ix.checks {
-				if ch.Spec.Change == change {
+			for _, ch := range all[*v1alpha1.Check](ix, "Check") {
+				if ch.Namespace == ns && ch.Spec.Change == change {
 					sv.Items = append(sv.Items, ItemView{
 						Name: checkName(ch.Spec.Kind), State: ch.Status.State,
 						Summary: ch.Status.Summary, Links: ch.Status.Links,
@@ -302,7 +198,7 @@ func checkName(kind string) string {
 }
 
 // fill adds what the step's object knows: summary, actor, links (the step's own first), details.
-func (ix *index) fill(sv *StepView, o client.Object) {
+func fill(sv *StepView, o client.Object) {
 	var st *v1alpha1.Status
 	switch x := o.(type) {
 	case *v1alpha1.AgentRun:
@@ -312,12 +208,10 @@ func (ix *index) fill(sv *StepView, o client.Object) {
 	case *v1alpha1.Gate:
 		st = &x.Status.Status
 		switch x.Status.DecidedBy {
-		case "person":
+		case "person", "eda":
 			sv.By = x.Status.Decider
 		case "policy":
 			sv.By = "policy"
-		case "eda":
-			sv.By = x.Status.Decider
 		}
 	case *v1alpha1.Change:
 		st = &x.Status.Status
@@ -335,9 +229,14 @@ func (ix *index) fill(sv *StepView, o client.Object) {
 	}
 	sv.FinishedAt = st.FinishedAt
 	sv.Details = st.Identifiers
-	for _, l := range st.Links {
-		if !slices.ContainsFunc(sv.Links, func(x v1alpha1.Link) bool { return x.URL == l.URL }) {
-			sv.Links = append(sv.Links, l)
+	sv.Links = mergeLinks(sv.Links, st.Links)
+}
+
+func mergeLinks(a, b []v1alpha1.Link) []v1alpha1.Link {
+	for _, l := range b {
+		if !slices.ContainsFunc(a, func(x v1alpha1.Link) bool { return x.URL == l.URL }) {
+			a = append(a, l)
 		}
 	}
+	return a
 }

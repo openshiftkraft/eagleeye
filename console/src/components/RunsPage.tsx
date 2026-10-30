@@ -5,10 +5,7 @@ import type { FC } from 'react';
 import { Link } from 'react-router';
 
 import { fetchRuns, usePolled } from './api';
-import { StateLabel, when } from './common';
-
-export const runPath = (namespace: string, name: string) =>
-  `/eagleeye/runs/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`;
+import { StateLabel, runPath, when } from './common';
 
 export const RunsPage: FC = () => {
   const { data, error } = usePolled(fetchRuns);

@@ -19,19 +19,120 @@
     }
   },
   {
-    "type": "console.page/route",
+    "type": "console.navigation/href",
     "properties": {
-      "exact": true,
-      "path": ["/eagleeye/runs"],
-      "component": { "$codeRef": "RunsPage.RunsPage" }
+      "id": "eagleeye-impact",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Impact%",
+      "href": "/eagleeye/impact",
+      "insertAfter": "eagleeye-runs"
+    }
+  },
+  {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "eagleeye-apps",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Apps%",
+      "href": "/eagleeye/apps",
+      "insertAfter": "eagleeye-impact"
+    }
+  },
+  {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "eagleeye-tickets",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Tickets%",
+      "href": "/eagleeye/tickets",
+      "insertAfter": "eagleeye-apps"
     }
   },
   {
     "type": "console.page/route",
     "properties": {
       "exact": true,
-      "path": ["/eagleeye/runs/:namespace/:name"],
-      "component": { "$codeRef": "RunPage.RunPage" }
+      "path": [
+        "/eagleeye/runs"
+      ],
+      "component": {
+        "$codeRef": "RunsPage.RunsPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/runs/:namespace/:name"
+      ],
+      "component": {
+        "$codeRef": "RunPage.RunPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/impact"
+      ],
+      "component": {
+        "$codeRef": "ImpactPage.ImpactListPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/impact/:namespace/:name"
+      ],
+      "component": {
+        "$codeRef": "ImpactPage.ImpactPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/apps"
+      ],
+      "component": {
+        "$codeRef": "AppPage.AppsPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/apps/:namespace/:name"
+      ],
+      "component": {
+        "$codeRef": "AppPage.AppPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/tickets"
+      ],
+      "component": {
+        "$codeRef": "TicketsPage.TicketsPage"
+      }
     }
   }
 ]

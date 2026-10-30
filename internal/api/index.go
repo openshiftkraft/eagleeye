@@ -1,0 +1,157 @@
+package api
+
+import (
+	"context"
+	"strings"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+)
+
+// index holds every EagleEye object of one namespace, or of all ("").
+type index struct {
+	objs   map[string]client.Object // namespace/Kind/name
+	byKind map[string][]client.Object
+}
+
+func load(ctx context.Context, c client.Reader, ns string) (*index, error) {
+	ix := &index{objs: map[string]client.Object{}, byKind: map[string][]client.Object{}}
+	lists := map[string]client.ObjectList{
+		"Run": &v1alpha1.RunList{}, "Advisory": &v1alpha1.AdvisoryList{}, "App": &v1alpha1.AppList{},
+		"AppRun": &v1alpha1.AppRunList{}, "WorkItem": &v1alpha1.WorkItemList{}, "AgentRun": &v1alpha1.AgentRunList{},
+		"Change": &v1alpha1.ChangeList{}, "Check": &v1alpha1.CheckList{}, "Gate": &v1alpha1.GateList{},
+		"Build": &v1alpha1.BuildList{}, "Deployment": &v1alpha1.DeploymentList{},
+	}
+	for kind, l := range lists {
+		if err := c.List(ctx, l, client.InNamespace(ns)); err != nil {
+			return nil, err
+		}
+		for _, o := range items(l) {
+			ix.objs[o.GetNamespace()+"/"+kind+"/"+o.GetName()] = o
+			ix.byKind[kind] = append(ix.byKind[kind], o)
+		}
+	}
+	return ix, nil
+}
+
+func items(l client.ObjectList) []client.Object {
+	var out []client.Object
+	add := func(o client.Object) { out = append(out, o) }
+	switch l := l.(type) {
+	case *v1alpha1.RunList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.AdvisoryList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.AppList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.AppRunList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.WorkItemList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.AgentRunList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.ChangeList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.CheckList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.GateList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.BuildList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.DeploymentList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	}
+	return out
+}
+
+// get returns the object ref ("Kind/name") in namespace ns.
+func get[T client.Object](ix *index, ns, ref string) (T, bool) {
+	t, ok := ix.objs[ns+"/"+ref].(T)
+	return t, ok
+}
+
+func all[T client.Object](ix *index, kind string) []T {
+	var out []T
+	for _, o := range ix.byKind[kind] {
+		if t, ok := o.(T); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// RunRef points to a run view.
+type RunRef struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Title     string `json:"title"`
+}
+
+func (ix *index) runRef(ns, name string) *RunRef {
+	run, ok := get[*v1alpha1.Run](ix, ns, "Run/"+name)
+	if !ok {
+		return nil
+	}
+	return &RunRef{Namespace: ns, Name: name, Title: ix.title(run)}
+}
+
+// title names a run by what it remediates: "woodstox-core 6.0.3.rhlw-00001".
+func (ix *index) title(run *v1alpha1.Run) string {
+	adv, ok := get[*v1alpha1.Advisory](ix, run.Namespace, "Advisory/"+run.Status.Advisory)
+	if !ok {
+		return run.Name
+	}
+	return advisoryTitle(adv)
+}
+
+func advisoryTitle(adv *v1alpha1.Advisory) string {
+	pkg := adv.Status.Package
+	if pkg == "" {
+		return adv.Name
+	}
+	if i := strings.LastIndex(pkg, "/"); i >= 0 {
+		pkg = pkg[i+1:]
+	}
+	return strings.TrimSpace(pkg + " " + adv.Status.FixedVersion)
+}
+
+func (ix *index) ticket(ns, name string) *TicketView {
+	wi, ok := get[*v1alpha1.WorkItem](ix, ns, "WorkItem/"+name)
+	if !ok {
+		return nil
+	}
+	return &TicketView{Number: wi.Status.Number, TicketState: wi.Status.TicketState, State: wi.Status.State, Links: wi.Status.Links}
+}
+
+func timeKey(t *metav1.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02T15:04:05")
+}
+
+func newestFirst(a, b *metav1.Time) int { return -strings.Compare(timeKey(a), timeKey(b)) }
