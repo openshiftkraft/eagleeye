@@ -1,0 +1,49 @@
+{
+  "name": "eagleeye-console",
+  "version": "0.1.0",
+  "description": "OpenShift console plugin for EagleEye: software supply chain remediation runs, end to end",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "yarn clean && NODE_ENV=production rspack",
+    "build-dev": "yarn clean && rspack",
+    "start": "rspack serve"
+  },
+  "devDependencies": {
+    "@openshift-console/dynamic-plugin-sdk": "4.23.0",
+    "@openshift-console/dynamic-plugin-sdk-webpack": "4.23.0",
+    "@patternfly/react-core": "^6.6.1",
+    "@patternfly/react-icons": "^6.6.1",
+    "@patternfly/react-table": "^6.6.1",
+    "@rspack/cli": "^2.2.9",
+    "@rspack/core": "^2.2.9",
+    "@rspack/dev-server": "^2.2.1",
+    "@types/node": "^22.0.0",
+    "@types/react": "^18.3.28",
+    "i18next": "^25.8.18",
+    "react": "^18.3.1",
+    "react-compiler-runtime": "^1.0.0",
+    "react-dom": "^18.3.1",
+    "react-i18next": "~16.5.8",
+    "react-router": "~7.18.1",
+    "ts-checker-rspack-plugin": "^1.7.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  },
+  "consolePlugin": {
+    "name": "eagleeye-console",
+    "version": "0.1.0",
+    "displayName": "EagleEye",
+    "description": "Software supply chain remediation runs: trigger, impact, tickets, agents, merge requests, gates, builds and deployments.",
+    "exposedModules": {
+      "RunsPage": "./components/RunsPage",
+      "RunPage": "./components/RunPage"
+    },
+    "dependencies": {
+      "@console/pluginAPI": ">=5.0.0-0 || >=4.23.0-0"
+    }
+  },
+  "packageManager": "yarn@4.18.0"
+}

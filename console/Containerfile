@@ -1,0 +1,9 @@
+# eagleeye-console plugin assets. Context: console/ (git archive).
+FROM registry.access.redhat.com/ubi9/nodejs-22:latest AS build
+COPY --chown=1001:0 . /opt/app-root/src
+RUN node .yarn/releases/yarn-4.18.0.cjs install --immutable && node .yarn/releases/yarn-4.18.0.cjs build
+
+# nginx.conf and the serving certificate are mounted by the Deployment.
+FROM registry.access.redhat.com/ubi9/nginx-124:latest
+COPY --from=build /opt/app-root/src/dist /opt/app-root/src
+CMD ["nginx", "-g", "daemon off;"]

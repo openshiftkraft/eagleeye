@@ -1,0 +1,37 @@
+[
+  {
+    "type": "console.navigation/section",
+    "properties": {
+      "id": "eagleeye",
+      "perspective": "admin",
+      "name": "%plugin__eagleeye-console~EagleEye%",
+      "insertAfter": "home"
+    }
+  },
+  {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "eagleeye-runs",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Runs%",
+      "href": "/eagleeye/runs"
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": ["/eagleeye/runs"],
+      "component": { "$codeRef": "RunsPage.RunsPage" }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": ["/eagleeye/runs/:namespace/:name"],
+      "component": { "$codeRef": "RunPage.RunPage" }
+    }
+  }
+]

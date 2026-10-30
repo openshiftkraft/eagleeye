@@ -1,0 +1,10 @@
+# eagleeye-api and eagleeye-operator. Context: the repository (git archive), console/ not needed.
+FROM registry.access.redhat.com/ubi9/go-toolset:latest AS build
+ENV GOTOOLCHAIN=local CGO_ENABLED=0
+COPY --chown=1001:0 . /opt/app-root/src
+RUN go build -trimpath -ldflags=-s -o /opt/app-root/bin/ ./cmd/...
+
+FROM registry.access.redhat.com/ubi9/ubi-micro:latest
+COPY --from=build /opt/app-root/bin/ /usr/local/bin/
+USER 1001
+ENTRYPOINT ["/usr/local/bin/eagleeye-api"]
