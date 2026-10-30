@@ -13,6 +13,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/adapter"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/fixture"
 	"github.com/openshiftkraft/eagleeye/internal/decode"
+	"github.com/openshiftkraft/eagleeye/internal/live"
 	"github.com/openshiftkraft/eagleeye/internal/workflow"
 )
 
@@ -30,6 +32,8 @@ func main() {
 	interval := flag.Duration("interval", 30*time.Second, "time between observations")
 	once := flag.Bool("once", false, "observe and apply once, then exit")
 	printOnly := flag.Bool("print", false, "print what would be applied, touch no cluster")
+	liveMode := flag.Bool("live", false, "observe the engines the workflows declare instead of a fixture")
+	secretsNS := flag.String("secrets-namespace", "eagleeye-system", "live: namespace of the eagleeye-engine-<name> Secrets")
 	flag.Parse()
 	if *namespace == "" {
 		*namespace = "eagleeye-fixture-" + *variant
@@ -37,6 +41,13 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if *liveMode {
+		if err := runLive(ctx, *secretsNS, *interval, *once); err != nil {
+			slog.Error("eagleeye-operator", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(ctx, *variant, *namespace, *interval, *once, *printOnly); err != nil {
 		slog.Error("eagleeye-operator", "err", err)
 		os.Exit(1)
@@ -110,11 +121,59 @@ func run(ctx context.Context, variant, ns string, interval time.Duration, once, 
 	}
 }
 
+// runLive observes every engine the cluster's workflows and promotion flows declare, and applies
+// what each one knows under its own field manager. Engines are rebuilt every round, so a new or
+// changed workflow is picked up; an engine that fails is logged and the others still run.
+func runLive(ctx context.Context, secretsNS string, interval time.Duration, once bool) error {
+	cfg, err := config.GetConfig()
+	if err != nil {
+		return err
+	}
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{clientgoscheme.AddToScheme, v1alpha1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			return err
+		}
+	}
+	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		return err
+	}
+	for {
+		engines, errs := live.Engines(ctx, c, live.SecretsIn(c, secretsNS))
+		for _, err := range errs {
+			slog.Error("engine", "err", err)
+		}
+		for name, e := range engines {
+			objs, err := e.Observe(ctx)
+			if err == nil {
+				err = apply(ctx, c, name, "", objs)
+			}
+			if err != nil {
+				slog.Error("engine", "name", name, "err", err)
+				continue
+			}
+			slog.Info("applied", "engine", name, "objects", len(objs))
+		}
+		if once {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(interval):
+		}
+	}
+}
+
 // apply writes each object, then its status, with server-side apply under the source's name.
+// ns, when set, is the namespace every object goes to (fixtures); live objects carry their own.
 func apply(ctx context.Context, c client.Client, owner, ns string, objs []client.Object) error {
 	opts := []client.PatchOption{client.FieldOwner("eagleeye-" + owner), client.ForceOwnership}
 	for _, o := range objs {
-		o.SetNamespace(ns)
+		if ns != "" {
+			o.SetNamespace(ns)
+		}
 		o.SetManagedFields(nil)
 		o.SetResourceVersion("")
 		// Each patch carries only its own part: a typed body (null creationTimestamp, status on
@@ -154,7 +213,8 @@ func split(o client.Object) (main, status *unstructured.Unstructured, err error)
 
 	main = body()
 	main.SetLabels(o.GetLabels())
-	if spec, ok := m["spec"]; ok {
+	// A source that fills only status sends no spec: an all-empty spec would blank another source's.
+	if spec, ok := m["spec"]; ok && !empty(spec) {
 		main.Object["spec"] = spec
 	}
 	if st, ok := m["status"].(map[string]any); ok && len(st) > 0 {
@@ -162,6 +222,32 @@ func split(o client.Object) (main, status *unstructured.Unstructured, err error)
 		status.Object["status"] = st
 	}
 	return main, status, nil
+}
+
+// empty reports whether v holds no value at all (only zero scalars, empty maps and lists).
+func empty(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return true
+	case map[string]any:
+		for _, e := range x {
+			if !empty(e) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		return len(x) == 0
+	case string:
+		return x == ""
+	case bool:
+		return !x
+	case int64:
+		return x == 0
+	case float64:
+		return x == 0
+	}
+	return false
 }
 
 func state(o client.Object) v1alpha1.State {

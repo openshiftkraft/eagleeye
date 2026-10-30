@@ -1,0 +1,267 @@
+// Package argocd is the adapter of Argo CD: each app environment's Application gives the
+// Deployment (sync, health, running image, rollout history, events); a sync is its start action.
+package argocd
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+	"github.com/openshiftkraft/eagleeye/internal/adapter"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/kube"
+	"github.com/openshiftkraft/eagleeye/internal/correlate"
+	"github.com/openshiftkraft/eagleeye/internal/workflow"
+)
+
+var (
+	Application = schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"}
+	Event       = schema.GroupVersionKind{Version: "v1", Kind: "Event"}
+)
+
+type Adapter struct {
+	Engine string
+	C      client.Client
+	// Namespace holds the Applications (openshift-gitops) unless a binding names another.
+	Namespace  string
+	ArgoURL    string
+	ConsoleURL string
+	Resolve    func(context.Context) (*correlate.Resolver, error)
+}
+
+var _ adapter.Engine = (*Adapter)(nil)
+
+func (a *Adapter) Name() string { return "eagleeye-" + a.Engine }
+
+// envBinding is an app environment Argo CD deploys.
+type envBinding struct {
+	app     correlate.AppRef
+	env     string
+	binding v1alpha1.Binding
+}
+
+// bindings lists the app environments bound to this engine: the promotion flow's environments, or
+// for an app without a flow the workflow's Deploy step as environment "default".
+func (a *Adapter) bindings(res *correlate.Resolver) []envBinding {
+	var out []envBinding
+	for _, app := range res.Apps() {
+		if app.Flow != nil {
+			for _, e := range app.Flow.Spec.Environments {
+				if e.Deploy.Engine == a.Engine {
+					out = append(out, envBinding{app, e.Name,
+						workflow.Render(e.Deploy, map[string]string{"app": app.Name, "env": e.Name, "guid": app.Guid})})
+				}
+			}
+			continue
+		}
+		if app.Workflow == nil {
+			continue
+		}
+		for _, d := range app.Workflow.Spec.AppSteps {
+			if d.Run != nil && d.Run.Engine == a.Engine && d.Run.Ref["application"] != "" {
+				out = append(out, envBinding{app, "default",
+					workflow.Render(*d.Run, map[string]string{"app": app.Name, "env": "default", "guid": app.Guid})})
+			}
+		}
+	}
+	return out
+}
+
+func (a *Adapter) appNamespace(b v1alpha1.Binding) string {
+	if ns := b.Ref["namespace"]; ns != "" {
+		return ns
+	}
+	return a.Namespace
+}
+
+// State maps Argo CD health to an EagleEye state.
+func State(health string) v1alpha1.State {
+	switch health {
+	case "Healthy":
+		return v1alpha1.Succeeded
+	case "Progressing":
+		return v1alpha1.Running
+	case "Suspended":
+		return v1alpha1.Waiting
+	case "Degraded", "Missing":
+		return v1alpha1.Failed
+	}
+	return v1alpha1.Pending
+}
+
+func short(sha string) string { return kube.Short(sha) }
+
+func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
+	res, err := a.Resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []client.Object
+	for _, eb := range a.bindings(res) {
+		name, ns := eb.binding.Ref["application"], a.appNamespace(eb.binding)
+		app, err := kube.Get(ctx, a.C, Application, ns, name)
+		if err != nil {
+			continue // not deployed (yet), or not visible
+		}
+		links, err := a.links(ctx, eb.app.Namespace)
+		if err != nil {
+			return nil, err
+		}
+		d := kube.Deployment(eb.app.Namespace, eb.app.Name+"-"+eb.env)
+		d.Spec.App, d.Spec.Environment = eb.app.Name, eb.env
+		health, sync := kube.Str(app.Object, "status", "health", "status"), kube.Str(app.Object, "status", "sync", "status")
+		d.Status.State, d.Status.Sync, d.Status.Health = State(health), sync, health
+		d.Status.Identifiers = map[string]string{"revision": short(kube.Str(app.Object, "status", "sync", "revision"))}
+		d.Status.Links = []v1alpha1.Link{{Kind: "argoApp", URL: fmt.Sprintf("%s/applications/%s/%s", strings.TrimRight(a.ArgoURL, "/"), ns, name), Label: "Argo CD"}}
+		if dest := kube.Str(app.Object, "spec", "destination", "namespace"); dest != "" && a.ConsoleURL != "" {
+			d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "consoleProject",
+				URL: strings.TrimRight(a.ConsoleURL, "/") + "/k8s/cluster/projects/" + dest, Label: "Project"})
+		}
+		d.Status.Image = links.image(app.Object, eb.app.Name)
+
+		hist := kube.Slice(app.Object, "status", "history")
+		for i := len(hist) - 1; i >= 0; i-- { // Argo CD lists oldest first
+			h, _ := hist[i].(map[string]any)
+			rev := kube.Str(h, "revision")
+			at := kube.Time(h, "deployedAt")
+			if at == nil {
+				continue
+			}
+			r := v1alpha1.Rollout{At: *at, Revision: short(rev), Health: "", Change: links.change[short(rev)],
+				Build: links.build[short(rev)], Promotion: links.promotion[eb.env+"/"+short(rev)], Run: links.run[short(rev)]}
+			if i == len(hist)-1 {
+				r.Health, r.Image = health, d.Status.Image
+			}
+			d.Status.History = append(d.Status.History, r)
+		}
+		if d.Status.Events, err = a.events(ctx, ns, name); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// links indexes, by short revision, the EagleEye change, build, run and promotion behind a rollout.
+type links struct {
+	change, build, run, promotion map[string]string
+	sboms                         map[string]string // digest -> SBOM name
+}
+
+func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
+	l := &links{change: map[string]string{}, build: map[string]string{}, run: map[string]string{},
+		promotion: map[string]string{}, sboms: map[string]string{}}
+	var changes v1alpha1.ChangeList
+	var builds v1alpha1.BuildList
+	var promos v1alpha1.PromotionList
+	var sboms v1alpha1.SBOMList
+	var ars v1alpha1.AppRunList
+	for _, list := range []client.ObjectList{&changes, &builds, &promos, &sboms, &ars} {
+		if err := a.C.List(ctx, list, client.InNamespace(ns)); err != nil {
+			return nil, err
+		}
+	}
+	for _, c := range changes.Items {
+		if mc := c.Status.MergeCommit; mc != nil {
+			l.change[short(mc.SHA)] = c.Name
+			for _, ar := range ars.Items {
+				if ar.Status.Change == c.Name {
+					l.run[short(mc.SHA)] = ar.Spec.Run
+				}
+			}
+		}
+	}
+	for _, b := range builds.Items {
+		if sha := b.Status.Identifiers["commitSha"]; sha != "" {
+			l.build[short(sha)] = b.Name
+		}
+	}
+	for _, p := range promos.Items {
+		l.promotion[p.Spec.To+"/"+short(p.Spec.Release.Revision)] = p.Name
+	}
+	for _, s := range sboms.Items {
+		l.sboms[s.Spec.Subject] = s.Name
+	}
+	return l, nil
+}
+
+// image is the app's running image from the Application's summary (ref@sha256:...).
+func (l *links) image(app map[string]any, name string) *v1alpha1.Image {
+	images := kube.Slice(app, "status", "summary", "images")
+	slices.SortStableFunc(images, func(x, y any) int { // the app's own image first
+		xs, _ := x.(string)
+		if strings.Contains(xs, name) {
+			return -1
+		}
+		return 0
+	})
+	for _, i := range images {
+		s, _ := i.(string)
+		ref, digest, ok := strings.Cut(s, "@")
+		if !ok {
+			continue
+		}
+		return &v1alpha1.Image{Name: name, Ref: ref, Digest: digest, SBOM: l.sboms[digest]}
+	}
+	return nil
+}
+
+// events lists the Kubernetes events of the Application, newest first.
+func (a *Adapter) events(ctx context.Context, ns, name string) ([]v1alpha1.Event, error) {
+	evs, err := kube.List(ctx, a.C, Event, ns)
+	if err != nil {
+		return nil, err
+	}
+	var out []v1alpha1.Event
+	for _, e := range evs {
+		if kube.Str(e.Object, "involvedObject", "name") != name || kube.Str(e.Object, "involvedObject", "kind") != "Application" {
+			continue
+		}
+		at := kube.Time(e.Object, "lastTimestamp")
+		if at == nil {
+			at = kube.Time(e.Object, "eventTime")
+		}
+		if at == nil {
+			continue
+		}
+		out = append(out, v1alpha1.Event{At: *at, Source: "argocd", Type: kube.Str(e.Object, "type"),
+			Reason: kube.Str(e.Object, "reason"), Object: "Application/" + name, Message: kube.Str(e.Object, "message")})
+	}
+	slices.SortFunc(out, func(x, y v1alpha1.Event) int { return y.At.Compare(x.At.Time) })
+	if len(out) > 20 {
+		out = out[:20]
+	}
+	return out, nil
+}
+
+// DecideGate: Argo CD health is observed, not decided.
+func (a *Adapter) DecideGate(_ context.Context, g *v1alpha1.Gate, _ adapter.Decision) error {
+	return fmt.Errorf("gate %s: Argo CD health is not decided by a person: %w", g.Name, adapter.ErrNotSupported)
+}
+
+// Start syncs the Application, to params["revision"] when given.
+func (a *Adapter) Start(ctx context.Context, b v1alpha1.Binding, params map[string]string) (v1alpha1.Execution, error) {
+	name, ns := b.Ref["application"], a.appNamespace(b)
+	app, err := kube.Get(ctx, a.C, Application, ns, name)
+	if err != nil {
+		return v1alpha1.Execution{}, err
+	}
+	sync := map[string]any{}
+	if rev := params["revision"]; rev != "" {
+		sync["revision"] = rev
+	}
+	if err := unstructured.SetNestedField(app.Object, map[string]any{
+		"initiatedBy": map[string]any{"username": "eagleeye"}, "sync": sync}, "operation"); err != nil {
+		return v1alpha1.Execution{}, err
+	}
+	if err := a.C.Update(ctx, app); err != nil {
+		return v1alpha1.Execution{}, err
+	}
+	return v1alpha1.Execution{Engine: a.Engine, ID: name, State: v1alpha1.Running,
+		URL: fmt.Sprintf("%s/applications/%s/%s", strings.TrimRight(a.ArgoURL, "/"), ns, name)}, nil
+}

@@ -1,0 +1,164 @@
+// Package live builds the adapter of each engine the workflows declare, from its config
+// (engines.<name>.config) and its secrets (Secret eagleeye-engine-<name>).
+package live
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+	"github.com/openshiftkraft/eagleeye/internal/adapter"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/ao"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/argocd"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlabci"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/promoter"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/tekton"
+	"github.com/openshiftkraft/eagleeye/internal/correlate"
+	"github.com/openshiftkraft/eagleeye/internal/events"
+)
+
+// Secrets reads an engine's secret value (key of Secret eagleeye-engine-<engine>).
+type Secrets func(ctx context.Context, engine, key string) (string, error)
+
+// SecretsIn reads engine secrets from namespace ns.
+func SecretsIn(c client.Reader, ns string) Secrets {
+	return func(ctx context.Context, engine, key string) (string, error) {
+		var s corev1.Secret
+		if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: "eagleeye-engine-" + engine}, &s); err != nil {
+			return "", err
+		}
+		v, ok := s.Data[key]
+		if !ok {
+			return "", fmt.Errorf("secret eagleeye-engine-%s has no %s", engine, key)
+		}
+		return string(v), nil
+	}
+}
+
+func list(s string) []string {
+	var out []string
+	for _, x := range strings.Split(s, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// Build returns the adapter of engine name.
+func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.Client, secrets Secrets,
+	resolve func(context.Context) (*correlate.Resolver, error)) (adapter.Engine, error) {
+	cfg := spec.Config
+	need := func(keys ...string) error {
+		var missing []string
+		for _, k := range keys {
+			if cfg[k] == "" {
+				missing = append(missing, k)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("engine %s (%s): config needs %s", name, spec.Type, strings.Join(missing, ", "))
+		}
+		return nil
+	}
+	switch spec.Type {
+	case "ao":
+		if err := need("url", "clientId"); err != nil {
+			return nil, err
+		}
+		secret, err := secrets(ctx, name, "clientSecret")
+		if err != nil {
+			return nil, err
+		}
+		hooks := map[string]string{}
+		for k, v := range cfg {
+			if flow, ok := strings.CutPrefix(k, "webhook."); ok {
+				hooks[flow] = v
+			}
+		}
+		return &ao.Adapter{Engine: name, BaseURL: cfg["url"], ClientID: cfg["clientId"], ClientSecret: secret,
+			Webhooks: hooks, HTTP: http.DefaultClient, Resolve: resolve}, nil
+	case "tekton":
+		if err := need("namespaces"); err != nil {
+			return nil, err
+		}
+		return &tekton.Adapter{Engine: name, C: c, Namespaces: list(cfg["namespaces"]), ConsoleURL: cfg["consoleUrl"], Resolve: resolve}, nil
+	case "gitlab-ci":
+		if err := need("url", "projects"); err != nil {
+			return nil, err
+		}
+		token, err := secrets(ctx, name, "token")
+		if err != nil {
+			return nil, err
+		}
+		return &gitlabci.Adapter{Engine: name, BaseURL: cfg["url"], Token: token, Projects: list(cfg["projects"]), Resolve: resolve}, nil
+	case "argocd":
+		ns := cfg["namespace"]
+		if ns == "" {
+			ns = "openshift-gitops"
+		}
+		return &argocd.Adapter{Engine: name, C: c, Namespace: ns, ArgoURL: cfg["url"], ConsoleURL: cfg["consoleUrl"], Resolve: resolve}, nil
+	case "gitops-promoter":
+		return &promoter.Adapter{Engine: name, C: c, Namespace: cfg["namespace"], Resolve: resolve}, nil
+	case "events":
+		if err := need("source"); err != nil {
+			return nil, err
+		}
+		return &events.Engine{Source: cfg["source"]}, nil
+	}
+	return nil, fmt.Errorf("engine %s: no live adapter for type %q", name, spec.Type)
+}
+
+// Engines builds one adapter per engine the workflows and promotion flows declare (engines with the
+// same name must agree). Engines that cannot be built are reported, not fatal: the others still run.
+func Engines(ctx context.Context, c client.Client, secrets Secrets) (map[string]adapter.Engine, []error) {
+	resolve := func(ctx context.Context) (*correlate.Resolver, error) { return correlate.Load(ctx, c) }
+	specs := map[string]v1alpha1.EngineSpec{}
+	var errs []error
+	var wfs v1alpha1.WorkflowList
+	var pfs v1alpha1.PromotionFlowList
+	if err := c.List(ctx, &wfs); err != nil {
+		return nil, []error{err}
+	}
+	if err := c.List(ctx, &pfs); err != nil {
+		return nil, []error{err}
+	}
+	add := func(owner string, engines map[string]v1alpha1.EngineSpec) {
+		for n, s := range engines {
+			if prev, ok := specs[n]; ok && prev.Type != s.Type {
+				errs = append(errs, fmt.Errorf("%s: engine %s is %s here but %s elsewhere", owner, n, s.Type, prev.Type))
+				continue
+			}
+			if len(s.Config) >= len(specs[n].Config) {
+				specs[n] = s
+			}
+		}
+	}
+	for _, wf := range wfs.Items {
+		add("workflow "+wf.Name, wf.Spec.Engines)
+	}
+	for _, pf := range pfs.Items {
+		add("promotion flow "+pf.Name, pf.Spec.Engines)
+	}
+	names := make([]string, 0, len(specs))
+	for n := range specs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := map[string]adapter.Engine{}
+	for _, n := range names {
+		e, err := Build(ctx, n, specs[n], c, secrets, resolve)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		out[n] = e
+	}
+	return out, errs
+}

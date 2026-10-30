@@ -27,7 +27,7 @@ type Type struct {
 var Types = map[string]Type{
 	"ao":              {Name: "ao", RefKeys: []string{"workflow", "node", "jobTemplate"}, CanStart: true, HasGates: true},
 	"tekton":          {Name: "tekton", RefKeys: []string{"pipeline", "task", "namespace", "approvalTask"}, CanStart: true, HasGates: true},
-	"gitlab-ci":       {Name: "gitlab-ci", RefKeys: []string{"project", "pipeline", "job", "environment"}, CanStart: true, HasGates: true},
+	"gitlab-ci":       {Name: "gitlab-ci", RefKeys: []string{"project", "ref", "pipeline", "job", "environment"}, CanStart: true, HasGates: true},
 	"argocd":          {Name: "argocd", RefKeys: []string{"application", "namespace"}, CanStart: true, HasGates: true, CanDeploy: true},
 	"gitops-promoter": {Name: "gitops-promoter", RefKeys: []string{"promotionStrategy", "key", "namespace"}, HasGates: true},
 	"events":          {Name: "events", RefKeys: []string{"source", "type", "step"}, HasGates: true},
