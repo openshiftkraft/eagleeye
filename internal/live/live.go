@@ -19,6 +19,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlabci"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/promoter"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/tekton"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/tpa"
 	"github.com/openshiftkraft/eagleeye/internal/correlate"
 	"github.com/openshiftkraft/eagleeye/internal/events"
 )
@@ -59,7 +60,7 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 	for k, v := range spec.Config {
 		cfg[k] = v
 	}
-	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source"} {
+	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source", "issuerUrl"} {
 		if cfg[k] == "" {
 			if v, err := secrets(ctx, name, k); err == nil {
 				cfg[k] = v
@@ -117,6 +118,20 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		return &argocd.Adapter{Engine: name, C: c, Namespace: ns, ArgoURL: cfg["url"], ConsoleURL: cfg["consoleUrl"], Resolve: resolve}, nil
 	case "gitops-promoter":
 		return &promoter.Adapter{Engine: name, C: c, Namespace: cfg["namespace"], Resolve: resolve}, nil
+	case "tpa":
+		if err := need("url", "issuerUrl"); err != nil {
+			return nil, err
+		}
+		secret, err := secrets(ctx, name, "clientSecret")
+		if err != nil {
+			return nil, err
+		}
+		id := cfg["clientId"]
+		if id == "" {
+			id = "cli"
+		}
+		return &tpa.Adapter{Engine: name, BaseURL: cfg["url"], IssuerURL: cfg["issuerUrl"], ClientID: id, ClientSecret: secret,
+			Resolve: resolve}, nil
 	case "events":
 		if err := need("source"); err != nil {
 			return nil, err

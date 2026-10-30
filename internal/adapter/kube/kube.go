@@ -114,3 +114,14 @@ func Short(sha string) string {
 	}
 	return sha
 }
+
+// UpsertStep sets a step, once per name (steps are a keyed list).
+func UpsertStep(steps []v1alpha1.StepStatus, s v1alpha1.StepStatus) []v1alpha1.StepStatus {
+	for i := range steps {
+		if steps[i].Step == s.Step {
+			steps[i] = s
+			return steps
+		}
+	}
+	return append(steps, s)
+}

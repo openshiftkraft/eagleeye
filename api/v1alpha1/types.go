@@ -12,7 +12,7 @@ var Kinds = []string{
 
 // EngineSpec declares a workflow engine (or event source) the workflow's steps are bound to.
 type EngineSpec struct {
-	// +kubebuilder:validation:Enum=ao;tekton;gitlab-ci;argocd;gitops-promoter;events;fixture
+	// +kubebuilder:validation:Enum=ao;tekton;gitlab-ci;argocd;gitops-promoter;events;tpa;fixture
 	Type        string `json:"type"`
 	DisplayName string `json:"displayName,omitempty"`
 	// Config is engine-specific: base URL, namespace, event source...

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -14,6 +15,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/adapter/fixture"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/kube"
 	"github.com/openshiftkraft/eagleeye/internal/correlate"
+	"github.com/openshiftkraft/eagleeye/internal/onboard"
 	"github.com/openshiftkraft/eagleeye/internal/workflow"
 )
 
@@ -118,6 +120,75 @@ func TestState(t *testing.T) {
 		u := map[string]any{"status": map[string]any{"conditions": []any{map[string]any{"type": "Succeeded", "status": cond[0], "reason": cond[1]}}}}
 		if got := State(u); got != want {
 			t.Errorf("%v: %s, want %s", cond, got, want)
+		}
+	}
+}
+
+// onboarded is an app onboarded with the release template, and its resolved workflow.
+func onboarded(t *testing.T) []client.Object {
+	t.Helper()
+	tp, err := onboard.EmbeddedTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &v1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "lw-demo-help-app", Namespace: "eagleeye-apps"},
+		Spec: v1alpha1.AppSpec{GitlabPath: "eagleeye-samples/lw-demo-help-app",
+			Source: &v1alpha1.AppSource{GitlabProject: "eagleeye-samples/lw-demo-help-app"}}}
+	res := onboard.Sync(context.Background(), onboard.Files{".eagleeye/app.yaml": "workflow: {template: release}\n"}, tp, app)
+	if len(res.Errors) > 0 {
+		t.Fatal(res.Errors)
+	}
+	app.Spec.Workflow = res.App.Spec.Workflow
+	return []client.Object{app, res.Workflow}
+}
+
+func TestStartRun(t *testing.T) {
+	ci := "lw-demo-help-app-ci"
+	pr := obj(PipelineRun, ci, "lw-demo-help-app-pull-request-x7", map[string]string{
+		LabelRun: RunLabel("eagleeye-apps/lw-demo-help-app-mr-3"), LabelApp: "lw-demo-help-app"},
+		map[string]any{"spec": map[string]any{"pipelineRef": map[string]any{"name": "pull-request"}},
+			"status": map[string]any{"startTime": "2026-10-30T15:00:00Z",
+				"conditions": []any{map[string]any{"type": "Succeeded", "status": "Unknown", "reason": "Running"}}}})
+	pr.SetAnnotations(map[string]string{AnnotationPullRequest: "3"})
+	other := obj(PipelineRun, ci, "lw-demo-help-app-lint-1", map[string]string{
+		LabelRun: RunLabel("eagleeye-apps/lw-demo-help-app-mr-4"), LabelApp: "lw-demo-help-app"},
+		map[string]any{"spec": map[string]any{"pipelineRef": map[string]any{"name": "lint"}}})
+	res := correlate.FromObjects(onboarded(t))
+	a := &Adapter{Engine: "tekton", C: kube.Fake([]schema.GroupVersionKind{PipelineRun, ApprovalTask}, pr, other),
+		Namespaces: []string{ci}, Resolve: func(context.Context) (*correlate.Resolver, error) { return res, nil }}
+
+	for round := 0; round < 2; round++ { // stable across observations
+		objs, err := a.Observe(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r *v1alpha1.Run
+		var ar *v1alpha1.AppRun
+		for _, o := range objs {
+			switch x := o.(type) {
+			case *v1alpha1.Run:
+				r = x
+			case *v1alpha1.AppRun:
+				ar = x
+			}
+		}
+		if r == nil || r.Name != "lw-demo-help-app-mr-3" || r.Spec.Workflow != "lw-demo-help-app-workflow" ||
+			r.Status.Trigger.Kind != "change" || len(r.Status.Executions) != 1 {
+			t.Fatalf("run = %+v", r)
+		}
+		steps := map[string]v1alpha1.State{}
+		for _, s := range ar.Status.Steps {
+			if _, dup := steps[s.Step]; dup {
+				t.Fatalf("duplicate step %s", s.Step)
+			}
+			steps[s.Step] = s.State
+		}
+		if len(steps) != 5 || steps["Checks"] != v1alpha1.Running || steps["Build"] != v1alpha1.Pending ||
+			ar.Status.Change != "lw-demo-help-app-mr-3" || ar.Spec.Run != r.Name {
+			t.Fatalf("app run = %+v steps %v", ar, steps)
+		}
+		if len(objs) != 2 { // the lint pipeline does not start the flow
+			t.Fatalf("objects = %d", len(objs))
 		}
 	}
 }

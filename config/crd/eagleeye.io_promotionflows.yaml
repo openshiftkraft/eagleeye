@@ -62,6 +62,7 @@ spec:
                       - argocd
                       - gitops-promoter
                       - events
+                      - tpa
                       - fixture
                       type: string
                   required:

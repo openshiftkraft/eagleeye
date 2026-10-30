@@ -31,6 +31,7 @@ var Types = map[string]Type{
 	"argocd":          {Name: "argocd", RefKeys: []string{"application", "namespace"}, CanStart: true, HasGates: true, CanDeploy: true},
 	"gitops-promoter": {Name: "gitops-promoter", RefKeys: []string{"promotionStrategy", "key", "namespace"}, HasGates: true},
 	"events":          {Name: "events", RefKeys: []string{"source", "type", "step"}, HasGates: true},
+	"tpa":             {Name: "tpa", RefKeys: []string{"label"}},
 	"fixture":         {Name: "fixture", CanStart: true, HasGates: true, CanDeploy: true},
 }
 

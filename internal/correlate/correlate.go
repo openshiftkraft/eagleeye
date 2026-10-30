@@ -32,7 +32,7 @@ type run struct {
 }
 
 type app struct {
-	namespace, name, gitlabPath, flow string
+	namespace, name, gitlabPath, flow, workflow string
 }
 
 // Resolver indexes runs, app runs and apps.
@@ -94,7 +94,8 @@ func FromObjects(objs []client.Object) *Resolver {
 			r.appRuns[k] = append(r.appRuns[k], x.Spec.App)
 			r.arNames[k+"/"+x.Spec.App] = x.Name
 		case *v1alpha1.App:
-			r.apps = append(r.apps, app{namespace: x.Namespace, name: x.Name, gitlabPath: x.Spec.GitlabPath, flow: x.Spec.PromotionFlow})
+			r.apps = append(r.apps, app{namespace: x.Namespace, name: x.Name, gitlabPath: x.Spec.GitlabPath,
+				flow: x.Spec.PromotionFlow, workflow: x.Spec.Workflow})
 		case *v1alpha1.Workflow:
 			r.workflows[x.Namespace+"/"+x.Name] = x
 		case *v1alpha1.PromotionFlow:
@@ -200,10 +201,14 @@ type AppRef struct {
 func (r *Resolver) Apps() []AppRef {
 	var out []AppRef
 	for _, a := range r.apps {
-		ref := AppRef{Namespace: a.namespace, Name: a.name, GitlabPath: a.gitlabPath, Flow: r.flows[a.namespace+"/"+a.flow]}
+		ref := AppRef{Namespace: a.namespace, Name: a.name, GitlabPath: a.gitlabPath, Flow: r.flows[a.namespace+"/"+a.flow],
+			Workflow: r.workflows[a.namespace+"/"+a.workflow]}
 		for _, x := range r.runs { // newest first
 			if x.Namespace == a.namespace && slices.Contains(r.appRuns[x.Key()], a.name) {
-				ref.Guid, ref.Workflow = x.guid, r.workflows[x.Namespace+"/"+x.workflow]
+				ref.Guid = x.guid
+				if ref.Workflow == nil {
+					ref.Workflow = r.workflows[x.Namespace+"/"+x.workflow]
+				}
 				break
 			}
 		}
@@ -239,4 +244,27 @@ func Step(wf *v1alpha1.Workflow, engine string, app bool, match map[string]strin
 		}
 	}
 	return ""
+}
+
+// App returns an enrolled app.
+func (r *Resolver) App(ns, name string) (AppRef, bool) {
+	for _, a := range r.Apps() {
+		if a.Namespace == ns && a.Name == name {
+			return a, true
+		}
+	}
+	return AppRef{}, false
+}
+
+// Runs lists the runs (newest first) with their apps.
+func (r *Resolver) Runs() []Target {
+	var out []Target
+	for _, x := range r.runs {
+		for _, a := range r.appRuns[x.Key()] {
+			t := x.Target
+			t.App, t.AppRun = a, r.arNames[x.Key()+"/"+a]
+			out = append(out, t)
+		}
+	}
+	return out
 }

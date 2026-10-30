@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -159,6 +160,9 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 			}
 			slog.Info("applied", "engine", name, "objects", len(objs))
 		}
+		if err := rollup(ctx, c); err != nil {
+			slog.Error("rollup", "err", err)
+		}
 		if once {
 			return nil
 		}
@@ -168,6 +172,48 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 		case <-time.After(interval):
 		}
 	}
+}
+
+// rollup sets each live AppRun's state from its steps and each Run's from its AppRuns: several
+// engines fill the steps, none of them sees the whole run.
+func rollup(ctx context.Context, c client.Client) error {
+	var ars v1alpha1.AppRunList
+	if err := c.List(ctx, &ars); err != nil {
+		return err
+	}
+	byRun := map[string][]v1alpha1.State{}
+	var objs []client.Object
+	for _, ar := range ars.Items {
+		if len(ar.Status.Steps) == 0 || ar.Labels[v1alpha1.LabelRun] == "" {
+			continue
+		}
+		st := v1alpha1.Worst(v1alpha1.StepStates(ar.Status.Steps)...)
+		k := ar.Namespace + "/" + ar.Spec.Run
+		byRun[k] = append(byRun[k], st)
+		if st != ar.Status.State {
+			o := &v1alpha1.AppRun{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AppRun"},
+				ObjectMeta: metav1.ObjectMeta{Name: ar.Name, Namespace: ar.Namespace}}
+			o.Status.State = st
+			objs = append(objs, o)
+		}
+	}
+	var runs v1alpha1.RunList
+	if err := c.List(ctx, &runs); err != nil {
+		return err
+	}
+	for _, r := range runs.Items {
+		states, ok := byRun[r.Namespace+"/"+r.Name]
+		if !ok {
+			continue
+		}
+		if st := v1alpha1.Worst(states...); st != r.Status.State {
+			o := &v1alpha1.Run{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Run"},
+				ObjectMeta: metav1.ObjectMeta{Name: r.Name, Namespace: r.Namespace}}
+			o.Status.State = st
+			objs = append(objs, o)
+		}
+	}
+	return apply(ctx, c, "rollup", "", objs)
 }
 
 // onboardApps publishes the templates, then syncs every App that has a source: its .eagleeye/

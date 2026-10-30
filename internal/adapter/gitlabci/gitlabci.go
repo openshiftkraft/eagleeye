@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -179,13 +180,17 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 					appRuns[t.Key()+"/"+t.AppRun] = ar
 					out = append(out, ar)
 				}
-				ar.Status.Steps = append(ar.Status.Steps, v1alpha1.StepStatus{Step: runStep, State: State(j.Status),
+				ar.Status.Steps = kube.UpsertStep(ar.Status.Steps, v1alpha1.StepStatus{Step: runStep, State: State(j.Status),
 					Actor: &v1alpha1.Actor{Kind: "platform", Who: a.Engine},
 					Links: []v1alpha1.Link{{Kind: "job", URL: j.WebURL, Label: j.Name}}})
 			}
 		}
 	}
-	return out, nil
+	changes, err := a.changes(ctx, res)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, changes...), nil
 }
 
 // boundStep returns the step whose gate, or run, is this job.
@@ -272,4 +277,154 @@ func (a *Adapter) Start(ctx context.Context, b v1alpha1.Binding, params map[stri
 		return v1alpha1.Execution{}, err
 	}
 	return v1alpha1.Execution{Engine: a.Engine, Flow: ref, ID: fmt.Sprint(pl.ID), URL: pl.WebURL, State: State(pl.Status)}, nil
+}
+
+// A release run is named after its merge request: <app>-mr-<iid>.
+var mrRun = regexp.MustCompile(`-mr-(\d+)$`)
+
+type mergeRequest struct {
+	IID            int64      `json:"iid"`
+	Title          string     `json:"title"`
+	State          string     `json:"state"` // opened, merged, closed
+	SourceBranch   string     `json:"source_branch"`
+	TargetBranch   string     `json:"target_branch"`
+	WebURL         string     `json:"web_url"`
+	SHA            string     `json:"sha"`
+	MergeCommitSHA string     `json:"merge_commit_sha"`
+	CreatedAt      time.Time  `json:"created_at"`
+	MergedAt       *time.Time `json:"merged_at"`
+	Author         struct {
+		Username string `json:"username"`
+	} `json:"author"`
+	MergedBy *struct {
+		Username string `json:"username"`
+	} `json:"merged_by"`
+}
+
+type commit struct {
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	AuthorName string    `json:"author_name"`
+	CreatedAt  time.Time `json:"created_at"`
+	WebURL     string    `json:"web_url"`
+}
+
+type issue struct {
+	IID       int64     `json:"iid"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	WebURL    string    `json:"web_url"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// changeSteps returns the steps bound to this engine that produce the change and its merge, with
+// the project they name.
+func changeSteps(wf *v1alpha1.Workflow, engine string) (change, merge, project string) {
+	if wf == nil {
+		return
+	}
+	for _, d := range wf.Spec.AppSteps {
+		if d.Run == nil || d.Run.Engine != engine || d.Run.Ref["project"] == "" {
+			continue
+		}
+		for _, p := range d.Produces {
+			switch p {
+			case "Change":
+				change, project = d.Name, d.Run.Ref["project"]
+			case "Change.merge":
+				merge, project = d.Name, d.Run.Ref["project"]
+			}
+		}
+	}
+	return
+}
+
+// changes follows the merge request of each release run: the Change (commits, merge), the issues it
+// closes as WorkItems, and the run's change and merge steps.
+func (a *Adapter) changes(ctx context.Context, res *correlate.Resolver) ([]client.Object, error) {
+	var out []client.Object
+	for _, t := range res.Runs() {
+		m := mrRun.FindStringSubmatch(t.Run)
+		if m == nil || t.AppRun == "" {
+			continue
+		}
+		changeStep, mergeStep, p := changeSteps(res.Workflow(t), a.Engine)
+		if p == "" {
+			continue
+		}
+		var mr mergeRequest
+		if err := a.call(ctx, http.MethodGet, fmt.Sprintf("%s/merge_requests/%s", project(p), m[1]), nil, &mr); err != nil {
+			return nil, err
+		}
+		var commits []commit
+		if err := a.call(ctx, http.MethodGet, fmt.Sprintf("%s/merge_requests/%s/commits", project(p), m[1]), nil, &commits); err != nil {
+			return nil, err
+		}
+		var issues []issue
+		if err := a.call(ctx, http.MethodGet, fmt.Sprintf("%s/merge_requests/%s/closes_issues", project(p), m[1]), nil, &issues); err != nil {
+			return nil, err
+		}
+		name := t.App + "-mr-" + m[1]
+		ch := &v1alpha1.Change{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Change"},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: t.Namespace,
+				Labels: map[string]string{v1alpha1.LabelRun: t.Run, v1alpha1.LabelApp: t.App}},
+			Spec: v1alpha1.ChangeSpec{Provider: "gitlab"}}
+		created := metav1.NewTime(mr.CreatedAt)
+		ch.Status.Title, ch.Status.SourceBranch, ch.Status.TargetBranch, ch.Status.MRState = mr.Title, mr.SourceBranch, mr.TargetBranch, mr.State
+		ch.Status.StartedAt, ch.Status.FinishedAt = &created, mt(mr.MergedAt)
+		ch.Status.Links = []v1alpha1.Link{{Kind: "mr", URL: mr.WebURL, Label: fmt.Sprintf("MR !%d", mr.IID)}}
+		ch.Status.Identifiers = map[string]string{"iid": fmt.Sprint(mr.IID), "headSha": mr.SHA}
+		ch.Status.State = map[string]v1alpha1.State{"merged": v1alpha1.Succeeded, "closed": v1alpha1.Failed}[mr.State]
+		if ch.Status.State == "" {
+			ch.Status.State = v1alpha1.Waiting
+		}
+		for i := len(commits) - 1; i >= 0; i-- { // GitLab lists newest first
+			c := commits[i]
+			ch.Status.Commits = append(ch.Status.Commits, v1alpha1.Commit{SHA: c.ID, Title: c.Title, URL: c.WebURL,
+				At: metav1.NewTime(c.CreatedAt), Actor: v1alpha1.Actor{Kind: "person", Who: c.AuthorName}})
+		}
+		mergeState := ch.Status.State
+		var merger *v1alpha1.Actor
+		if mr.State == "merged" && mr.MergedBy != nil {
+			merger = &v1alpha1.Actor{Kind: "person", Who: mr.MergedBy.Username}
+			ch.Status.Merge = &v1alpha1.Merge{By: "person", Actor: mr.MergedBy.Username, At: mt(mr.MergedAt)}
+			if mr.MergeCommitSHA != "" {
+				ch.Status.MergeCommit = &v1alpha1.Commit{SHA: mr.MergeCommitSHA, URL: strings.TrimSuffix(mr.WebURL, fmt.Sprintf("/-/merge_requests/%d", mr.IID)) + "/-/commit/" + mr.MergeCommitSHA,
+					Title: fmt.Sprintf("Merge branch '%s' into '%s'", mr.SourceBranch, mr.TargetBranch), Actor: *merger, At: *mt(mr.MergedAt)}
+				ch.Status.Identifiers["mergeCommitSha"] = mr.MergeCommitSHA
+			}
+		}
+		out = append(out, ch)
+
+		ar := kube.AppRun(t.Namespace, t.AppRun)
+		ar.Status.Change = name
+		mrLink := []v1alpha1.Link{{Kind: "mr", URL: mr.WebURL, Label: fmt.Sprintf("MR !%d", mr.IID)}}
+		if changeStep != "" {
+			ar.Status.Steps = kube.UpsertStep(ar.Status.Steps, v1alpha1.StepStatus{Step: changeStep, State: v1alpha1.Succeeded,
+				Ref: "Change/" + name, Actor: &v1alpha1.Actor{Kind: "person", Who: mr.Author.Username}, Links: mrLink})
+		}
+		if mergeStep != "" {
+			ar.Status.Steps = kube.UpsertStep(ar.Status.Steps, v1alpha1.StepStatus{Step: mergeStep, State: mergeState,
+				Ref: "Change/" + name, Actor: merger, Links: mrLink})
+		}
+		for _, is := range issues {
+			wi := &v1alpha1.WorkItem{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "WorkItem"},
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-issue-%d", t.App, is.IID), Namespace: t.Namespace,
+					Labels: map[string]string{v1alpha1.LabelRun: t.Run, v1alpha1.LabelApp: t.App}},
+				Spec: v1alpha1.WorkItemSpec{Provider: "gitlab"}}
+			at := metav1.NewTime(is.CreatedAt)
+			wi.Status.Number, wi.Status.Role, wi.Status.Title, wi.Status.TicketState = fmt.Sprintf("#%d", is.IID), "child", is.Title, is.State
+			wi.Status.StartedAt, wi.Status.Links = &at, []v1alpha1.Link{{Kind: "issue", URL: is.WebURL, Label: fmt.Sprintf("#%d", is.IID)}}
+			wi.Status.State = v1alpha1.Running
+			if is.State == "closed" {
+				wi.Status.State = v1alpha1.Succeeded
+			}
+			out = append(out, wi)
+			if ar.Status.Ticket == "" {
+				ar.Status.Ticket = wi.Name
+			}
+		}
+		out = append(out, ar)
+	}
+	return out, nil
 }

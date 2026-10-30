@@ -11,6 +11,7 @@ spec:
     tekton: {type: tekton, displayName: Tekton, config: {namespaces: "{{app}}-ci"}}
     gitlab: {type: gitlab-ci, displayName: GitLab, config: {projects: "{{project}}"}}
     argocd: {type: argocd, displayName: Argo CD}
+    tpa: {type: tpa, displayName: Trusted Profile Analyzer, config: {label: app}}
   conductor: tekton
   correlation: [eagleeye.io/run]
   flows:

@@ -85,13 +85,25 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			l := pr.GetLabels()
 			t, ok := res.ByRunKey(runKey(l[LabelRun]), l[LabelApp])
 			if !ok {
-				continue
+				// the conductor's start pipeline begins the run: create it
+				created, ct := a.startRun(res, &pr)
+				if created == nil {
+					continue
+				}
+				out = append(out, created...)
+				t = ct
+				runs[t.Key()] = created[0].(*v1alpha1.Run)
+				appRuns[t.Key()+"/"+t.AppRun] = created[1].(*v1alpha1.AppRun)
 			}
 			byPR[ns+"/"+pr.GetName()] = t
 			state := State(pr.Object)
 			url := a.url(ns, "tekton.dev~v1~PipelineRun", pr.GetName())
 			pipeline := kube.Str(pr.Object, "spec", "pipelineRef", "name")
-			step := correlate.Step(res.Workflow(t), a.Engine, t.App != "", map[string]string{"pipeline": pipeline})
+			wf := res.Workflow(t)
+			if app, ok := res.App(t.Namespace, t.App); wf == nil && ok { // a run created in this pass
+				wf = app.Workflow
+			}
+			step := correlate.Step(wf, a.Engine, t.App != "", map[string]string{"pipeline": pipeline})
 
 			r := runs[t.Key()]
 			if r == nil {
@@ -101,6 +113,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			}
 			r.Status.Executions = append(r.Status.Executions, v1alpha1.Execution{Engine: a.Engine, Flow: pipeline, Step: step,
 				ID: pr.GetName(), URL: url, State: state, StartedAt: kube.Time(pr.Object, "status", "startTime")})
+
 			if step == "" || t.AppRun == "" {
 				continue
 			}
@@ -110,7 +123,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				appRuns[t.Key()+"/"+t.AppRun] = ar
 				out = append(out, ar)
 			}
-			ar.Status.Steps = append(ar.Status.Steps, v1alpha1.StepStatus{Step: step, State: state,
+			ar.Status.Steps = kube.UpsertStep(ar.Status.Steps, v1alpha1.StepStatus{Step: step, State: state,
 				Actor: &v1alpha1.Actor{Kind: "platform", Who: a.Engine},
 				Links: []v1alpha1.Link{{Kind: "pipelineRun", URL: url, Label: pr.GetName()}}})
 		}
@@ -127,6 +140,52 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		}
 	}
 	return out, nil
+}
+
+// AnnotationPullRequest is Pipelines as Code's merge request number on a PipelineRun.
+const AnnotationPullRequest = "pipelinesascode.tekton.dev/pull-request"
+
+// startRun creates the Run and AppRun a PipelineRun of the workflow's start pipeline begins: the
+// conductor labels it with the run key (namespace.name) and the app, the app's workflow says which
+// pipeline starts it. Every step of the workflow starts Pending; this and later PipelineRuns fill them.
+func (a *Adapter) startRun(res *correlate.Resolver, pr *unstructured.Unstructured) ([]client.Object, correlate.Target) {
+	l := pr.GetLabels()
+	ns, name, ok := strings.Cut(runKey(l[LabelRun]), "/")
+	if !ok || name == "" || l[LabelApp] == "" {
+		return nil, correlate.Target{}
+	}
+	app, ok := res.App(ns, l[LabelApp])
+	if !ok || app.Workflow == nil {
+		return nil, correlate.Target{}
+	}
+	wf := app.Workflow
+	start := wf.Spec.Flows["start"]
+	if wf.Spec.Conductor != a.Engine || start.Engine != a.Engine ||
+		start.Ref["pipeline"] != kube.Str(pr.Object, "spec", "pipelineRef", "name") {
+		return nil, correlate.Target{}
+	}
+	at := kube.Time(pr.Object, "metadata", "creationTimestamp")
+	if st := kube.Time(pr.Object, "status", "startTime"); st != nil {
+		at = st
+	}
+	t := correlate.Target{Namespace: ns, Run: name, App: app.Name, AppRun: name + "-" + app.Name}
+	r := kube.Run(ns, name)
+	r.Labels = map[string]string{v1alpha1.LabelRun: name, v1alpha1.LabelApp: app.Name}
+	r.Spec.Workflow = wf.Name
+	r.Status.State, r.Status.StartedAt = v1alpha1.Running, at
+	r.Status.Trigger = &v1alpha1.Trigger{Kind: "change", Source: a.Engine, ReceivedAt: at}
+	r.Status.AppRuns = []string{t.AppRun}
+	ar := kube.AppRun(ns, t.AppRun)
+	ar.Labels = r.Labels
+	ar.Spec.Run, ar.Spec.App = name, app.Name
+	ar.Status.State, ar.Status.StartedAt = v1alpha1.Running, at
+	for _, d := range wf.Spec.AppSteps {
+		ar.Status.Steps = append(ar.Status.Steps, v1alpha1.StepStatus{Step: d.Name, State: v1alpha1.Pending})
+	}
+	if mr := pr.GetAnnotations()[AnnotationPullRequest]; mr != "" {
+		ar.Status.Change = app.Name + "-mr-" + mr
+	}
+	return []client.Object{r, ar}, t
 }
 
 func (a *Adapter) gate(t correlate.Target, at *unstructured.Unstructured) *v1alpha1.Gate {
