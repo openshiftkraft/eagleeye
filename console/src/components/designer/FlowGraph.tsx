@@ -1,4 +1,5 @@
-import type { FC } from 'react';
+import { useRef, useState } from 'react';
+import type { DragEvent, FC, MouseEvent } from 'react';
 
 import type { FlowStep, WorkflowSpec } from './api';
 
@@ -15,7 +16,7 @@ const LABEL = 26;
 // phase boxes: margin around their steps
 const BOX = 14;
 
-type Edge = { from: string; to: string; label: string; when?: string; back: boolean };
+type Edge = { from: string; index: number; to: string; label: string; when?: string; back: boolean };
 
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -37,9 +38,9 @@ const layout = (steps: FlowStep[], start: string) => {
   if (byId.has(start)) dfs(start);
   steps.forEach((s) => !state.has(s.id) && dfs(s.id));
   steps.forEach((s) =>
-    (s.next ?? []).forEach((n) => {
+    (s.next ?? []).forEach((n, index) => {
       if (byId.has(n.to)) {
-        edges.push({ from: s.id, to: n.to, label: n.label ?? '', when: n.when, back: back.has(`${s.id}>${n.to}`) });
+        edges.push({ from: s.id, index, to: n.to, label: n.label ?? '', when: n.when, back: back.has(`${s.id}>${n.to}`) });
       }
     }),
   );
@@ -140,20 +141,79 @@ const doneBy = (spec: WorkflowSpec, s: FlowStep) => {
 const LINE = 'var(--pf-t--global--border--color--hover)';
 const SUBTLE = 'var(--pf-t--global--text--color--subtle)';
 
-export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (id: string) => void }> = ({
+export type EdgeRef = { from: string; index: number };
+
+type Props = {
+  spec: WorkflowSpec;
+  selected?: string;
+  onSelect: (id: string) => void;
+  /** Edit mode: transitions are selectable, steps get a handle to connect them, offers drop in. */
+  editing?: boolean;
+  selectedEdge?: EdgeRef;
+  onSelectEdge?: (e: EdgeRef) => void;
+  onConnect?: (from: string, to: string) => void;
+  /** A palette offer dropped on the canvas: after the step it was dropped on, if any. */
+  onDropOffer?: (key: string, after?: string) => void;
+};
+
+export const FlowGraph: FC<Props> = ({
   spec,
   selected,
   onSelect,
+  editing,
+  selectedEdge,
+  onSelectEdge,
+  onConnect,
+  onDropOffer,
 }) => {
+  const svg = useRef<SVGSVGElement>(null);
+  const [drag, setDrag] = useState<{ from: string; x: number; y: number }>();
   const steps = spec.steps ?? [];
-  if (steps.length === 0) return null;
-  const start = spec.start || steps[0].id;
-  const g = layout(steps, start);
-  const startPos = g.pos.get(start);
+  const start = spec.start || steps[0]?.id;
+  const g = layout(steps, start ?? '');
+  const startPos = start ? g.pos.get(start) : undefined;
   let backIndex = 0;
 
+  // pointer position in the drawing's coordinates
+  const at = (e: { clientX: number; clientY: number }) => {
+    const m = svg.current?.getScreenCTM();
+    if (!m) return { x: 0, y: 0 };
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    return { x: p.x, y: p.y };
+  };
+  const stepAt = (p: { x: number; y: number }) =>
+    steps.find((s) => {
+      const q = g.pos.get(s.id);
+      return q && p.x >= q.x && p.x <= q.x + W && p.y >= q.y && p.y <= q.y + H;
+    })?.id;
+
+  const width = Math.max(g.width, editing ? 640 : 0);
+  const height = Math.max(g.height, editing ? 220 : 0);
+
   return (
-    <svg width={g.width} height={g.height} role="img" aria-label="Workflow steps" style={{ display: 'block' }}>
+    <svg
+      ref={svg}
+      width={width}
+      height={height}
+      role="img"
+      aria-label="Workflow steps"
+      style={{ display: 'block' }}
+      onMouseMove={(e: MouseEvent) => drag && setDrag({ ...drag, ...at(e) })}
+      onMouseUp={(e: MouseEvent) => {
+        if (!drag) return;
+        const to = stepAt(at(e));
+        if (to && to !== drag.from) onConnect?.(drag.from, to);
+        setDrag(undefined);
+      }}
+      onMouseLeave={() => setDrag(undefined)}
+      onDragOver={(e: DragEvent) => editing && e.preventDefault()}
+      onDrop={(e: DragEvent) => {
+        const key = e.dataTransfer.getData('text/x-eagleeye-offer');
+        if (!editing || !key) return;
+        e.preventDefault();
+        onDropOffer?.(key, stepAt(at(e)));
+      }}
+    >
       <defs>
         <marker id="ee-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M0,0 L10,5 L0,10 z" fill={LINE} />
@@ -212,10 +272,23 @@ export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (i
           ly = (y1 + y2) / 2 - 6;
           text = short(text || (e.when ? 'if' : ''), 14);
         }
+        const isSel = selectedEdge?.from === e.from && selectedEdge.index === e.index;
         return (
-          <g key={`${e.from}>${e.to}`}>
+          <g
+            key={`${e.from}>${e.to}`}
+            onClick={editing ? () => onSelectEdge?.({ from: e.from, index: e.index }) : undefined}
+            style={editing ? { cursor: 'pointer' } : undefined}
+          >
             <title>{[e.label, e.when].filter(Boolean).join(': ') || 'next'}</title>
-            <path d={d} fill="none" stroke={LINE} strokeDasharray={e.back ? '5 4' : undefined} markerEnd="url(#ee-arrow)" />
+            {editing && <path d={d} fill="none" stroke="transparent" strokeWidth={12} />}
+            <path
+              d={d}
+              fill="none"
+              stroke={isSel ? 'var(--pf-t--global--border--color--clicked)' : LINE}
+              strokeWidth={isSel ? 2.5 : 1}
+              strokeDasharray={e.back ? '5 4' : undefined}
+              markerEnd="url(#ee-arrow)"
+            />
             {text && (
               <text x={lx} y={ly} textAnchor="middle" fontSize={11} fill={SUBTLE}>
                 {text}
@@ -263,7 +336,7 @@ export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (i
                 {tags.join(' · ')}
               </text>
             )}
-            {ends && (
+            {ends && !editing && (
               <g>
                 <line x1={p.x + W} y1={p.y + H / 2} x2={p.x + W + 22} y2={p.y + H / 2} stroke={LINE} />
                 <circle
@@ -276,9 +349,46 @@ export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (i
                 />
               </g>
             )}
+            {editing && (
+              <circle
+                cx={p.x + W}
+                cy={p.y + H / 2}
+                r={7}
+                fill="var(--pf-t--global--background--color--primary--default)"
+                stroke="var(--pf-t--global--border--color--clicked)"
+                strokeWidth={2}
+                style={{ cursor: 'crosshair' }}
+                onMouseDown={(e: MouseEvent) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setDrag({ from: s.id, ...at(e) });
+                }}
+                onClick={(e: MouseEvent) => e.stopPropagation()}
+              >
+                <title>Drag to the next step</title>
+              </circle>
+            )}
           </g>
         );
       })}
+
+      {drag &&
+        (() => {
+          const p = g.pos.get(drag.from);
+          return p ? (
+            <line
+              x1={p.x + W}
+              y1={p.y + H / 2}
+              x2={drag.x}
+              y2={drag.y}
+              stroke="var(--pf-t--global--border--color--clicked)"
+              strokeWidth={2}
+              strokeDasharray="4 3"
+              markerEnd="url(#ee-arrow)"
+              pointerEvents="none"
+            />
+          ) : null;
+        })()}
     </svg>
   );
 };

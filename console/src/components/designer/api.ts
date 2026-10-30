@@ -64,3 +64,15 @@ export const saveTemplate = (namespace: string, name: string, yaml: string): Pro
     { method: 'PUT', body: yaml, headers: { 'Content-Type': 'application/yaml' } },
     // a refused (422) workflow still answers with its check
   ).then((r: Response) => r.json()) as Promise<FlowCheck>;
+
+export type EngineType = {
+  name: string;
+  title: string;
+  refKeys: string[];
+  objects: string[];
+  canStart: boolean;
+  hasGates: boolean;
+  canDeploy: boolean;
+};
+
+export const fetchEngineTypes = (): Promise<EngineType[]> => consoleFetchJSON(`${API}/engine-types`);

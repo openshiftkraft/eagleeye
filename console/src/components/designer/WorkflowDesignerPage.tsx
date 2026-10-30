@@ -20,22 +20,31 @@ import {
   ListItem,
   PageSection,
   TextInput,
+  ToggleGroup,
+  ToggleGroupItem,
 } from '@patternfly/react-core';
 import { DocumentTitle, ListPageHeader, YAMLEditor } from '@openshift-console/dynamic-plugin-sdk';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FC, ReactNode } from 'react';
 
 import {
   checkWorkflow,
+  fetchEngineTypes,
   fetchTemplateYAML,
   fetchWorkflowTemplates,
   saveTemplate,
+  type EngineType,
   type FlowCheck,
   type FlowStep,
   type WorkflowSpec,
   type WorkflowTemplate,
 } from './api';
+import { addStep, connect, ensureEngines, freeId, parseSpec } from './edit';
 import { FlowGraph } from './FlowGraph';
+import type { EdgeRef } from './FlowGraph';
+import { StepForm, TransitionForm, WorkflowForm } from './Forms';
+import { Palette, templateOffers, toolOffers } from './Palette';
+import type { Offer } from './Palette';
 import { replaceStep, stepYaml } from './stepYaml';
 
 const NEW = '';
@@ -193,20 +202,41 @@ export const WorkflowDesignerPage: FC = () => {
   // the selected step's YAML, edited on its own and put back in the workflow
   const [stepText, setStepText] = useState('');
   const [stepError, setStepError] = useState<string>();
-  const keepStepText = useRef(false);
+  // set while the change comes from the step's own editor: its text is already right
+  const fromStepEditor = useRef(false);
   const seq = useRef(0);
+  const [mode, setMode] = useState<'view' | 'edit'>('view');
+  const [types, setTypes] = useState<EngineType[]>([]);
+  const [templateSpecs, setTemplateSpecs] = useState<{ name: string; spec: WorkflowSpec }[]>([]);
+  const [selectedEdge, setSelectedEdge] = useState<EdgeRef>();
 
   useEffect(() => {
-    setStepError(undefined);
-    if (keepStepText.current) {
-      keepStepText.current = false; // the step was renamed while typing: keep the editor as is
+    if (fromStepEditor.current) {
+      fromStepEditor.current = false;
       return;
     }
+    setStepError(undefined);
     if (!selected) return;
     const t = stepYaml(yaml, selected);
-    if (t === undefined) setSelected(undefined);
-    else setStepText(t);
-  }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (t !== undefined) setStepText(t);
+  }, [selected, yaml]);
+
+  useEffect(() => {
+    fetchEngineTypes()
+      .then(setTypes)
+      .catch((e) => setError(errText(e)));
+  }, []);
+
+  // the templates' steps, offered in the palette
+  useEffect(() => {
+    Promise.all(
+      templates.map((t) =>
+        fetchTemplateYAML(t.namespace, t.name).then((y) => ({ name: t.name, spec: parseSpec(y) })),
+      ),
+    )
+      .then((all) => setTemplateSpecs(all.filter((x): x is { name: string; spec: WorkflowSpec } => !!x.spec)))
+      .catch(() => setTemplateSpecs([]));
+  }, [templates]);
 
   const edit = (v: string) => {
     if (!selected) {
@@ -220,14 +250,19 @@ export const WorkflowDesignerPage: FC = () => {
       return;
     }
     setStepError(undefined);
+    fromStepEditor.current = true;
     setYaml(res.yaml);
-    if (res.id && res.id !== selected) {
-      keepStepText.current = true;
-      setSelected(res.id);
-    }
+    if (res.id && res.id !== selected) setSelected(res.id);
   };
 
-  const select = (id: string) => setSelected(id === selected ? undefined : id);
+  const select = (id: string) => {
+    setSelectedEdge(undefined);
+    setSelected(id === selected ? undefined : id);
+  };
+  const selectEdge = (e: EdgeRef) => {
+    setSelected(undefined);
+    setSelectedEdge(e);
+  };
 
   const loadTemplates = useCallback(
     () =>
@@ -290,8 +325,25 @@ export const WorkflowDesignerPage: FC = () => {
       .catch((e) => setError(errText(e)));
   };
 
-  const spec = check?.spec;
+  // the graph and forms follow the YAML as typed; the server's check gives the problems
+  const live = useMemo(() => parseSpec(yaml), [yaml]);
+  const spec = live ?? check?.spec;
   const step = spec?.steps?.find((s) => s.id === selected);
+  const tools = useMemo(() => toolOffers(types, live), [types, live]);
+  const fromTemplates = useMemo(() => templateOffers(templateSpecs, live), [templateSpecs, live]);
+
+  const add = (o: Offer, after = selected) => {
+    let y = ensureEngines(yaml, o.engines);
+    const id = freeId(parseSpec(y), o.step.id);
+    y = addStep(y, { ...o.step, id }, after);
+    setYaml(y);
+    setSelectedEdge(undefined);
+    setSelected(id);
+  };
+  const dropOffer = (key: string, after?: string) => {
+    const o = [...tools, ...fromTemplates].find((x) => x.key === key);
+    if (o) add(o, after);
+  };
 
   return (
     <>
@@ -344,11 +396,37 @@ export const WorkflowDesignerPage: FC = () => {
 
       <PageSection>
         <Card>
-          <CardHeader>
+          <CardHeader
+            actions={{
+              actions: (
+                <ToggleGroup aria-label="Mode" isCompact>
+                  <ToggleGroupItem text="View" isSelected={mode === 'view'} onChange={() => setMode('view')} />
+                  <ToggleGroupItem text="Edit" isSelected={mode === 'edit'} onChange={() => setMode('edit')} />
+                </ToggleGroup>
+              ),
+              hasNoOffset: true,
+            }}
+          >
             <CardTitle>{spec?.title || check?.name || 'Flow'}</CardTitle>
           </CardHeader>
-          <CardBody style={{ overflow: 'auto', height: '42vh', minHeight: 260 }}>
-            {spec && <FlowGraph spec={spec} selected={selected} onSelect={select} />}
+          <CardBody style={{ height: '42vh', minHeight: 260 }}>
+            <Flex flexWrap={{ default: 'nowrap' }} style={{ height: '100%' }} alignItems={{ default: 'alignItemsStretch' }}>
+              {mode === 'edit' && <Palette tools={tools} templates={fromTemplates} onAdd={(o) => add(o)} />}
+              <FlexItem grow={{ default: 'grow' }} style={{ overflow: 'auto', height: '100%' }}>
+                {spec && (
+                  <FlowGraph
+                    spec={spec}
+                    selected={selected}
+                    onSelect={select}
+                    editing={mode === 'edit'}
+                    selectedEdge={selectedEdge}
+                    onSelectEdge={selectEdge}
+                    onConnect={(from, to) => setYaml(connect(yaml, from, to))}
+                    onDropOffer={dropOffer}
+                  />
+                )}
+              </FlexItem>
+            </Flex>
           </CardBody>
         </Card>
       </PageSection>
@@ -358,10 +436,30 @@ export const WorkflowDesignerPage: FC = () => {
           <GridItem lg={5}>
             <Card isFullHeight>
               <CardHeader>
-                <CardTitle>{step ? 'Step' : 'Workflow'}</CardTitle>
+                <CardTitle>{selectedEdge ? 'Transition' : step ? 'Step' : 'Workflow'}</CardTitle>
               </CardHeader>
-              <CardBody>
-                {spec && (step ? <StepDetails spec={spec} step={step} /> : <WorkflowDetails spec={spec} />)}
+              <CardBody style={mode === 'edit' ? { overflowY: 'auto', maxHeight: 560 } : undefined}>
+                {spec &&
+                  (mode === 'edit' ? (
+                    selectedEdge ? (
+                      <TransitionForm
+                        yaml={yaml}
+                        spec={spec}
+                        types={types}
+                        onYaml={setYaml}
+                        edge={selectedEdge}
+                        onDone={() => setSelectedEdge(undefined)}
+                      />
+                    ) : step ? (
+                      <StepForm yaml={yaml} spec={spec} types={types} onYaml={setYaml} step={step} onSelect={setSelected} />
+                    ) : (
+                      <WorkflowForm yaml={yaml} spec={spec} types={types} onYaml={setYaml} />
+                    )
+                  ) : step ? (
+                    <StepDetails spec={spec} step={step} />
+                  ) : (
+                    <WorkflowDetails spec={spec} />
+                  ))}
               </CardBody>
             </Card>
           </GridItem>
