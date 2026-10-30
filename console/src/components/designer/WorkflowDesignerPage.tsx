@@ -1,0 +1,328 @@
+import {
+  Alert,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  CardTitle,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
+  Flex,
+  FlexItem,
+  FormSelect,
+  FormSelectOption,
+  Grid,
+  GridItem,
+  Label,
+  List,
+  ListItem,
+  PageSection,
+  TextInput,
+} from '@patternfly/react-core';
+import { DocumentTitle, ListPageHeader, YAMLEditor } from '@openshift-console/dynamic-plugin-sdk';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FC, ReactNode } from 'react';
+
+import {
+  checkWorkflow,
+  fetchTemplateYAML,
+  fetchWorkflowTemplates,
+  saveTemplate,
+  type FlowCheck,
+  type FlowStep,
+  type WorkflowSpec,
+  type WorkflowTemplate,
+} from './api';
+import { FlowGraph } from './FlowGraph';
+
+const NEW = '';
+
+const blank = `apiVersion: eagleeye.io/v1alpha1
+kind: Workflow
+metadata:
+  name: my-workflow
+spec:
+  title: My workflow
+  engines:
+    tekton: {type: tekton, displayName: Tekton}
+  steps:
+    - id: build
+      name: Build
+      run: {engine: tekton, ref: {pipeline: build}}
+`;
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const Code: FC<{ children?: string }> = ({ children }) =>
+  children ? <code style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{children}</code> : null;
+
+const binding = (spec: WorkflowSpec, b?: { engine: string; ref?: Record<string, string> }) =>
+  b ? `${spec.engines?.[b.engine]?.displayName || b.engine}: ${Object.entries(b.ref ?? {}).map(([k, v]) => `${k} ${v}`).join(', ')}` : '';
+
+const Row: FC<{ term: string; children: ReactNode }> = ({ term, children }) =>
+  children ? (
+    <DescriptionListGroup>
+      <DescriptionListTerm>{term}</DescriptionListTerm>
+      <DescriptionListDescription>{children}</DescriptionListDescription>
+    </DescriptionListGroup>
+  ) : null;
+
+const StepDetails: FC<{ spec: WorkflowSpec; step: FlowStep }> = ({ spec, step }) => (
+  <DescriptionList isCompact isHorizontal>
+    <Row term="Step">
+      {step.name} <Label isCompact>{step.id}</Label>
+    </Row>
+    <Row term="Runs">{binding(spec, step.run)}</Row>
+    <Row term="Watches">
+      {step.observe && (
+        <>
+          {binding(spec, { engine: step.observe.engine })} {step.observe.object} <Code>{step.observe.match}</Code>
+        </>
+      )}
+    </Row>
+    <Row term="Gate">
+      {step.gate && (
+        <>
+          {step.gate.kind}, {binding(spec, step.gate)} {step.gate.when && <>when <Code>{step.gate.when}</Code></>}
+        </>
+      )}
+    </Row>
+    <Row term="Repeats for">
+      <Code>{step.forEach}</Code>
+    </Row>
+    <Row term="State">
+      {step.state && (
+        <List isPlain>
+          {Object.entries(step.state).map(([k, v]) => (
+            <ListItem key={k}>
+              {k}: <Code>{v}</Code>
+            </ListItem>
+          ))}
+        </List>
+      )}
+    </Row>
+    <Row term="Records">
+      {step.record && (
+        <List isPlain>
+          {step.record.role && <ListItem>role: {step.record.role}</ListItem>}
+          {(['title', 'actor', 'url'] as const).map(
+            (k) =>
+              step.record?.[k] && (
+                <ListItem key={k}>
+                  {k}: <Code>{step.record[k]}</Code>
+                </ListItem>
+              ),
+          )}
+          {Object.entries(step.record.fields ?? {}).map(([k, v]) => (
+            <ListItem key={k}>
+              {k}: <Code>{v}</Code>
+            </ListItem>
+          ))}
+        </List>
+      )}
+    </Row>
+    <Row term="Next">
+      {(step.next ?? []).length > 0 ? (
+        <List isPlain>
+          {(step.next ?? []).map((n) => (
+            <ListItem key={n.to + (n.when ?? '')}>
+              {spec.steps?.find((s) => s.id === n.to)?.name ?? n.to}
+              {n.when ? (
+                <>
+                  {' '}
+                  when <Code>{n.when}</Code>
+                </>
+              ) : (
+                (step.next ?? []).length > 1 && ' (otherwise)'
+              )}
+            </ListItem>
+          ))}
+        </List>
+      ) : (
+        'End'
+      )}
+    </Row>
+  </DescriptionList>
+);
+
+export const WorkflowDesignerPage: FC = () => {
+  const [templates, setTemplates] = useState<WorkflowTemplate[]>([]);
+  const [current, setCurrent] = useState(NEW);
+  const [yaml, setYaml] = useState(blank);
+  const [check, setCheck] = useState<FlowCheck>();
+  const [error, setError] = useState<string>();
+  const [selected, setSelected] = useState<string>();
+  const [saveNs, setSaveNs] = useState('eagleeye-system');
+  const [saveName, setSaveName] = useState('');
+  const [saved, setSaved] = useState<string>();
+  const seq = useRef(0);
+
+  const loadTemplates = useCallback(
+    () =>
+      fetchWorkflowTemplates()
+        .then(setTemplates)
+        .catch((e) => setError(errText(e))),
+    [],
+  );
+
+  useEffect(() => {
+    loadTemplates();
+  }, [loadTemplates]);
+
+  // check the YAML a moment after typing stops; only the latest answer counts
+  useEffect(() => {
+    const n = ++seq.current;
+    const t = setTimeout(() => {
+      checkWorkflow(yaml)
+        .then((c) => {
+          if (n !== seq.current) return;
+          setCheck(c);
+          setError(undefined);
+          if (c.name && !saveName) setSaveName(c.name);
+        })
+        .catch((e) => n === seq.current && setError(errText(e)));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [yaml]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const open = (key: string) => {
+    setCurrent(key);
+    setSelected(undefined);
+    setSaved(undefined);
+    if (key === NEW) {
+      setYaml(blank);
+      setSaveName('');
+      return;
+    }
+    const [ns, name] = key.split('/');
+    fetchTemplateYAML(ns, name)
+      .then((y) => {
+        setYaml(y);
+        setSaveNs(ns);
+        setSaveName(name);
+      })
+      .catch((e) => setError(errText(e)));
+  };
+
+  const save = () => {
+    setSaved(undefined);
+    saveTemplate(saveNs, saveName, yaml)
+      .then((c) => {
+        setCheck(c);
+        if (c.valid) {
+          setSaved(`${saveNs}/${saveName}`);
+          setCurrent(`${saveNs}/${saveName}`);
+          loadTemplates();
+        }
+      })
+      .catch((e) => setError(errText(e)));
+  };
+
+  const spec = check?.spec;
+  const step = spec?.steps?.find((s) => s.id === selected);
+
+  return (
+    <>
+      <DocumentTitle>Workflows</DocumentTitle>
+      <ListPageHeader title="Workflows" />
+      <PageSection>
+        <Flex alignItems={{ default: 'alignItemsFlexEnd' }} spaceItems={{ default: 'spaceItemsMd' }}>
+          <FlexItem>
+            <FormSelect
+              value={current}
+              onChange={(_e, v) => open(v)}
+              aria-label="Workflow"
+              style={{ minWidth: 340 }}
+            >
+              <FormSelectOption value={NEW} label="New workflow" />
+              {templates.map((t) => (
+                <FormSelectOption
+                  key={`${t.namespace}/${t.name}`}
+                  value={`${t.namespace}/${t.name}`}
+                  label={`${t.title || t.name} (${t.namespace}/${t.name})`}
+                />
+              ))}
+            </FormSelect>
+          </FlexItem>
+          <FlexItem>
+            {check &&
+              (check.valid ? (
+                <Label color="blue">Valid</Label>
+              ) : (
+                <Label color="red">
+                  {check.errors.length} problem{check.errors.length === 1 ? '' : 's'}
+                </Label>
+              ))}
+          </FlexItem>
+          <FlexItem align={{ default: 'alignRight' }}>
+            <Flex spaceItems={{ default: 'spaceItemsSm' }}>
+              <TextInput aria-label="Namespace" value={saveNs} onChange={(_e, v) => setSaveNs(v)} style={{ width: 170 }} />
+              <TextInput aria-label="Template name" value={saveName} onChange={(_e, v) => setSaveName(v)} style={{ width: 220 }} />
+              <Button variant="primary" onClick={save} isDisabled={!check?.valid || !saveName || !saveNs}>
+                Save template
+              </Button>
+            </Flex>
+          </FlexItem>
+        </Flex>
+        {saved && (
+          <Alert isInline isPlain variant="success" title={`Saved ${saved}`} style={{ marginTop: 8 }} />
+        )}
+        {error && <Alert isInline variant="danger" title={error} style={{ marginTop: 8 }} />}
+      </PageSection>
+
+      <PageSection>
+        <Grid hasGutter>
+          <GridItem lg={5}>
+            <Card isFullHeight>
+              <CardHeader>
+                <CardTitle>YAML</CardTitle>
+              </CardHeader>
+              <CardBody>
+                <YAMLEditor value={yaml} onChange={(v: string) => setYaml(v ?? '')} minHeight="640px" />
+                {check && (check.errors.length > 0 || check.warnings.length > 0) && (
+                  <List style={{ marginTop: 12 }}>
+                    {check.errors.map((e) => (
+                      <ListItem key={e}>
+                        <Label color="red" isCompact>
+                          Error
+                        </Label>{' '}
+                        {e}
+                      </ListItem>
+                    ))}
+                    {check.warnings.map((w) => (
+                      <ListItem key={w}>
+                        <Label color="orange" isCompact>
+                          Warning
+                        </Label>{' '}
+                        {w}
+                      </ListItem>
+                    ))}
+                  </List>
+                )}
+              </CardBody>
+            </Card>
+          </GridItem>
+          <GridItem lg={7}>
+            <Card>
+              <CardHeader>
+                <CardTitle>{spec?.title || check?.name || 'Flow'}</CardTitle>
+              </CardHeader>
+              <CardBody style={{ overflow: 'auto', maxHeight: 640 }}>
+                {spec && <FlowGraph spec={spec} selected={selected} onSelect={setSelected} />}
+              </CardBody>
+            </Card>
+            {spec && step && (
+              <Card style={{ marginTop: 16 }}>
+                <CardBody>
+                  <StepDetails spec={spec} step={step} />
+                </CardBody>
+              </Card>
+            )}
+          </GridItem>
+        </Grid>
+      </PageSection>
+    </>
+  );
+};

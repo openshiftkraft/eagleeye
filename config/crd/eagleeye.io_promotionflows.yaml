@@ -97,7 +97,6 @@ spec:
                     name:
                       type: string
                   required:
-                  - deploy
                   - name
                   type: object
                 type: array

@@ -11,27 +11,38 @@ import (
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 )
 
-// Type describes what an engine type can do and which ref keys its bindings take.
+// Type describes what an engine type can do: what its adapter reads and which actions it takes.
+// This is adapter knowledge, not workflow rules: workflows say what to do with it.
 type Type struct {
-	Name string
+	Name  string `json:"name"`
+	Title string `json:"title"`
 	// RefKeys are the keys a binding's ref may use; empty means any.
-	RefKeys []string
+	RefKeys []string `json:"refKeys"`
+	// Objects are the kinds of tool objects the adapter reads, for steps to observe.
+	Objects []string `json:"objects"`
 	// CanStart: the engine can start a flow (it can conduct).
-	CanStart bool
+	CanStart bool `json:"canStart"`
 	// HasGates: the engine holds gates (approvals or checks) EagleEye can show and route to.
-	HasGates bool
+	HasGates bool `json:"hasGates"`
 	// CanDeploy: the engine reports what an environment runs.
-	CanDeploy bool
+	CanDeploy bool `json:"canDeploy"`
 }
 
 var Types = map[string]Type{
-	"ao":              {Name: "ao", RefKeys: []string{"workflow", "node", "jobTemplate"}, CanStart: true, HasGates: true},
-	"tekton":          {Name: "tekton", RefKeys: []string{"pipeline", "task", "namespace", "approvalTask"}, CanStart: true, HasGates: true},
-	"gitlab-ci":       {Name: "gitlab-ci", RefKeys: []string{"project", "ref", "pipeline", "job", "environment"}, CanStart: true, HasGates: true},
-	"argocd":          {Name: "argocd", RefKeys: []string{"application", "namespace"}, CanStart: true, HasGates: true, CanDeploy: true},
-	"gitops-promoter": {Name: "gitops-promoter", RefKeys: []string{"promotionStrategy", "key", "namespace"}, HasGates: true},
-	"events":          {Name: "events", RefKeys: []string{"source", "type", "step"}, HasGates: true},
-	"tpa":             {Name: "tpa", RefKeys: []string{"label"}},
+	"ao": {Name: "ao", Title: "Ansible Automation Platform", RefKeys: []string{"workflow", "node", "jobTemplate"},
+		Objects: []string{"workflowJob", "job", "approval"}, CanStart: true, HasGates: true},
+	"tekton": {Name: "tekton", Title: "Tekton", RefKeys: []string{"pipeline", "task", "namespace", "approvalTask"},
+		Objects: []string{"pipelineRun", "taskRun", "approvalTask"}, CanStart: true, HasGates: true},
+	"gitlab-ci": {Name: "gitlab-ci", Title: "GitLab", RefKeys: []string{"project", "ref", "pipeline", "job", "environment"},
+		Objects: []string{"issue", "commit", "mergeRequest", "pipeline", "job", "release", "tag"}, CanStart: true, HasGates: true},
+	"argocd": {Name: "argocd", Title: "Argo CD", RefKeys: []string{"application", "namespace"},
+		Objects: []string{"application"}, CanStart: true, HasGates: true, CanDeploy: true},
+	"gitops-promoter": {Name: "gitops-promoter", Title: "GitOps Promoter", RefKeys: []string{"promotionStrategy", "key", "namespace"},
+		Objects: []string{"promotionStrategy", "changeTransferPolicy", "commitStatus"}, HasGates: true},
+	"events": {Name: "events", Title: "Events (any tool)", RefKeys: []string{"source", "type", "step"},
+		Objects: []string{"event"}, HasGates: true},
+	"tpa": {Name: "tpa", Title: "Trusted Profile Analyzer", RefKeys: []string{"label"},
+		Objects: []string{"sbom", "vulnerability"}},
 }
 
 // CheckBinding reports what is wrong with b given the declared engines.

@@ -40,6 +40,10 @@ func Load(fsys fs.FS, file string) (*v1alpha1.Workflow, error) {
 func Validate(wf *v1alpha1.Workflow) error {
 	var errs []error
 	sp := wf.Spec
+	if len(sp.Steps) > 0 { // the graph (flow.go)
+		errs, _ = CheckFlow(&sp)
+		return errors.Join(errs...)
+	}
 	if len(sp.Engines) == 0 {
 		errs = append(errs, errors.New("spec.engines is empty"))
 	}
