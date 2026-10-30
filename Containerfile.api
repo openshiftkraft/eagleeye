@@ -5,6 +5,8 @@ COPY --chown=1001:0 . /opt/app-root/src
 RUN go build -trimpath -ldflags=-s -o /opt/app-root/bin/ ./cmd/...
 
 FROM registry.access.redhat.com/ubi9/ubi-micro:latest
+# ubi-micro has no CA certificates: GitLab, TPA and the engines' public certificates need them
+COPY --from=build /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
 COPY --from=build /opt/app-root/bin/ /usr/local/bin/
 USER 1001
 ENTRYPOINT ["/usr/local/bin/eagleeye-api"]
