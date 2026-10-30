@@ -1,0 +1,27 @@
+# Template: dev -> qa -> prod. Tekton pipelines perform the hops; prod needs an approval
+# (OpenShift Pipelines ApprovalTask) and a healthy QA.
+apiVersion: eagleeye.io/v1alpha1
+kind: PromotionFlow
+metadata:
+  name: three-envs
+  labels: {eagleeye.io/template: "true"}
+spec:
+  engines:
+    argocd: {type: argocd, displayName: Argo CD}
+    tekton: {type: tekton, displayName: Tekton, config: {namespaces: "{{app}}-ci"}}
+  environments:
+    - {name: dev, deploy: {engine: argocd, ref: {application: "{{app}}-{{env}}"}}}
+    - {name: qa, deploy: {engine: argocd, ref: {application: "{{app}}-{{env}}"}}}
+    - {name: prod, deploy: {engine: argocd, ref: {application: "{{app}}-{{env}}"}}}
+  promotions:
+    - from: dev
+      to: qa
+      by: {engine: tekton, ref: {pipeline: promote-qa}}
+      gates:
+        - {name: DEV healthy, kind: health, source: {engine: argocd, ref: {application: "{{app}}-dev"}}}
+    - from: qa
+      to: prod
+      by: {engine: tekton, ref: {pipeline: promote-prod}}
+      gates:
+        - {name: QA healthy, kind: health, source: {engine: argocd, ref: {application: "{{app}}-qa"}}}
+        - {name: Prod approval, kind: approval, source: {engine: tekton, ref: {pipeline: promote-prod, approvalTask: approve-prod}}}

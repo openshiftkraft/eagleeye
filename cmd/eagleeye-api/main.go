@@ -20,6 +20,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/api"
 	"github.com/openshiftkraft/eagleeye/internal/decode"
 	"github.com/openshiftkraft/eagleeye/internal/events"
+	"github.com/openshiftkraft/eagleeye/internal/gitlab"
 )
 
 func main() {
@@ -30,6 +31,10 @@ func main() {
 	flag.Parse()
 
 	var readerFor api.ReaderFor
+	onb := &api.Onboarding{}
+	if u, t := os.Getenv("EAGLEEYE_GITLAB_URL"), os.Getenv("EAGLEEYE_GITLAB_TOKEN"); u != "" && t != "" {
+		onb.GitLab = &gitlab.Client{BaseURL: u, Token: t}
+	}
 	var own *rest.Config // EagleEye's own identity, for the event intake's writes
 	if *kubeconfig != "" {
 		cfg, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
@@ -37,14 +42,16 @@ func main() {
 		c, err := client.New(cfg, client.Options{Scheme: decode.Scheme, Mapper: decode.Mapper()})
 		must(err)
 		readerFor, own = api.Fixed(c), cfg
+		onb.WriterFor = func(*http.Request) (client.Client, error) { return c, nil }
 	} else {
 		cfg, err := rest.InClusterConfig()
 		must(err)
 		readerFor, own = api.UserToken(cfg), cfg
+		onb.WriterFor = api.UserTokenWriter(cfg)
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/", api.Handler(readerFor))
+	mux.Handle("/", api.HandlerWith(readerFor, onb))
 	if _, err := os.Stat(*eventTokens); *eventTokens != "" && err != nil {
 		slog.Info("event intake off: no tokens file", "path", *eventTokens)
 	} else if *eventTokens != "" {

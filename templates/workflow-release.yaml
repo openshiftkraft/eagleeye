@@ -1,0 +1,24 @@
+# Template: a developer's release, conducted by Tekton (Pipelines as Code on the app repo).
+# An app uses it from .eagleeye/app.yaml (workflow: {template: release, overrides: ...}).
+# Templates: {{app}} (app name), {{project}} (GitLab path); config values too.
+apiVersion: eagleeye.io/v1alpha1
+kind: Workflow
+metadata:
+  name: release
+  labels: {eagleeye.io/template: "true"}
+spec:
+  engines:
+    tekton: {type: tekton, displayName: Tekton, config: {namespaces: "{{app}}-ci"}}
+    gitlab: {type: gitlab-ci, displayName: GitLab, config: {projects: "{{project}}"}}
+    argocd: {type: argocd, displayName: Argo CD}
+  conductor: tekton
+  correlation: [eagleeye.io/run]
+  flows:
+    start: {engine: tekton, ref: {pipeline: pull-request}}
+  runSteps: []
+  appSteps:
+    - {name: Change, produces: [Change], run: {engine: gitlab, ref: {project: "{{project}}"}}}
+    - {name: Checks, produces: [Check], run: {engine: tekton, ref: {pipeline: pull-request}}}
+    - {name: Merge, produces: [Change.merge], run: {engine: gitlab, ref: {project: "{{project}}"}}}
+    - {name: Build, produces: [Build, SBOM], run: {engine: tekton, ref: {pipeline: push}}}
+    - {name: Deploy, produces: [Deployment], run: {engine: argocd, ref: {application: "{{app}}-dev"}}}

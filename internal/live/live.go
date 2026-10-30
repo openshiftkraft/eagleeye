@@ -54,7 +54,18 @@ func list(s string) []string {
 // Build returns the adapter of engine name.
 func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.Client, secrets Secrets,
 	resolve func(context.Context) (*correlate.Resolver, error)) (adapter.Engine, error) {
-	cfg := spec.Config
+	// settings not in the workflow (cluster-wide ones like a GitLab URL) come from the engine's Secret
+	cfg := map[string]string{}
+	for k, v := range spec.Config {
+		cfg[k] = v
+	}
+	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source"} {
+		if cfg[k] == "" {
+			if v, err := secrets(ctx, name, k); err == nil {
+				cfg[k] = v
+			}
+		}
+	}
 	need := func(keys ...string) error {
 		var missing []string
 		for _, k := range keys {
@@ -135,9 +146,7 @@ func Engines(ctx context.Context, c client.Client, secrets Secrets) (map[string]
 				errs = append(errs, fmt.Errorf("%s: engine %s is %s here but %s elsewhere", owner, n, s.Type, prev.Type))
 				continue
 			}
-			if len(s.Config) >= len(specs[n].Config) {
-				specs[n] = s
-			}
+			specs[n] = mergeSpec(specs[n], s)
 		}
 	}
 	for _, wf := range wfs.Items {
@@ -161,4 +170,41 @@ func Engines(ctx context.Context, c client.Client, secrets Secrets) (map[string]
 		out[n] = e
 	}
 	return out, errs
+}
+
+// listKeys are config keys holding comma lists: the same engine in several apps' workflows covers
+// all their namespaces and projects.
+var listKeys = map[string]bool{"namespaces": true, "projects": true}
+
+// mergeSpec merges the config of an engine declared by several workflows: lists are joined, other
+// keys keep the first value set.
+func mergeSpec(a, b v1alpha1.EngineSpec) v1alpha1.EngineSpec {
+	if a.Type == "" {
+		return b
+	}
+	cfg := map[string]string{}
+	for k, v := range a.Config {
+		cfg[k] = v
+	}
+	for k, v := range b.Config {
+		switch {
+		case listKeys[k] && cfg[k] != "":
+			seen := map[string]bool{}
+			var items []string
+			for _, x := range append(list(cfg[k]), list(v)...) {
+				if !seen[x] {
+					seen[x] = true
+					items = append(items, x)
+				}
+			}
+			cfg[k] = strings.Join(items, ",")
+		case cfg[k] == "":
+			cfg[k] = v
+		}
+	}
+	if a.DisplayName == "" {
+		a.DisplayName = b.DisplayName
+	}
+	a.Config = cfg
+	return a
 }

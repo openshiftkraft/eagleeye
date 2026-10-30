@@ -35,13 +35,31 @@ func UserToken(base *rest.Config) ReaderFor {
 	}
 }
 
+// UserTokenWriter writes as the viewer: onboarding an app needs their own right to create Apps.
+func UserTokenWriter(base *rest.Config) WriterFor {
+	mapper := decode.Mapper()
+	return func(r *http.Request) (client.Client, error) {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || tok == "" {
+			return nil, errNoToken
+		}
+		cfg := rest.AnonymousClientConfig(base)
+		cfg.BearerToken = tok
+		return client.New(cfg, client.Options{Scheme: decode.Scheme, Mapper: mapper})
+	}
+}
+
 // Fixed reads with one client for every request (local development with a kubeconfig, tests).
 func Fixed(c client.Reader) ReaderFor {
 	return func(*http.Request) (client.Reader, error) { return c, nil }
 }
 
-func Handler(readerFor ReaderFor) http.Handler {
+func Handler(readerFor ReaderFor) http.Handler { return HandlerWith(readerFor, &Onboarding{}) }
+
+// HandlerWith serves the read API and onboarding (writes enabled when o has a writer and GitLab).
+func HandlerWith(readerFor ReaderFor, o *Onboarding) http.Handler {
 	mux := http.NewServeMux()
+	o.routes(mux, readerFor)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /api/runs", list(readerFor, ListRuns))
 	mux.HandleFunc("GET /api/runs/{namespace}/{name}", one(readerFor, GetRun))

@@ -62,3 +62,11 @@ func TestEngines(t *testing.T) {
 		t.Errorf("engines = %v", engines)
 	}
 }
+
+func TestMergeSpec(t *testing.T) {
+	m := mergeSpec(v1alpha1.EngineSpec{Type: "tekton", Config: map[string]string{"namespaces": "a-ci", "consoleUrl": "https://c"}},
+		v1alpha1.EngineSpec{Type: "tekton", DisplayName: "Tekton", Config: map[string]string{"namespaces": "b-ci,a-ci", "consoleUrl": "https://other"}})
+	if m.Config["namespaces"] != "a-ci,b-ci" || m.Config["consoleUrl"] != "https://c" || m.DisplayName != "Tekton" {
+		t.Errorf("merged = %+v", m)
+	}
+}

@@ -260,6 +260,7 @@ spec:
                     enum:
                     - fixedArtifact
                     - advisory
+                    - change
                     type: string
                   receivedAt:
                     format: date-time

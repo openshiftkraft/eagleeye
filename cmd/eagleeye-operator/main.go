@@ -22,7 +22,9 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/adapter"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/fixture"
 	"github.com/openshiftkraft/eagleeye/internal/decode"
+	"github.com/openshiftkraft/eagleeye/internal/gitlab"
 	"github.com/openshiftkraft/eagleeye/internal/live"
+	"github.com/openshiftkraft/eagleeye/internal/onboard"
 	"github.com/openshiftkraft/eagleeye/internal/workflow"
 )
 
@@ -139,8 +141,10 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 	if err != nil {
 		return err
 	}
+	secrets := live.SecretsIn(c, secretsNS)
 	for {
-		engines, errs := live.Engines(ctx, c, live.SecretsIn(c, secretsNS))
+		onboardApps(ctx, c, secrets, secretsNS)
+		engines, errs := live.Engines(ctx, c, secrets)
 		for _, err := range errs {
 			slog.Error("engine", "err", err)
 		}
@@ -163,6 +167,43 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 			return nil
 		case <-time.After(interval):
 		}
+	}
+}
+
+// onboardApps publishes the templates, then syncs every App that has a source: its .eagleeye/
+// folder becomes its Workflow and PromotionFlow, problems go on its conditions. The app repos are
+// read with the GitLab engine's url and token (Secret eagleeye-engine-gitlab).
+func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, ns string) {
+	tmpl, err := onboard.EmbeddedTemplates()
+	if err == nil {
+		err = apply(ctx, c, "templates", ns, tmpl.TemplateObjects(ns))
+	}
+	if err != nil {
+		slog.Error("templates", "err", err)
+	}
+	var apps v1alpha1.AppList
+	if err := c.List(ctx, &apps); err != nil {
+		slog.Error("onboard", "err", err)
+		return
+	}
+	url, _ := secrets(ctx, "gitlab", "url")
+	token, _ := secrets(ctx, "gitlab", "token")
+	repo := &gitlab.Client{BaseURL: url, Token: token}
+	if tmpl, err = onboard.ClusterTemplates(ctx, c); err != nil {
+		slog.Error("templates", "err", err)
+		return
+	}
+	for i := range apps.Items {
+		app := &apps.Items[i]
+		if app.Spec.Source == nil {
+			continue
+		}
+		res := onboard.Sync(ctx, repo, tmpl, app)
+		if err := apply(ctx, c, "onboarder", "", res.Objects()); err != nil {
+			slog.Error("onboard", "app", app.Namespace+"/"+app.Name, "err", err)
+			continue
+		}
+		slog.Info("onboarded", "app", app.Namespace+"/"+app.Name, "valid", len(res.Errors) == 0, "commit", res.App.Status.SourceCommit)
 	}
 }
 

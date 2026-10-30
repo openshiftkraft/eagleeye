@@ -82,7 +82,7 @@ type RunSpec struct {
 }
 
 type Trigger struct {
-	// +kubebuilder:validation:Enum=fixedArtifact;advisory
+	// +kubebuilder:validation:Enum=fixedArtifact;advisory;change
 	Kind       string       `json:"kind"`
 	Source     string       `json:"source,omitempty"`
 	ReceivedAt *metav1.Time `json:"receivedAt,omitempty"`
@@ -177,8 +177,21 @@ type AdvisoryList struct {
 
 // ---------------------------------------------------------------- App
 
+// AppSource is where the app's EagleEye definition lives: a .eagleeye/ folder in its own repo.
+type AppSource struct {
+	GitlabProject string `json:"gitlabProject"`
+	// +kubebuilder:default=main
+	Ref string `json:"ref,omitempty"`
+	// +kubebuilder:default=.eagleeye
+	Path string `json:"path,omitempty"`
+}
+
 type AppSpec struct {
 	GitlabPath string `json:"gitlabPath"`
+	// Source, when set, makes the onboarder read the app's definition from its repo.
+	Source *AppSource `json:"source,omitempty"`
+	// Workflow names the Workflow the app's runs follow (resolved from its source).
+	Workflow string `json:"workflow,omitempty"`
 	// PromotionFlow names the flow the app's releases go through, environment to environment.
 	PromotionFlow string `json:"promotionFlow,omitempty"`
 	// Environments override the flow's environment bindings for this app, by name.
@@ -199,6 +212,12 @@ type Policy struct {
 type AppStatus struct {
 	Status `json:",inline"`
 	Policy *Policy `json:"policy,omitempty"`
+	// SourceCommit is the commit of the .eagleeye/ folder last synced.
+	SourceCommit string `json:"sourceCommit,omitempty"`
+	// Conditions: Synced (the source was read) and Valid (its definition validates).
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true

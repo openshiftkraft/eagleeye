@@ -14,7 +14,7 @@ import (
 var GateKinds = []string{"approval", "check", "health", "identity", "policy", "window"}
 
 // TemplateVars are the placeholders bindings may use, filled per app and environment.
-var TemplateVars = []string{"app", "env", "guid"}
+var TemplateVars = []string{"app", "env", "guid", "project"}
 
 var placeholder = regexp.MustCompile(`\{\{\s*([a-zA-Z]+)\s*\}\}`)
 
