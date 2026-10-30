@@ -52,6 +52,12 @@ func TestVariants(t *testing.T) {
 			}
 
 			for _, o := range objs {
+				if pf, ok := o.(*v1alpha1.PromotionFlow); ok { // a definition, like a Workflow
+					if err := workflow.ValidateFlow(pf); err != nil {
+						t.Errorf("PromotionFlow/%s: %v", pf.Name, err)
+					}
+					continue
+				}
 				if len(links(o)) == 0 {
 					t.Errorf("%s has no link to a tool", kindName(o))
 				}
@@ -81,7 +87,7 @@ func TestVariants(t *testing.T) {
 				}
 			}
 			for _, o := range objs {
-				if g, ok := o.(*v1alpha1.Gate); ok {
+				if g, ok := o.(*v1alpha1.Gate); ok && g.Spec.Promotion == "" { // promotion gates: the flow's engines
 					if _, ok := wf.Spec.Engines[g.Spec.Engine]; !ok {
 						t.Errorf("Gate/%s on engine %q not declared by %s", g.Name, g.Spec.Engine, wf.Name)
 					}
@@ -163,6 +169,8 @@ func links(o client.Object) []v1alpha1.Link {
 		return x.Status.Links
 	case *v1alpha1.SBOM:
 		return x.Status.Links
+	case *v1alpha1.Promotion:
+		return x.Status.Links
 	case *v1alpha1.Workflow:
 		return x.Status.Links
 	}
@@ -201,5 +209,55 @@ func TestDecideGate(t *testing.T) {
 	run := find[*v1alpha1.Run](objs, ar.Spec.Run)
 	if run.Status.State != v1alpha1.Pending {
 		t.Errorf("Run = %s, want Pending", run.Status.State)
+	}
+}
+
+// TestPromotionVariant: every promotion hop exists in the flow, its gates exist and point back to
+// it, and every rollout that came through a promotion names it.
+func TestPromotionVariant(t *testing.T) {
+	objs := load(t, "promotion")
+	index := map[string]client.Object{}
+	for _, o := range objs {
+		index[kindName(o)] = o
+	}
+	var pf *v1alpha1.PromotionFlow
+	for _, o := range objs {
+		if x, ok := o.(*v1alpha1.PromotionFlow); ok {
+			pf = x
+		}
+	}
+	if pf == nil {
+		t.Fatal("no PromotionFlow")
+	}
+	hop := map[string]bool{}
+	for _, p := range pf.Spec.Promotions {
+		hop[p.From+">"+p.To] = true
+	}
+	n := 0
+	for _, o := range objs {
+		switch x := o.(type) {
+		case *v1alpha1.Promotion:
+			n++
+			if !hop[x.Spec.From+">"+x.Spec.To] || x.Spec.Flow != pf.Name {
+				t.Errorf("Promotion/%s: hop %s→%s not in flow %s", x.Name, x.Spec.From, x.Spec.To, x.Spec.Flow)
+			}
+			for _, g := range x.Status.Gates {
+				gate, ok := index["Gate/"+g].(*v1alpha1.Gate)
+				if !ok || gate.Spec.Promotion != x.Name {
+					t.Errorf("Promotion/%s: gate %s missing or not pointing back", x.Name, g)
+				}
+			}
+		case *v1alpha1.Deployment:
+			for _, h := range x.Status.History {
+				if h.Promotion != "" {
+					if _, ok := index["Promotion/"+h.Promotion]; !ok {
+						t.Errorf("Deployment/%s rollout %s: promotion %s missing", x.Name, h.Revision, h.Promotion)
+					}
+				}
+			}
+		}
+	}
+	if n != 4 {
+		t.Errorf("promotions = %d, want 4", n)
 	}
 }

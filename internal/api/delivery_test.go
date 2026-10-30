@@ -40,7 +40,7 @@ func TestDashboardRenders(t *testing.T) {
 			t.Errorf("display name %q does not say which namespace", a.DisplayName)
 		}
 		v, err := DashboardApp(ctx, c, a.Name)
-		if err != nil || len(v.Environments) != 1 || len(v.Environments[0].Deployments) == 0 || v.Environments[0].Current == nil {
+		if err != nil || len(v.Environments) == 0 || len(v.Environments[0].Deployments) == 0 || v.Environments[0].Current == nil {
 			t.Errorf("app %s: %+v %v", a.Name, v, err)
 		}
 		ch, err := DashboardChain(ctx, c, a.Name, "")
@@ -56,12 +56,12 @@ func TestDashboardRenders(t *testing.T) {
 	if a.ID != "CVE-2022-40152" || a.Severity != "MODERATE" || len(a.Packages[0].Backports) != 1 || a.Packages[0].Backports[0].Line != "6.0" {
 		t.Errorf("advisory = %+v", a)
 	}
-	// full-manual, full-auto, already-current, mixed-engines run the fix; waiting, renovate,
-	// policy-failure still run 6.0.3; no-impact's image has no woodstox
-	if a.SummaryCounts.Fixed != 4 || a.SummaryCounts.Vulnerable != 3 {
+	// full-manual, full-auto, already-current, mixed-engines and promotion's dev and qa run the fix;
+	// waiting, renovate, policy-failure and promotion's prod still run 6.0.3; no-impact has no woodstox
+	if a.SummaryCounts.Fixed != 6 || a.SummaryCounts.Vulnerable != 4 {
 		t.Errorf("counts = %+v", a.SummaryCounts)
 	}
-	if len(cve.Campaigns) != 7 {
+	if len(cve.Campaigns) != 8 {
 		t.Errorf("campaigns = %d, want one per run with an app", len(cve.Campaigns))
 	}
 	for _, r := range a.Impact {
@@ -147,5 +147,80 @@ func TestMixedEngines(t *testing.T) {
 	pr := cve.Campaigns[0].Status["targets"].([]dTarget)[0].PipelineRun
 	if pr["name"] != "Automation Orchestrator run" {
 		t.Errorf("campaign run = %v", pr)
+	}
+}
+
+// TestDashboardPromotion: dev -> qa -> prod fills the prototype's promotion fields.
+func TestDashboardPromotion(t *testing.T) {
+	ctx := context.Background()
+	c := cluster(t, "promotion")
+	key := appKey(ns("promotion"), "lw-demo-help-app")
+
+	apps, _ := DashboardApps(ctx, c)
+	if apps[0].Promotion == nil || *apps[0].Promotion != "gitops-promoter" {
+		t.Errorf("app promotion = %v", apps[0].Promotion)
+	}
+	v, err := DashboardApp(ctx, c, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range v.Environments {
+		names = append(names, e.Name)
+	}
+	if strings.Join(names, ",") != "dev,qa,prod" {
+		t.Fatalf("environments = %v, want flow order", names)
+	}
+	dev, qa, prod := v.Environments[0], v.Environments[1], v.Environments[2]
+	if dev.Gates != nil || len(qa.Gates) != 2 || len(prod.Gates) != 2 {
+		t.Errorf("gates on the running release: dev %v qa %v prod %v", dev.Gates, qa.Gates, prod.Gates)
+	}
+	if qa.Gates[0].Key != "Same release" || !strings.HasPrefix(qa.Gates[0].Description, "GitOps Promoter identity") {
+		t.Errorf("qa gate = %+v", qa.Gates[0])
+	}
+	if prod.Pending == nil || prod.Pending.Short != "9c41f7a" || prod.Pending.WaitingFor != "Change approval" ||
+		prod.Pending.AutoMerge || prod.Pending.MR.URL == "" {
+		t.Errorf("prod pending = %+v", prod.Pending)
+	}
+	if qa.Deployments[0].Promotion == nil || qa.Deployments[1].Promotion == nil || dev.Deployments[0].Promotion != nil {
+		t.Errorf("deployment promotions: qa %+v dev %+v", qa.Deployments[0].Promotion, dev.Deployments[0].Promotion)
+	}
+	if len(v.Compare) != 2 || len(v.Compare[0].Ahead) != 0 || len(v.Compare[1].Ahead) != 2 {
+		t.Errorf("compare = %+v (qa runs what dev runs; prod is 2 commits behind qa)", v.Compare)
+	}
+	if v.Promotion == nil || v.ReleaseIdentity == nil || len(v.ReleaseIdentity.Environments) != 3 {
+		t.Errorf("promotion %+v identity %+v", v.Promotion, v.ReleaseIdentity)
+	}
+
+	ch, err := DashboardChain(ctx, c, key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := ch.Chain
+	if cc.Short != "9c41f7a2" || cc.Status.Label != "waiting-for-person" || !strings.Contains(cc.Status.Text, "Change approval") {
+		t.Errorf("chain status = %+v", cc.Status)
+	}
+	if len(cc.Promotions) != 3 || cc.Promotions[1].State != "merged" || cc.Promotions[2].State != "pending" ||
+		cc.Promotions[2].WaitingFor != "Change approval" || len(cc.Deployments) != 2 {
+		t.Errorf("chain promotions = %+v deployments %d", cc.Promotions, len(cc.Deployments))
+	}
+	if cc.Promotions[1].Actor.Who != "GitOps Promoter (auto-merge)" {
+		t.Errorf("qa promotion actor = %+v", cc.Promotions[1].Actor)
+	}
+	states := map[string]string{}
+	for _, s := range cc.Steps {
+		states[s.Key] = s.State
+	}
+	if states["promotion:qa"] != "done" || states["promotion:prod"] != "current" || states["deployment:prod"] != "next" {
+		t.Errorf("steps = %v", states)
+	}
+	var old *dChainRelease
+	for i := range ch.Releases {
+		if ch.Releases[i].Short == "4b9e1d2" {
+			old = &ch.Releases[i]
+		}
+	}
+	if old == nil || ch.Releases[0].State != "in progress" || old.State != "released" || len(old.Envs) != 3 {
+		t.Errorf("releases = %+v", ch.Releases)
 	}
 }

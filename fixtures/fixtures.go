@@ -15,5 +15,5 @@ var Workflows = map[string]string{
 // Variants lists the stub variants, one file each.
 var Variants = []string{
 	"full-manual", "full-auto", "waiting-approval", "already-current",
-	"renovate-owned", "policy-failure", "no-impact", "mixed-engines",
+	"renovate-owned", "policy-failure", "no-impact", "mixed-engines", "promotion",
 }

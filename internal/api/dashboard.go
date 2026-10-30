@@ -186,7 +186,8 @@ type dEnvironment struct {
 	Deployments []dDeployment `json:"deployments"`
 	Events      []dEvent      `json:"events"`
 	Argo        *dArgo        `json:"argo,omitempty"`
-	Pending     any           `json:"pending"`
+	Gates       []dGate       `json:"gates,omitempty"`
+	Pending     *dPending     `json:"pending"`
 	Errors      []string      `json:"errors"`
 }
 
@@ -218,15 +219,17 @@ type dCompare struct {
 }
 
 type dAppView struct {
-	App           string         `json:"app"`
-	DisplayName   string         `json:"displayName"`
-	GitlabProject string         `json:"gitlabProject"`
-	GitlabURL     string         `json:"gitlabUrl"`
-	GeneratedAt   string         `json:"generatedAt"`
-	Environments  []dEnvironment `json:"environments"`
-	Compare       []dCompare     `json:"compare"`
-	AgentActivity []dAgentCall   `json:"agentActivity"`
-	Errors        []string       `json:"errors"`
+	App             string            `json:"app"`
+	DisplayName     string            `json:"displayName"`
+	GitlabProject   string            `json:"gitlabProject"`
+	GitlabURL       string            `json:"gitlabUrl"`
+	GeneratedAt     string            `json:"generatedAt"`
+	Environments    []dEnvironment    `json:"environments"`
+	Compare         []dCompare        `json:"compare"`
+	AgentActivity   []dAgentCall      `json:"agentActivity"`
+	Promotion       *dPromotionMeta   `json:"promotion,omitempty"`
+	ReleaseIdentity *dReleaseIdentity `json:"releaseIdentity,omitempty"`
+	Errors          []string          `json:"errors"`
 }
 
 // ---------------------------------------------------------------- apps
@@ -254,7 +257,8 @@ func (ix *index) deploymentsOf(ns, app string) []*v1alpha1.Deployment {
 			out = append(out, d)
 		}
 	}
-	slices.SortFunc(out, func(a, b *v1alpha1.Deployment) int { return strings.Compare(a.Spec.Environment, b.Spec.Environment) })
+	order := ix.envOrder(ns, app)
+	slices.SortFunc(out, func(a, b *v1alpha1.Deployment) int { return order(a.Spec.Environment, b.Spec.Environment) })
 	return out
 }
 
@@ -268,6 +272,9 @@ func DashboardApps(ctx context.Context, c client.Reader) ([]dAppSummary, error) 
 	for _, a := range all[*v1alpha1.App](ix, "App") {
 		s := dAppSummary{Name: appKey(a.Namespace, a.Name), DisplayName: names[appKey(a.Namespace, a.Name)],
 			GitlabProject: a.Spec.GitlabPath, Environments: []dEnvRef{}}
+		if m := ix.promotionMeta(a); m != nil {
+			s.Promotion = &m.Type
+		}
 		for _, d := range ix.deploymentsOf(a.Namespace, a.Name) {
 			s.Environments = append(s.Environments, dEnvRef{Name: d.Spec.Environment, Namespace: envNamespace(d)})
 		}
@@ -378,8 +385,18 @@ func (ix *index) environment(d *v1alpha1.Deployment, gitlabURL string) dEnvironm
 		if b, ok := get[*v1alpha1.Build](ix, d.Namespace, "Build/"+h.Build); ok {
 			dep.Build = runOfBuild(b)
 		}
+		if h.Promotion != "" {
+			if pv := ix.promoView(d.Namespace, h.Promotion); pv != nil {
+				dep.Promotion = pv
+				dep.By = pv.MergedBy
+				if i == 0 { // the gates the running release went through
+					e.Gates = pv.Gates
+				}
+			}
+		}
 		e.Deployments = append(e.Deployments, dep)
 	}
+	e.Pending = ix.pending(d.Namespace, d.Spec.App, d.Spec.Environment)
 	for _, ev := range d.Status.Events {
 		e.Events = append(e.Events, dEvent{At: tsv(ev.At), Source: ev.Source, Type: ev.Type, Reason: ev.Reason,
 			Object: ev.Object, Message: ev.Message})
@@ -457,9 +474,13 @@ func DashboardApp(ctx context.Context, c client.Reader, key string) (*dAppView, 
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339), Environments: []dEnvironment{}, Compare: []dCompare{},
 		AgentActivity: ix.agentActivity(a.Namespace, a.Name), Errors: []string{},
 	}
-	for _, d := range ix.deploymentsOf(a.Namespace, a.Name) {
+	deps := ix.deploymentsOf(a.Namespace, a.Name)
+	for _, d := range deps {
 		v.Environments = append(v.Environments, ix.environment(d, gitlabURL))
 	}
+	v.Compare = ix.compare(a, v.Environments)
+	v.Promotion = ix.promotionMeta(a)
+	v.ReleaseIdentity = ix.releaseIdentity(a, deps)
 	return v, nil
 }
 
@@ -633,9 +654,12 @@ func (ix *index) releases(a *v1alpha1.App) []release {
 		if mc := ch.Status.MergeCommit; mc != nil {
 			r.SHA, r.At = mc.SHA, tsv(mc.At)
 			r.Envs, r.deps = reached(mc.SHA)
-			if len(r.Envs) > 0 {
+			switch {
+			case len(r.Envs) == len(deps) && len(deps) > 0:
 				r.State = "released"
-			} else {
+			case len(r.Envs) > 0:
+				r.State = "in progress"
+			default:
 				r.State = "building"
 			}
 		} else {
@@ -655,9 +679,12 @@ func (ix *index) releases(a *v1alpha1.App) []release {
 				continue
 			}
 			seen[short(h.Revision, 8)] = true
-			r := release{rollout: h, deps: []*v1alpha1.Deployment{d}}
+			r := release{rollout: h}
 			r.SHA, r.Short, r.Title, r.At, r.State = h.Revision, short(h.Revision, 8), h.Title, tsv(h.At), "released"
-			r.Envs = []string{d.Spec.Environment}
+			r.Envs, r.deps = reached(h.Revision)
+			if len(r.Envs) < len(deps) {
+				r.State = "in progress"
+			}
 			out = append(out, r)
 		}
 	}
@@ -770,18 +797,28 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		}
 		c.Security = &dSecurity{CVEs: ix.cvesOf(ar), Campaign: ar.Spec.Run, Bot: true}
 	}
-	for _, d := range ix.deploymentsOf(a.Namespace, a.Name) {
+	var waitingStep *dStep
+	deps := ix.deploymentsOf(a.Namespace, a.Name)
+	for _, d := range deps {
 		env := d.Spec.Environment
 		reached := slices.Contains(r.Envs, env)
 		who := "the platform"
 		if r.appRun != nil {
 			_, who = ix.conductor(a.Namespace, r.appRun.Spec.Run)
 		}
-		p := dPromotion{Env: env, State: "not-started", Gates: []dGate{}, Actor: dActor{Kind: "platform", Who: who}}
-		if r.appRun != nil {
+		p, pending := ix.chainPromotion(a, r, env, reached, who)
+		if pending != nil {
+			c.Promotions = append(c.Promotions, p)
+			steps = append(steps, *pending, dStep{Key: "deployment:" + env, State: "next"})
+			if pending.Action != nil && waitingStep == nil {
+				waitingStep = pending
+			}
+			continue
+		}
+		if r.appRun != nil && len(p.Gates) == 0 {
 			// the run's health gates hold the deployment (AO await_deploy, Argo CD health...)
 			for _, g := range all[*v1alpha1.Gate](ix, "Gate") {
-				if g.Namespace != a.Namespace || g.Spec.Kind != "health" || g.Spec.Promotion != "" {
+				if g.Namespace != a.Namespace || g.Spec.Kind != "health" || g.Spec.Promotion != "" || d != deps[0] {
 					continue
 				}
 				phase := map[v1alpha1.State]string{v1alpha1.Succeeded: "success", v1alpha1.Failed: "failure"}[g.Status.State]
@@ -811,9 +848,14 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 	steps = append(steps, dStep{Key: "release", State: "next"})
 	c.Steps = steps
 
+	running := "running in " + strings.ToUpper(strings.Join(r.Envs, ", "))
 	switch {
+	case waitingStep != nil:
+		c.Status = dStatus{Label: "waiting-for-person", Text: running + "; waiting for a person to " + waitingStep.Action.What}
+	case len(r.Envs) > 0 && len(r.Envs) == len(deps):
+		c.Status = dStatus{Label: "released", Text: running}
 	case len(r.Envs) > 0:
-		c.Status = dStatus{Label: "released", Text: "running in " + strings.ToUpper(strings.Join(r.Envs, ", "))}
+		c.Status = dStatus{Label: "in-progress", Text: running}
 	case r.change != nil && r.change.Status.MergeCommit == nil:
 		c.Status = dStatus{Label: "waiting-for-person", Text: "waiting for a person to merge"}
 		if s := steps[0]; s.Action == nil {

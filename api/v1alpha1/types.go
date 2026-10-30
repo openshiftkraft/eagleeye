@@ -5,7 +5,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // Kinds lists every kind of the metamodel, in workflow order.
 var Kinds = []string{
 	"Workflow", "Run", "Advisory", "App", "AppRun", "WorkItem", "AgentRun",
-	"Change", "Check", "Gate", "Build", "Deployment", "SBOM",
+	"Change", "Check", "Gate", "Build", "Deployment", "SBOM", "PromotionFlow", "Promotion",
 }
 
 // ---------------------------------------------------------------- Workflow
@@ -179,6 +179,10 @@ type AdvisoryList struct {
 
 type AppSpec struct {
 	GitlabPath string `json:"gitlabPath"`
+	// PromotionFlow names the flow the app's releases go through, environment to environment.
+	PromotionFlow string `json:"promotionFlow,omitempty"`
+	// Environments override the flow's environment bindings for this app, by name.
+	Environments []EnvironmentDef `json:"environments,omitempty"`
 }
 
 // Policy is .lightwell/policy.json as read from the app's default branch.
@@ -650,6 +654,109 @@ type SBOMList struct {
 	Items           []SBOM `json:"items"`
 }
 
+// ---------------------------------------------------------------- PromotionFlow
+
+// EnvironmentDef is an environment and the engine that reports what runs there.
+type EnvironmentDef struct {
+	Name string `json:"name"`
+	// Deploy is the engine that deploys and reports it (argocd application...). Refs may use
+	// {{app}}, {{env}} and {{guid}}.
+	Deploy Binding `json:"deploy"`
+}
+
+// GateDef is a gate on a promotion: what it is, and the engine that holds and enforces it.
+type GateDef struct {
+	Name string `json:"name"`
+	// +kubebuilder:validation:Enum=approval;check;health;identity;policy;window
+	Kind   string  `json:"kind"`
+	Source Binding `json:"source"`
+}
+
+// PromotionDef is one hop of the flow: how a release goes from one environment to the next.
+type PromotionDef struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	// By is the engine that performs the hop (gitops-promoter, argocd, gitlab-ci, tekton, ao, events).
+	By    Binding   `json:"by"`
+	Gates []GateDef `json:"gates,omitempty"`
+}
+
+type PromotionFlowSpec struct {
+	Engines map[string]EngineSpec `json:"engines"`
+	// Environments in promotion order; Promotions are the hops, any DAG (fan-out allowed).
+	Environments []EnvironmentDef `json:"environments"`
+	Promotions   []PromotionDef   `json:"promotions,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eeflow
+type PromotionFlow struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              PromotionFlowSpec `json:"spec"`
+	Status            Status            `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type PromotionFlowList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []PromotionFlow `json:"items"`
+}
+
+// ---------------------------------------------------------------- Promotion
+
+// ReleaseRef is what is promoted: the commit and the images built from it.
+type ReleaseRef struct {
+	Revision string  `json:"revision"`
+	Title    string  `json:"title,omitempty"`
+	Images   []Image `json:"images,omitempty"`
+	// Run and Change name the EagleEye objects the release came from, when it came from a run.
+	Run    string `json:"run,omitempty"`
+	Change string `json:"change,omitempty"`
+}
+
+type PromotionSpec struct {
+	App     string     `json:"app"`
+	Flow    string     `json:"flow"`
+	From    string     `json:"from"`
+	To      string     `json:"to"`
+	Release ReleaseRef `json:"release"`
+}
+
+type PromotionStatus struct {
+	Status `json:",inline"`
+	// Execution is the hop in its engine: the promotion MR, the sync, the pipeline...
+	Execution *Execution `json:"execution,omitempty"`
+	// Actor merged or approved the hop.
+	Actor *Actor `json:"actor,omitempty"`
+	// Gates names the Gate objects holding this promotion.
+	Gates []string `json:"gates,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eepromo
+// +kubebuilder:printcolumn:name="App",type=string,JSONPath=`.spec.app`
+// +kubebuilder:printcolumn:name="From",type=string,JSONPath=`.spec.from`
+// +kubebuilder:printcolumn:name="To",type=string,JSONPath=`.spec.to`
+// +kubebuilder:printcolumn:name="Release",type=string,JSONPath=`.spec.release.revision`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+type Promotion struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              PromotionSpec   `json:"spec"`
+	Status            PromotionStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type PromotionList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Promotion `json:"items"`
+}
+
 func init() {
 	SchemeBuilder.Register(
 		&Workflow{}, &WorkflowList{},
@@ -665,5 +772,7 @@ func init() {
 		&Build{}, &BuildList{},
 		&Deployment{}, &DeploymentList{},
 		&SBOM{}, &SBOMList{},
+		&PromotionFlow{}, &PromotionFlowList{},
+		&Promotion{}, &PromotionList{},
 	)
 }

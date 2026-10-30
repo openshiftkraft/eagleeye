@@ -54,7 +54,44 @@ spec:
             type: object
           spec:
             properties:
+              environments:
+                description: Environments override the flow's environment bindings
+                  for this app, by name.
+                items:
+                  description: EnvironmentDef is an environment and the engine that
+                    reports what runs there.
+                  properties:
+                    deploy:
+                      description: |-
+                        Deploy is the engine that deploys and reports it (argocd application...). Refs may use
+                        {{app}}, {{env}} and {{guid}}.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
+                    name:
+                      type: string
+                  required:
+                  - deploy
+                  - name
+                  type: object
+                type: array
               gitlabPath:
+                type: string
+              promotionFlow:
+                description: PromotionFlow names the flow the app's releases go through,
+                  environment to environment.
                 type: string
             required:
             - gitlabPath
