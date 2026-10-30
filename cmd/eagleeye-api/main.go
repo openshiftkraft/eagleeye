@@ -1,12 +1,17 @@
-// eagleeye-api serves the read API behind the console plugin proxy.
+// eagleeye-api serves the read API behind the console plugin proxy, and the event intake.
 package main
 
 import (
+	"bufio"
+	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -14,28 +19,50 @@ import (
 
 	"github.com/openshiftkraft/eagleeye/internal/api"
 	"github.com/openshiftkraft/eagleeye/internal/decode"
+	"github.com/openshiftkraft/eagleeye/internal/events"
 )
 
 func main() {
 	addr := flag.String("addr", ":8443", "listen address")
 	tlsDir := flag.String("tls-dir", "", "directory with tls.crt and tls.key (serving certificate); plain HTTP when empty")
 	kubeconfig := flag.String("kubeconfig", "", "development: read as this kubeconfig's user instead of the caller")
+	eventTokens := flag.String("events-tokens", "", "file of 'source token' lines: enables POST /events for those sources")
 	flag.Parse()
 
 	var readerFor api.ReaderFor
+	var own *rest.Config // EagleEye's own identity, for the event intake's writes
 	if *kubeconfig != "" {
 		cfg, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
 		must(err)
 		c, err := client.New(cfg, client.Options{Scheme: decode.Scheme, Mapper: decode.Mapper()})
 		must(err)
-		readerFor = api.Fixed(c)
+		readerFor, own = api.Fixed(c), cfg
 	} else {
 		cfg, err := rest.InClusterConfig()
 		must(err)
-		readerFor = api.UserToken(cfg)
+		readerFor, own = api.UserToken(cfg), cfg
 	}
 
-	srv := &http.Server{Addr: *addr, Handler: api.Handler(readerFor)}
+	mux := http.NewServeMux()
+	mux.Handle("/", api.Handler(readerFor))
+	if _, err := os.Stat(*eventTokens); *eventTokens != "" && err != nil {
+		slog.Info("event intake off: no tokens file", "path", *eventTokens)
+	} else if *eventTokens != "" {
+		tokens, err := readTokens(*eventTokens)
+		must(err)
+		c, err := client.New(own, client.Options{Scheme: decode.Scheme, Mapper: decode.Mapper()})
+		must(err)
+		in := events.New(c, tokens)
+		mux.Handle("POST /events", in)
+		go func() {
+			for range time.Tick(30 * time.Second) {
+				in.Retry(context.Background())
+			}
+		}()
+		slog.Info("event intake", "sources", len(tokens))
+	}
+
+	srv := &http.Server{Addr: *addr, Handler: mux}
 	slog.Info("eagleeye-api", "addr", *addr, "tls", *tlsDir != "")
 	var err error
 	if *tlsDir != "" {
@@ -44,6 +71,29 @@ func main() {
 		err = srv.ListenAndServe()
 	}
 	must(err)
+}
+
+// readTokens reads "source token" lines; blank lines and # comments are skipped.
+func readTokens(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	out := map[string]string{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		source, token, ok := strings.Cut(line, " ")
+		if !ok || strings.TrimSpace(token) == "" {
+			return nil, fmt.Errorf("%s: want 'source token', got %q", path, line)
+		}
+		out[source] = strings.TrimSpace(token)
+	}
+	return out, sc.Err()
 }
 
 func must(err error) {
