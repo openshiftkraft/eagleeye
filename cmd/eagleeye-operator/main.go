@@ -11,6 +11,8 @@ import (
 	"os/signal"
 	"time"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 
@@ -106,17 +108,51 @@ func apply(ctx context.Context, c client.Client, owner, ns string, objs []client
 		o.SetNamespace(ns)
 		o.SetManagedFields(nil)
 		o.SetResourceVersion("")
-		// Patch overwrites its argument with the server's copy, whose status is still empty
-		// on create: keep o for the status patch.
-		main := o.DeepCopyObject().(client.Object)
+		// Each patch carries only its own part: a typed body (null creationTimestamp, status on
+		// the main resource, spec on the status subresource) makes every apply a write.
+		main, status, err := split(o)
+		if err != nil {
+			return err
+		}
 		if err := c.Patch(ctx, main, client.Apply, opts...); err != nil {
 			return fmt.Errorf("%s/%s: %w", o.GetObjectKind().GroupVersionKind().Kind, o.GetName(), err)
 		}
-		if err := c.Status().Patch(ctx, o, client.Apply, client.FieldOwner("eagleeye-"+owner), client.ForceOwnership); err != nil {
+		if status == nil {
+			continue
+		}
+		if err := c.Status().Patch(ctx, status, client.Apply, client.FieldOwner("eagleeye-"+owner), client.ForceOwnership); err != nil {
 			return fmt.Errorf("%s/%s status: %w", o.GetObjectKind().GroupVersionKind().Kind, o.GetName(), err)
 		}
 	}
 	return nil
+}
+
+// split returns the apply body for the object (metadata and spec) and for its status subresource
+// (nil when the status is empty).
+func split(o client.Object) (main, status *unstructured.Unstructured, err error) {
+	m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(o)
+	if err != nil {
+		return nil, nil, err
+	}
+	gvk := o.GetObjectKind().GroupVersionKind()
+	body := func() *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(gvk)
+		u.SetName(o.GetName())
+		u.SetNamespace(o.GetNamespace())
+		return u
+	}
+
+	main = body()
+	main.SetLabels(o.GetLabels())
+	if spec, ok := m["spec"]; ok {
+		main.Object["spec"] = spec
+	}
+	if st, ok := m["status"].(map[string]any); ok && len(st) > 0 {
+		status = body()
+		status.Object["status"] = st
+	}
+	return main, status, nil
 }
 
 func state(o client.Object) v1alpha1.State {
