@@ -10,6 +10,10 @@ const GAP_X = 92;
 const GAP_Y = 26;
 const PAD = 20;
 const LEFT = 56;
+// room above the steps for the phase labels
+const LABEL = 26;
+// phase boxes: margin around their steps
+const BOX = 14;
 
 type Edge = { from: string; to: string; label: string; when?: string; back: boolean };
 
@@ -75,18 +79,52 @@ const layout = (steps: FlowStep[], start: string) => {
   const pos = new Map<string, { x: number; y: number }>();
   cols.forEach((c, i) => {
     const height = c.length * H + (c.length - 1) * GAP_Y;
-    c.forEach((id, j) => pos.set(id, { x: LEFT + i * (W + GAP_X), y: PAD + (inner - height) / 2 + j * (H + GAP_Y) }));
+    c.forEach((id, j) =>
+      pos.set(id, { x: LEFT + i * (W + GAP_X), y: PAD + LABEL + (inner - height) / 2 + j * (H + GAP_Y) }),
+    );
   });
   const backCount = edges.filter((e) => e.back).length;
-  const bottom = PAD + inner;
+  const bottom = PAD + LABEL + inner;
   return {
     edges,
     pos,
+    col,
     reachable,
     bottom,
     width: LEFT + cols.length * (W + GAP_X),
     height: bottom + (backCount ? 34 + backCount * 22 : 0) + PAD,
   };
+};
+
+type PhaseBox = { phase: string; x: number; y: number; w: number; h: number };
+
+/** One box per phase and run of consecutive columns, around that phase's steps. */
+const phaseBoxes = (steps: FlowStep[], pos: Map<string, { x: number; y: number }>, col: Map<string, number>) => {
+  const boxes: PhaseBox[] = [];
+  const phases = Array.from(new Set(steps.map((s) => s.phase).filter((p): p is string => !!p)));
+  for (const phase of phases) {
+    const mine = steps.filter((s) => s.phase === phase && pos.has(s.id));
+    const cols = Array.from(new Set(mine.map((s) => col.get(s.id) ?? 0))).sort((a, b) => a - b);
+    const runs: number[][] = [];
+    cols.forEach((c) => {
+      const run = runs[runs.length - 1];
+      if (run && c === run[run.length - 1] + 1) run.push(c);
+      else runs.push([c]);
+    });
+    for (const run of runs) {
+      const ps = mine.filter((s) => run.includes(col.get(s.id) ?? -1)).map((s) => pos.get(s.id)!);
+      const x = Math.min(...ps.map((p) => p.x)) - BOX;
+      const y = Math.min(...ps.map((p) => p.y)) - BOX - LABEL + 6;
+      boxes.push({
+        phase,
+        x,
+        y,
+        w: Math.max(...ps.map((p) => p.x)) + W + BOX - x,
+        h: Math.max(...ps.map((p) => p.y)) + H + BOX - y,
+      });
+    }
+  }
+  return boxes;
 };
 
 const engineName = (spec: WorkflowSpec, name?: string) => (name ? spec.engines?.[name]?.displayName || name : '');
@@ -121,6 +159,24 @@ export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (i
           <path d="M0,0 L10,5 L0,10 z" fill={LINE} />
         </marker>
       </defs>
+
+      {phaseBoxes(steps, g.pos, g.col).map((b) => (
+        <g key={`${b.phase}@${b.x}`}>
+          <rect
+            x={b.x}
+            y={b.y}
+            width={b.w}
+            height={b.h}
+            rx={10}
+            fill="var(--pf-t--global--background--color--secondary--default)"
+            stroke="var(--pf-t--global--border--color--default)"
+            strokeDasharray="2 3"
+          />
+          <text x={b.x + 12} y={b.y + 17} fontSize={11} fontWeight={600} letterSpacing={0.6} fill={SUBTLE}>
+            {b.phase.toUpperCase()}
+          </text>
+        </g>
+      ))}
 
       {startPos && (
         <g>
@@ -197,13 +253,8 @@ export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (i
               strokeDasharray={s.gate ? '6 3' : undefined}
             />
             <text x={p.x + 12} y={p.y + 22} fontSize={14} fontWeight={600} fill="var(--pf-t--global--text--color--regular)">
-              {short(s.name, 20)}
+              {short(s.name, 24)}
             </text>
-            {s.phase && (
-              <text x={p.x + W - 10} y={p.y + 20} fontSize={10} textAnchor="end" fill={SUBTLE}>
-                {s.phase}
-              </text>
-            )}
             <text x={p.x + 12} y={p.y + 41} fontSize={11} fill={SUBTLE}>
               {short(doneBy(spec, s), 28)}
             </text>
