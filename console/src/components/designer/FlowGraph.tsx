@@ -2,18 +2,18 @@ import type { FC } from 'react';
 
 import type { FlowStep, WorkflowSpec } from './api';
 
-// Top-to-bottom layout: each step sits on the layer of its longest path from the start;
-// transitions back to an earlier step (fix, changes requested) loop round on the right.
-const W = 230;
-const H = 66;
-const GAP_X = 36;
-const GAP_Y = 54;
-const PAD = 24;
-const TOP = 44;
+// Left-to-right layout: each step sits in the column of its longest path from the start;
+// transitions back to an earlier step (fix, changes requested) loop round underneath.
+const W = 196;
+const H = 70;
+const GAP_X = 92;
+const GAP_Y = 26;
+const PAD = 20;
+const LEFT = 56;
 
-type Edge = { from: string; to: string; label: string; back: boolean };
+type Edge = { from: string; to: string; label: string; when?: string; back: boolean };
 
-const short = (s: string, n = 34) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 const layout = (steps: FlowStep[], start: string) => {
   const byId = new Map(steps.map((s) => [s.id, s]));
@@ -35,13 +35,13 @@ const layout = (steps: FlowStep[], start: string) => {
   steps.forEach((s) =>
     (s.next ?? []).forEach((n) => {
       if (byId.has(n.to)) {
-        edges.push({ from: s.id, to: n.to, label: n.label || n.when || '', back: back.has(`${s.id}>${n.to}`) });
+        edges.push({ from: s.id, to: n.to, label: n.label ?? '', when: n.when, back: back.has(`${s.id}>${n.to}`) });
       }
     }),
   );
 
-  // longest path over forward edges, in step order (a DAG once back edges are out)
-  const layer = new Map<string, number>();
+  // longest path over forward edges (a DAG once back edges are out)
+  const col = new Map<string, number>();
   const reachable = new Set<string>();
   const mark = (id: string) => {
     if (reachable.has(id)) return;
@@ -49,42 +49,43 @@ const layout = (steps: FlowStep[], start: string) => {
     edges.filter((e) => e.from === id && !e.back).forEach((e) => mark(e.to));
   };
   if (byId.has(start)) mark(start);
+  steps.forEach((s) => reachable.has(s.id) && col.set(s.id, 0));
   let changed = true;
-  steps.forEach((s) => reachable.has(s.id) && layer.set(s.id, 0));
   while (changed) {
     changed = false;
     for (const e of edges) {
       if (e.back || !reachable.has(e.from)) continue;
-      const l = (layer.get(e.from) ?? 0) + 1;
-      if (l > (layer.get(e.to) ?? -1) && l <= steps.length) {
-        layer.set(e.to, l);
+      const c = (col.get(e.from) ?? 0) + 1;
+      if (c > (col.get(e.to) ?? -1) && c <= steps.length) {
+        col.set(e.to, c);
         changed = true;
       }
     }
   }
-  const last = Math.max(-1, ...Array.from(layer.values()));
-  steps.forEach((s) => !layer.has(s.id) && layer.set(s.id, last + 1)); // unreached
+  const last = Math.max(-1, ...Array.from(col.values()));
+  steps.forEach((s) => !col.has(s.id) && col.set(s.id, last + 1)); // unreached
 
-  const rows: string[][] = [];
+  const cols: string[][] = [];
   steps.forEach((s) => {
-    const l = layer.get(s.id) ?? 0;
-    (rows[l] ??= []).push(s.id);
+    const c = col.get(s.id) ?? 0;
+    (cols[c] ??= []).push(s.id);
   });
-  const widest = Math.max(1, ...rows.map((r) => r?.length ?? 0));
-  const inner = widest * W + (widest - 1) * GAP_X;
+  const tallest = Math.max(1, ...cols.map((c) => c?.length ?? 0));
+  const inner = tallest * H + (tallest - 1) * GAP_Y;
   const pos = new Map<string, { x: number; y: number }>();
-  rows.forEach((r, l) => {
-    const width = r.length * W + (r.length - 1) * GAP_X;
-    r.forEach((id, i) => pos.set(id, { x: PAD + (inner - width) / 2 + i * (W + GAP_X), y: TOP + l * (H + GAP_Y) }));
+  cols.forEach((c, i) => {
+    const height = c.length * H + (c.length - 1) * GAP_Y;
+    c.forEach((id, j) => pos.set(id, { x: LEFT + i * (W + GAP_X), y: PAD + (inner - height) / 2 + j * (H + GAP_Y) }));
   });
   const backCount = edges.filter((e) => e.back).length;
+  const bottom = PAD + inner;
   return {
     edges,
     pos,
     reachable,
-    width: PAD * 2 + inner + (backCount ? 60 + backCount * 18 : 0),
-    height: TOP + rows.length * (H + GAP_Y) + 10,
-    right: PAD + inner,
+    bottom,
+    width: LEFT + cols.length * (W + GAP_X),
+    height: bottom + (backCount ? 34 + backCount * 22 : 0) + PAD,
   };
 };
 
@@ -97,6 +98,9 @@ const doneBy = (spec: WorkflowSpec, s: FlowStep) => {
   if (s.gate) return engineName(spec, s.gate.engine);
   return '';
 };
+
+const LINE = 'var(--pf-t--global--border--color--hover)';
+const SUBTLE = 'var(--pf-t--global--text--color--subtle)';
 
 export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (id: string) => void }> = ({
   spec,
@@ -114,21 +118,14 @@ export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (i
     <svg width={g.width} height={g.height} role="img" aria-label="Workflow steps" style={{ display: 'block' }}>
       <defs>
         <marker id="ee-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M0,0 L10,5 L0,10 z" fill="var(--pf-t--global--border--color--hover)" />
+          <path d="M0,0 L10,5 L0,10 z" fill={LINE} />
         </marker>
       </defs>
 
       {startPos && (
         <g>
-          <circle cx={startPos.x + W / 2} cy={TOP - 30} r={7} fill="var(--pf-t--global--icon--color--regular)" />
-          <line
-            x1={startPos.x + W / 2}
-            y1={TOP - 23}
-            x2={startPos.x + W / 2}
-            y2={startPos.y}
-            stroke="var(--pf-t--global--border--color--hover)"
-            markerEnd="url(#ee-arrow)"
-          />
+          <circle cx={LEFT - 36} cy={startPos.y + H / 2} r={7} fill="var(--pf-t--global--icon--color--regular)" />
+          <line x1={LEFT - 29} y1={startPos.y + H / 2} x2={startPos.x} y2={startPos.y + H / 2} stroke={LINE} markerEnd="url(#ee-arrow)" />
         </g>
       )}
 
@@ -139,42 +136,33 @@ export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (i
         let d: string;
         let lx: number;
         let ly: number;
+        let text = e.label;
         if (e.back) {
-          const x = g.right + 30 + backIndex++ * 18;
-          const y1 = a.y + H / 2;
-          const y2 = b.y + H / 2;
-          d = `M${a.x + W},${y1} C${x},${y1} ${x},${y2} ${b.x + W},${y2}`;
-          lx = x - 4;
-          ly = (y1 + y2) / 2;
-        } else {
+          const y = g.bottom + 30 + backIndex++ * 22;
           const x1 = a.x + W / 2;
-          const y1 = a.y + H;
-          const x2 = b.x + W / 2;
-          const y2 = b.y;
-          const dy = (y2 - y1) / 2;
-          d = `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`;
-          lx = (x1 + x2) / 2 + 6;
-          ly = (y1 + y2) / 2 + 4;
+          const x2 = b.x + W / 2 + 14;
+          d = `M${x1},${a.y + H} C${x1},${y} ${x2},${y} ${x2},${b.y + H}`;
+          lx = (x1 + x2) / 2;
+          ly = y - 4;
+          text = text || short(e.when ?? '', 40);
+        } else {
+          const x1 = a.x + W;
+          const y1 = a.y + H / 2;
+          const x2 = b.x;
+          const y2 = b.y + H / 2;
+          const dx = (x2 - x1) / 2;
+          d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+          lx = (x1 + x2) / 2;
+          ly = (y1 + y2) / 2 - 6;
+          text = short(text || (e.when ? 'if' : ''), 14);
         }
         return (
           <g key={`${e.from}>${e.to}`}>
-            <path
-              d={d}
-              fill="none"
-              stroke="var(--pf-t--global--border--color--hover)"
-              strokeDasharray={e.back ? '5 4' : undefined}
-              markerEnd="url(#ee-arrow)"
-            />
-            {e.label && (
-              <text
-                x={lx}
-                y={ly}
-                textAnchor={e.back ? 'end' : 'start'}
-                fontSize={11}
-                fill="var(--pf-t--global--text--color--subtle)"
-              >
-                <title>{e.label}</title>
-                {short(e.label, e.back ? 22 : 34)}
+            <title>{[e.label, e.when].filter(Boolean).join(': ') || 'next'}</title>
+            <path d={d} fill="none" stroke={LINE} strokeDasharray={e.back ? '5 4' : undefined} markerEnd="url(#ee-arrow)" />
+            {text && (
+              <text x={lx} y={ly} textAnchor="middle" fontSize={11} fill={SUBTLE}>
+                {text}
               </text>
             )}
           </g>
@@ -209,33 +197,27 @@ export const FlowGraph: FC<{ spec: WorkflowSpec; selected?: string; onSelect: (i
               strokeDasharray={s.gate ? '6 3' : undefined}
             />
             <text x={p.x + 12} y={p.y + 22} fontSize={14} fontWeight={600} fill="var(--pf-t--global--text--color--regular)">
-              {short(s.name, 24)}
+              {short(s.name, 20)}
             </text>
             {s.phase && (
-              <text x={p.x + W - 10} y={p.y + 20} fontSize={10} textAnchor="end" fill="var(--pf-t--global--text--color--subtle)">
+              <text x={p.x + W - 10} y={p.y + 20} fontSize={10} textAnchor="end" fill={SUBTLE}>
                 {s.phase}
               </text>
             )}
-            <text x={p.x + 12} y={p.y + 40} fontSize={11} fill="var(--pf-t--global--text--color--subtle)">
-              {short(doneBy(spec, s), 32)}
+            <text x={p.x + 12} y={p.y + 41} fontSize={11} fill={SUBTLE}>
+              {short(doneBy(spec, s), 28)}
             </text>
             {tags.length > 0 && (
-              <text x={p.x + 12} y={p.y + 56} fontSize={11} fill="var(--pf-t--global--text--color--regular)">
+              <text x={p.x + 12} y={p.y + 59} fontSize={11} fill="var(--pf-t--global--text--color--regular)">
                 {tags.join(' · ')}
               </text>
             )}
             {ends && (
               <g>
-                <line
-                  x1={p.x + W / 2}
-                  y1={p.y + H}
-                  x2={p.x + W / 2}
-                  y2={p.y + H + 18}
-                  stroke="var(--pf-t--global--border--color--hover)"
-                />
+                <line x1={p.x + W} y1={p.y + H / 2} x2={p.x + W + 22} y2={p.y + H / 2} stroke={LINE} />
                 <circle
-                  cx={p.x + W / 2}
-                  cy={p.y + H + 24}
+                  cx={p.x + W + 30}
+                  cy={p.y + H / 2}
                   r={6}
                   fill="none"
                   strokeWidth={3}

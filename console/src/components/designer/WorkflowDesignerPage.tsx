@@ -147,6 +147,40 @@ const StepDetails: FC<{ spec: WorkflowSpec; step: FlowStep }> = ({ spec, step })
   </DescriptionList>
 );
 
+const WorkflowDetails: FC<{ spec: WorkflowSpec }> = ({ spec }) => (
+  <DescriptionList isCompact isHorizontal>
+    <Row term="Title">{spec.title}</Row>
+    <Row term="Description">{spec.description}</Row>
+    <Row term="Tools">
+      {Object.keys(spec.engines ?? {}).length > 0 && (
+        <List isPlain>
+          {Object.entries(spec.engines).map(([n, e]) => (
+            <ListItem key={n}>
+              {e.displayName || n} <Label isCompact>{e.type}</Label>
+            </ListItem>
+          ))}
+        </List>
+      )}
+    </Row>
+    <Row term="Inputs">
+      {(spec.inputs ?? []).map((i) => `${i.title || i.name}${i.required ? ' (required)' : ''}`).join(', ')}
+    </Row>
+    <Row term="Environments">
+      {(spec.environments ?? []).length > 0 && (
+        <List isPlain>
+          {(spec.environments ?? []).map((e) => (
+            <ListItem key={e.name}>
+              {e.name}
+              {e.deploy?.engine && <>, {binding(spec, e.deploy)}</>}
+            </ListItem>
+          ))}
+        </List>
+      )}
+    </Row>
+    <Row term="Steps">{String(spec.steps?.length ?? 0)}</Row>
+  </DescriptionList>
+);
+
 export const WorkflowDesignerPage: FC = () => {
   const [templates, setTemplates] = useState<WorkflowTemplate[]>([]);
   const [current, setCurrent] = useState(NEW);
@@ -273,14 +307,25 @@ export const WorkflowDesignerPage: FC = () => {
       </PageSection>
 
       <PageSection>
+        <Card>
+          <CardHeader>
+            <CardTitle>{spec?.title || check?.name || 'Flow'}</CardTitle>
+          </CardHeader>
+          <CardBody style={{ overflow: 'auto', height: '42vh', minHeight: 260 }}>
+            {spec && <FlowGraph spec={spec} selected={selected} onSelect={setSelected} />}
+          </CardBody>
+        </Card>
+      </PageSection>
+
+      <PageSection>
         <Grid hasGutter>
-          <GridItem lg={5}>
+          <GridItem lg={7}>
             <Card isFullHeight>
               <CardHeader>
                 <CardTitle>YAML</CardTitle>
               </CardHeader>
               <CardBody>
-                <YAMLEditor value={yaml} onChange={(v: string) => setYaml(v ?? '')} minHeight="640px" />
+                <YAMLEditor value={yaml} onChange={(v: string) => setYaml(v ?? '')} minHeight="42vh" />
                 {check && (check.errors.length > 0 || check.warnings.length > 0) && (
                   <List style={{ marginTop: 12 }}>
                     {check.errors.map((e) => (
@@ -304,22 +349,15 @@ export const WorkflowDesignerPage: FC = () => {
               </CardBody>
             </Card>
           </GridItem>
-          <GridItem lg={7}>
-            <Card>
+          <GridItem lg={5}>
+            <Card isFullHeight>
               <CardHeader>
-                <CardTitle>{spec?.title || check?.name || 'Flow'}</CardTitle>
+                <CardTitle>{step ? 'Step' : 'Workflow'}</CardTitle>
               </CardHeader>
-              <CardBody style={{ overflow: 'auto', maxHeight: 640 }}>
-                {spec && <FlowGraph spec={spec} selected={selected} onSelect={setSelected} />}
+              <CardBody>
+                {spec && (step ? <StepDetails spec={spec} step={step} /> : <WorkflowDetails spec={spec} />)}
               </CardBody>
             </Card>
-            {spec && step && (
-              <Card style={{ marginTop: 16 }}>
-                <CardBody>
-                  <StepDetails spec={spec} step={step} />
-                </CardBody>
-              </Card>
-            )}
           </GridItem>
         </Grid>
       </PageSection>
