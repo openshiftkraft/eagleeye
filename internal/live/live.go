@@ -53,7 +53,7 @@ func list(s string) []string {
 }
 
 // Build returns the adapter of engine name.
-func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.Client, secrets Secrets,
+func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.Client, secrets Secrets, trust Trust,
 	resolve func(context.Context) (*correlate.Resolver, error)) (adapter.Engine, error) {
 	// settings not in the workflow (cluster-wide ones like a GitLab URL) come from the engine's Secret
 	cfg := map[string]string{}
@@ -79,12 +79,23 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		}
 		return nil
 	}
+	// engines calling a tool over HTTPS get a client trusting the configured certificates
+	httpClient := func() (*http.Client, error) {
+		if trust == nil {
+			return http.DefaultClient, nil
+		}
+		return trust(ctx, name)
+	}
 	switch spec.Type {
 	case "ao":
 		if err := need("url", "clientId"); err != nil {
 			return nil, err
 		}
 		secret, err := secrets(ctx, name, "clientSecret")
+		if err != nil {
+			return nil, err
+		}
+		hc, err := httpClient()
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +106,7 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 			}
 		}
 		return &ao.Adapter{Engine: name, BaseURL: cfg["url"], ClientID: cfg["clientId"], ClientSecret: secret,
-			Webhooks: hooks, HTTP: http.DefaultClient, Resolve: resolve}, nil
+			Webhooks: hooks, HTTP: hc, Resolve: resolve}, nil
 	case "tekton":
 		if err := need("namespaces"); err != nil {
 			return nil, err
@@ -109,7 +120,11 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		if err != nil {
 			return nil, err
 		}
-		return &gitlabci.Adapter{Engine: name, BaseURL: cfg["url"], Token: token, Projects: list(cfg["projects"]), Resolve: resolve}, nil
+		hc, err := httpClient()
+		if err != nil {
+			return nil, err
+		}
+		return &gitlabci.Adapter{Engine: name, BaseURL: cfg["url"], Token: token, Projects: list(cfg["projects"]), HTTP: hc, Resolve: resolve}, nil
 	case "argocd":
 		ns := cfg["namespace"]
 		if ns == "" {
@@ -126,12 +141,16 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		if err != nil {
 			return nil, err
 		}
+		hc, err := httpClient()
+		if err != nil {
+			return nil, err
+		}
 		id := cfg["clientId"]
 		if id == "" {
 			id = "cli"
 		}
 		return &tpa.Adapter{Engine: name, BaseURL: cfg["url"], IssuerURL: cfg["issuerUrl"], ClientID: id, ClientSecret: secret,
-			Resolve: resolve}, nil
+			HTTP: hc, Resolve: resolve}, nil
 	case "events":
 		if err := need("source"); err != nil {
 			return nil, err
@@ -143,7 +162,7 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 
 // Engines builds one adapter per engine the workflows and promotion flows declare (engines with the
 // same name must agree). Engines that cannot be built are reported, not fatal: the others still run.
-func Engines(ctx context.Context, c client.Client, secrets Secrets) (map[string]adapter.Engine, []error) {
+func Engines(ctx context.Context, c client.Client, secrets Secrets, trust Trust) (map[string]adapter.Engine, []error) {
 	resolve := func(ctx context.Context) (*correlate.Resolver, error) { return correlate.Load(ctx, c) }
 	specs := map[string]v1alpha1.EngineSpec{}
 	var errs []error
@@ -177,7 +196,7 @@ func Engines(ctx context.Context, c client.Client, secrets Secrets) (map[string]
 	sort.Strings(names)
 	out := map[string]adapter.Engine{}
 	for _, n := range names {
-		e, err := Build(ctx, n, specs[n], c, secrets, resolve)
+		e, err := Build(ctx, n, specs[n], c, secrets, trust, resolve)
 		if err != nil {
 			errs = append(errs, err)
 			continue

@@ -40,7 +40,7 @@ func TestEngines(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(wf, pf,
 		secret("ao", map[string]string{"clientSecret": "s3cret"}), secret("gitlab", map[string]string{"token": "glpat"})).Build()
 
-	engines, errs := Engines(context.Background(), c, SecretsIn(c, "eagleeye-system"))
+	engines, errs := Engines(context.Background(), c, SecretsIn(c, "eagleeye-system"), nil)
 	msg := ""
 	for _, e := range errs {
 		msg += e.Error() + "\n"

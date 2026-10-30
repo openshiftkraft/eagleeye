@@ -143,9 +143,10 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 		return err
 	}
 	secrets := live.SecretsIn(c, secretsNS)
+	trust := live.TrustIn(c, secretsNS, secrets)
 	for {
-		onboardApps(ctx, c, secrets, secretsNS)
-		engines, errs := live.Engines(ctx, c, secrets)
+		onboardApps(ctx, c, secrets, trust, secretsNS)
+		engines, errs := live.Engines(ctx, c, secrets, trust)
 		for _, err := range errs {
 			slog.Error("engine", "err", err)
 		}
@@ -218,8 +219,8 @@ func rollup(ctx context.Context, c client.Client) error {
 
 // onboardApps publishes the templates, then syncs every App that has a source: its .eagleeye/
 // folder becomes its Workflow and PromotionFlow, problems go on its conditions. The app repos are
-// read with the GitLab engine's url and token (Secret eagleeye-engine-gitlab).
-func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, ns string) {
+// read with the GitLab engine's url, token and certificates (Secret eagleeye-engine-gitlab).
+func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, trust live.Trust, ns string) {
 	tmpl, err := onboard.EmbeddedTemplates()
 	if err == nil {
 		err = apply(ctx, c, "templates", ns, tmpl.TemplateObjects(ns))
@@ -234,7 +235,12 @@ func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, ns 
 	}
 	url, _ := secrets(ctx, "gitlab", "url")
 	token, _ := secrets(ctx, "gitlab", "token")
-	repo := &gitlab.Client{BaseURL: url, Token: token}
+	hc, err := trust(ctx, "gitlab")
+	if err != nil {
+		slog.Error("onboard", "err", err)
+		return
+	}
+	repo := &gitlab.Client{BaseURL: url, Token: token, HTTP: hc}
 	if tmpl, err = onboard.ClusterTemplates(ctx, c); err != nil {
 		slog.Error("templates", "err", err)
 		return
