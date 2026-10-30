@@ -134,12 +134,13 @@ func onboarded(t *testing.T) []client.Object {
 	app := &v1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "lw-demo-help-app", Namespace: "eagleeye-apps"},
 		Spec: v1alpha1.AppSpec{GitlabPath: "eagleeye-samples/lw-demo-help-app",
 			Source: &v1alpha1.AppSource{GitlabProject: "eagleeye-samples/lw-demo-help-app"}}}
-	res := onboard.Sync(context.Background(), onboard.Files{".eagleeye/app.yaml": "workflow: {template: release}\n"}, tp, app)
+	res := onboard.Sync(context.Background(), onboard.Files{
+		".eagleeye/app.yaml": "workflow: {template: release}\npromotion: {template: three-envs}\n"}, tp, app)
 	if len(res.Errors) > 0 {
 		t.Fatal(res.Errors)
 	}
-	app.Spec.Workflow = res.App.Spec.Workflow
-	return []client.Object{app, res.Workflow}
+	app.Spec.Workflow, app.Spec.PromotionFlow = res.App.Spec.Workflow, res.App.Spec.PromotionFlow
+	return []client.Object{app, res.Workflow, res.Flow}
 }
 
 func TestStartRun(t *testing.T) {
@@ -190,5 +191,55 @@ func TestStartRun(t *testing.T) {
 		if len(objs) != 2 { // the lint pipeline does not start the flow
 			t.Fatalf("objects = %d", len(objs))
 		}
+	}
+}
+
+func TestPromotion(t *testing.T) {
+	ci := "lw-demo-help-app-ci"
+	objs := onboarded(t)
+	objs = append(objs,
+		&v1alpha1.Run{ObjectMeta: metav1.ObjectMeta{Name: "lw-demo-help-app-mr-3", Namespace: "eagleeye-apps"},
+			Spec: v1alpha1.RunSpec{Workflow: "lw-demo-help-app-workflow"}},
+		&v1alpha1.AppRun{ObjectMeta: metav1.ObjectMeta{Name: "lw-demo-help-app-mr-3-lw-demo-help-app", Namespace: "eagleeye-apps"},
+			Spec: v1alpha1.AppRunSpec{Run: "lw-demo-help-app-mr-3", App: "lw-demo-help-app"}})
+	pr := obj(PipelineRun, ci, "promote-prod-k2x", map[string]string{
+		LabelRun: RunLabel("eagleeye-apps/lw-demo-help-app-mr-3"), LabelApp: "lw-demo-help-app",
+		LabelPipeline: "promote-prod", LabelRevision: "9c41f7a2d8"},
+		map[string]any{"spec": map[string]any{"pipelineRef": map[string]any{"name": "promote-prod"}},
+			"status": map[string]any{"conditions": []any{map[string]any{"type": "Succeeded", "status": "Unknown", "reason": "Running"}}}})
+	at := obj(ApprovalTask, ci, "promote-prod-k2x-approve-prod", map[string]string{
+		"tekton.dev/pipelineRun": "promote-prod-k2x", "tekton.dev/pipelineTask": "approve-prod"},
+		map[string]any{"status": map[string]any{"state": "pending"}})
+	res := correlate.FromObjects(objs)
+	a := &Adapter{Engine: "tekton", C: kube.Fake([]schema.GroupVersionKind{PipelineRun, ApprovalTask}, pr, at),
+		Namespaces: []string{ci}, Resolve: func(context.Context) (*correlate.Resolver, error) { return res, nil }}
+	out, err := a.Observe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p *v1alpha1.Promotion
+	var g *v1alpha1.Gate
+	for _, o := range out {
+		switch x := o.(type) {
+		case *v1alpha1.Promotion:
+			p = x
+		case *v1alpha1.Gate:
+			g = x
+		}
+	}
+	if p == nil || p.Name != "lw-demo-help-app-9c41f7a-prod" || p.Spec.From != "qa" || p.Spec.To != "prod" ||
+		p.Status.State != v1alpha1.Waiting || len(p.Status.Gates) != 2 {
+		t.Fatalf("promotion = %+v", p)
+	}
+	if g == nil || g.Name != "lw-demo-help-app-9c41f7a-prod-prod-approval" || g.Spec.Promotion != p.Name || g.Spec.Kind != "approval" ||
+		g.Status.State != v1alpha1.Waiting {
+		t.Errorf("gate = %+v", g)
+	}
+	found := false
+	for _, n := range p.Status.Gates {
+		found = found || n == g.Name
+	}
+	if !found {
+		t.Errorf("promotion gates %v lack %s", p.Status.Gates, g.Name)
 	}
 }

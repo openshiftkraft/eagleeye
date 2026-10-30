@@ -76,6 +76,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 	appRuns := map[string]*v1alpha1.AppRun{}
 	var out []client.Object
 	byPR := map[string]correlate.Target{} // ns/pipelinerun -> target
+	promos := map[string]*v1alpha1.Promotion{}
 	for _, ns := range a.Namespaces {
 		prs, err := kube.List(ctx, a.C, PipelineRun, ns, client.HasLabels{LabelRun})
 		if err != nil {
@@ -96,9 +97,13 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				appRuns[t.Key()+"/"+t.AppRun] = created[1].(*v1alpha1.AppRun)
 			}
 			byPR[ns+"/"+pr.GetName()] = t
+			if promo := a.promotion(res, t, &pr); promo != nil {
+				out = append(out, promo)
+				promos[ns+"/"+pr.GetName()] = promo
+			}
 			state := State(pr.Object)
 			url := a.url(ns, "tekton.dev~v1~PipelineRun", pr.GetName())
-			pipeline := kube.Str(pr.Object, "spec", "pipelineRef", "name")
+			pipeline := PipelineName(&pr)
 			wf := res.Workflow(t)
 			if app, ok := res.App(t.Namespace, t.App); wf == nil && ok { // a run created in this pass
 				wf = app.Workflow
@@ -136,10 +141,92 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			if !ok || t.App == "" {
 				continue
 			}
-			out = append(out, a.gate(t, &at))
+			g := a.gate(t, &at)
+			if p := promos[ns+"/"+at.GetLabels()["tekton.dev/pipelineRun"]]; p != nil {
+				promotionGate(res, t, p, g, at.GetLabels()["tekton.dev/pipelineTask"])
+				if g.Status.State == v1alpha1.Waiting {
+					p.Status.State = v1alpha1.Waiting
+				}
+			}
+			out = append(out, g)
 		}
 	}
 	return out, nil
+}
+
+// LabelRevision names the release (commit) a promotion PipelineRun promotes.
+const LabelRevision = "eagleeye.io/revision"
+
+// promotion: a PipelineRun of a hop's pipeline in the app's promotion flow is the Promotion of the
+// release (eagleeye.io/revision, else the run) from one environment to the next.
+func (a *Adapter) promotion(res *correlate.Resolver, t correlate.Target, pr *unstructured.Unstructured) *v1alpha1.Promotion {
+	app, ok := res.App(t.Namespace, t.App)
+	if !ok || app.Flow == nil {
+		return nil
+	}
+	pipeline := PipelineName(pr)
+	for _, hop := range app.Flow.Spec.Promotions {
+		if hop.By.Engine != a.Engine || hop.By.Ref["pipeline"] != pipeline {
+			continue
+		}
+		rev := pr.GetLabels()[LabelRevision]
+		release := rev
+		if release == "" {
+			release = t.Run
+		}
+		p := kube.Promotion(t.Namespace, t.App+"-"+kube.Short(release)+"-"+hop.To)
+		if rev == "" {
+			p.Name = t.App + "-" + t.Run + "-" + hop.To
+		}
+		p.Labels = map[string]string{v1alpha1.LabelRun: t.Run, v1alpha1.LabelApp: t.App}
+		p.Spec = v1alpha1.PromotionSpec{App: t.App, Flow: app.Flow.Name, From: hop.From, To: hop.To,
+			Release: v1alpha1.ReleaseRef{Revision: kube.Short(rev), Run: t.Run}}
+		state := State(pr.Object)
+		url := a.url(pr.GetNamespace(), "tekton.dev~v1~PipelineRun", pr.GetName())
+		p.Status.State, p.Status.StartedAt = state, kube.Time(pr.Object, "status", "startTime")
+		if state == v1alpha1.Succeeded || state == v1alpha1.Failed {
+			p.Status.FinishedAt = kube.Time(pr.Object, "status", "completionTime")
+		}
+		p.Status.Execution = &v1alpha1.Execution{Engine: a.Engine, Flow: pipeline, ID: pr.GetName(), URL: url, State: state}
+		p.Status.Links = []v1alpha1.Link{{Kind: "pipelineRun", URL: url, Label: pr.GetName()}}
+		for _, gd := range hop.Gates {
+			p.Status.Gates = append(p.Status.Gates, p.Name+"-"+kube.Slug(gd.Name))
+		}
+		return p
+	}
+	return nil
+}
+
+// promotionGate names an ApprovalTask of a promotion after the hop's gate it is (by approvalTask).
+func promotionGate(res *correlate.Resolver, t correlate.Target, p *v1alpha1.Promotion, g *v1alpha1.Gate, task string) {
+	app, _ := res.App(t.Namespace, t.App)
+	for _, hop := range app.Flow.Spec.Promotions {
+		if hop.From != p.Spec.From || hop.To != p.Spec.To {
+			continue
+		}
+		for _, gd := range hop.Gates {
+			if gd.Source.Ref["approvalTask"] == task {
+				g.Name = p.Name + "-" + kube.Slug(gd.Name)
+				g.Spec.Kind, g.Spec.Promotion = gd.Kind, p.Name
+			}
+		}
+	}
+}
+
+// LabelPipeline names the pipeline of a PipelineRun whose pipeline is inlined (Pipelines as Code
+// embeds pipelineSpec): the name the workflow binds steps to.
+const LabelPipeline = "eagleeye.io/pipeline"
+
+// PipelineName is the pipeline a PipelineRun runs: pipelineRef, else eagleeye.io/pipeline, else
+// Tekton's own label.
+func PipelineName(pr *unstructured.Unstructured) string {
+	if n := kube.Str(pr.Object, "spec", "pipelineRef", "name"); n != "" {
+		return n
+	}
+	if n := pr.GetLabels()[LabelPipeline]; n != "" {
+		return n
+	}
+	return pr.GetLabels()["tekton.dev/pipeline"]
 }
 
 // AnnotationPullRequest is Pipelines as Code's merge request number on a PipelineRun.
@@ -161,7 +248,7 @@ func (a *Adapter) startRun(res *correlate.Resolver, pr *unstructured.Unstructure
 	wf := app.Workflow
 	start := wf.Spec.Flows["start"]
 	if wf.Spec.Conductor != a.Engine || start.Engine != a.Engine ||
-		start.Ref["pipeline"] != kube.Str(pr.Object, "spec", "pipelineRef", "name") {
+		start.Ref["pipeline"] != PipelineName(pr) {
 		return nil, correlate.Target{}
 	}
 	at := kube.Time(pr.Object, "metadata", "creationTimestamp")
