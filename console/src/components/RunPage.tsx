@@ -116,7 +116,7 @@ const AppCard: FC<{ ar: AppRun; namespace: string }> = ({ ar, namespace }) => {
             </FlexItem>
           )}
           <FlexItem>
-            <Link to={chainPath(namespace, ar.name)}>Traceability</Link>
+            <Link to={chainPath(namespace, ar.app)}>Traceability chain</Link>
           </FlexItem>
         </Flex>
       </CardHeader>

@@ -1,10 +1,10 @@
 {
-  "EagleEye": "EagleEye",
+  "Release Dashboard": "Release Dashboard",
+  "CVE Remediation": "CVE Remediation",
+  "Traceability Chain": "Traceability Chain",
   "Runs": "Runs",
-  "Traceability": "Traceability",
-  "Releases": "Releases",
   "Impact": "Impact",
   "Apps": "Apps",
-  "Agents": "Agents",
-  "Tickets": "Tickets"
+  "Tickets": "Tickets",
+  "EagleEye": "EagleEye"
 }

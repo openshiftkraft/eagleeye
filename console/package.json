@@ -40,13 +40,13 @@
     "exposedModules": {
       "RunsPage": "./components/RunsPage",
       "RunPage": "./components/RunPage",
-      "TraceabilityPage": "./components/TraceabilityPage",
-      "ReleasesPage": "./components/ReleasesPage",
       "ImpactPage": "./components/ImpactPage",
       "AppPage": "./components/AppPage",
-      "AgentsPage": "./components/AgentsPage",
       "TicketsPage": "./components/TicketsPage",
-      "SbomPage": "./components/SbomPage"
+      "ReleaseDashboardPage": "./components/dashboard/ReleaseDashboardPage",
+      "CveImpactPage": "./components/dashboard/CveImpactPage",
+      "TraceabilityChainPage": "./components/dashboard/TraceabilityChainPage",
+      "SbomPage": "./components/dashboard/SbomPage"
     },
     "dependencies": {
       "@console/pluginAPI": ">=5.0.0-0 || >=4.23.0-0"

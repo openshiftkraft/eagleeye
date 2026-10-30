@@ -146,6 +146,11 @@ type AdvisoryStatus struct {
 	VulnerableVersion string `json:"vulnerableVersion,omitempty"`
 	CVE               string `json:"cve,omitempty"`
 	Severity          string `json:"severity,omitempty"`
+	Summary           string `json:"summary,omitempty"`
+	// Published is when the CVE was published; UpstreamFixed lists the upstream fixed versions,
+	// FixedVersion being the Lightwell backport the trigger carried.
+	Published     *metav1.Time `json:"published,omitempty"`
+	UpstreamFixed []string     `json:"upstreamFixed,omitempty"`
 }
 
 // +kubebuilder:object:root=true

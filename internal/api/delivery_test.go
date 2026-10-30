@@ -2,79 +2,11 @@ package api
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/openshiftkraft/eagleeye/fixtures"
 )
-
-func TestDeliveryViewsRender(t *testing.T) {
-	ctx := context.Background()
-	c := cluster(t, fixtures.Variants...)
-
-	chains, err := ListChains(ctx, c)
-	if err != nil || len(chains) != 6 { // every variant but no-impact has an AppRun
-		t.Fatalf("chains = %d, err %v", len(chains), err)
-	}
-	for _, ch := range chains {
-		if _, err := GetChain(ctx, c, ch.Namespace, ch.Name); err != nil {
-			t.Errorf("chain %s: %v", ch.Namespace, err)
-		}
-	}
-	rels, err := ListReleases(ctx, c)
-	if err != nil || len(rels) != len(fixtures.Variants) {
-		t.Fatalf("releases = %d, err %v", len(rels), err)
-	}
-	for _, r := range rels {
-		if _, err := GetRelease(ctx, c, r.Namespace, r.App); err != nil {
-			t.Errorf("release %s: %v", r.Namespace, err)
-		}
-	}
-	agents, err := ListAgents(ctx, c)
-	if err != nil || len(agents) == 0 {
-		t.Fatalf("agents = %d, err %v", len(agents), err)
-	}
-	for _, a := range agents {
-		v, err := GetAgent(ctx, c, a.Namespace, a.Name)
-		if err != nil || len(v.ToolCalls) == 0 || v.Run == nil {
-			t.Errorf("agent %s/%s: %+v %v", a.Namespace, a.Name, v, err)
-		}
-	}
-}
-
-func TestChainFullManual(t *testing.T) {
-	v, err := GetChain(context.Background(), cluster(t, "full-manual"), ns("full-manual"), "lw-demo-help-app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(v.Lanes) != 2 {
-		t.Fatalf("lanes = %d", len(v.Lanes))
-	}
-	actors := map[string]string{}
-	facts := map[string]bool{}
-	for _, l := range v.Lanes {
-		for _, n := range l.Nodes {
-			if n.Actor != nil {
-				actors[n.Key] = n.Actor.Kind + ":" + n.Actor.Who
-			}
-			for _, f := range n.Facts {
-				facts[n.Key+"/"+f.Label] = true
-			}
-		}
-	}
-	for key, want := range map[string]string{
-		"fix": "agent:impact-analyzer", "verify": "agent:mr-verifier", "approval": "person:user1",
-		"merge": "person:user1", "build": "platform:Pipelines as Code", "deploy": "platform:Argo CD",
-	} {
-		if actors[key] != want {
-			t.Errorf("%s actor = %q, want %q", key, actors[key], want)
-		}
-	}
-	for _, f := range []string{"trigger/CVE", "fix/Commit", "merge/Commit on main", "build/Image", "build/SBOM", "deploy/Revision"} {
-		if !facts[f] {
-			t.Errorf("missing fact %s", f)
-		}
-	}
-}
 
 func TestRunningImpact(t *testing.T) {
 	ctx := context.Background()
@@ -86,7 +18,7 @@ func TestRunningImpact(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(v.Running) != 1 || v.Running[0].Status != want || v.Running[0].SBOMPath == "" {
+		if len(v.Running) != 1 || v.Running[0].Status != want || !strings.HasPrefix(v.Running[0].SBOMPath, "/eagleeye/sbom?digest=") {
 			t.Errorf("%s running = %+v, want %s", variant, v.Running, want)
 		}
 		if (want == "vulnerable") != (v.VulnerableRunning == 1) {
@@ -95,35 +27,92 @@ func TestRunningImpact(t *testing.T) {
 	}
 }
 
-func TestReleaseAndSBOM(t *testing.T) {
+// TestDashboardRenders builds every Release Dashboard view of every variant.
+func TestDashboardRenders(t *testing.T) {
 	ctx := context.Background()
-	c := cluster(t, "full-auto")
-	r, err := GetRelease(ctx, c, ns("full-auto"), "lw-demo-help-app")
-	if err != nil {
-		t.Fatal(err)
+	c := cluster(t, fixtures.Variants...)
+	apps, err := DashboardApps(ctx, c)
+	if err != nil || len(apps) != len(fixtures.Variants) {
+		t.Fatalf("apps = %d, err %v", len(apps), err)
 	}
-	e := r.Environments[0]
-	if len(e.History) != 2 || e.History[0].Run == nil || len(e.History[0].Links) < 2 || len(e.Events) == 0 || e.SBOMPath == "" {
-		t.Fatalf("environment = %+v", e)
-	}
-	if e.Run == nil || e.Revision != "9c41f7a" {
-		t.Errorf("current = %+v", e.ReleaseSummary)
-	}
-
-	sbomName := e.SBOMPath[len("/eagleeye/sboms/"+ns("full-auto")+"/"):]
-	s, err := GetSBOM(ctx, c, ns("full-auto"), sbomName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, eco := range s.Ecosystems {
-		for _, p := range eco.Packages {
-			if p.Name == "com.fasterxml.woodstox:woodstox-core" && p.Version == "6.0.3.rhlw-00001" {
-				found = true
-			}
+	for _, a := range apps {
+		if !strings.Contains(a.DisplayName, "·") {
+			t.Errorf("display name %q does not say which namespace", a.DisplayName)
+		}
+		v, err := DashboardApp(ctx, c, a.Name)
+		if err != nil || len(v.Environments) != 1 || len(v.Environments[0].Deployments) == 0 || v.Environments[0].Current == nil {
+			t.Errorf("app %s: %+v %v", a.Name, v, err)
+		}
+		ch, err := DashboardChain(ctx, c, a.Name, "")
+		if err != nil || len(ch.Releases) == 0 || ch.Chain == nil {
+			t.Errorf("chain %s: %+v %v", a.Name, ch, err)
 		}
 	}
-	if !found || s.Total == 0 || len(s.UsedBy) != 1 {
-		t.Errorf("sbom = total %d usedBy %v, fixed woodstox found %v", s.Total, s.UsedBy, found)
+	cve, err := DashboardCVE(ctx, c)
+	if err != nil || len(cve.Advisories) != 1 || len(cve.Apps) != len(fixtures.Variants) {
+		t.Fatalf("cve = %+v, err %v", cve, err)
+	}
+	a := cve.Advisories[0]
+	if a.ID != "CVE-2022-40152" || a.Severity != "MODERATE" || len(a.Packages[0].Backports) != 1 || a.Packages[0].Backports[0].Line != "6.0" {
+		t.Errorf("advisory = %+v", a)
+	}
+	// full-manual, full-auto, already-current run the fix; waiting, renovate, policy-failure still run
+	// 6.0.3; no-impact's image has no woodstox
+	if a.SummaryCounts.Fixed != 3 || a.SummaryCounts.Vulnerable != 3 {
+		t.Errorf("counts = %+v", a.SummaryCounts)
+	}
+	if len(cve.Campaigns) != 6 {
+		t.Errorf("campaigns = %d, want one per run with an app", len(cve.Campaigns))
+	}
+	for _, r := range a.Impact {
+		if _, err := DashboardSBOM(ctx, c, r.Digest); err != nil {
+			t.Errorf("sbom of %s: %v", r.App, err)
+		}
+	}
+}
+
+func TestDashboardFullManual(t *testing.T) {
+	ctx := context.Background()
+	c := cluster(t, "full-manual")
+	key := appKey(ns("full-manual"), "lw-demo-help-app")
+
+	v, err := DashboardApp(ctx, c, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := v.Environments[0]
+	d := env.Deployments[0]
+	if env.Namespace != "lw-demo-help-app-k7m2p" || len(env.Deployments) != 2 || len(d.MergeRequests) != 1 ||
+		len(d.MergeRequests[0].Issues) != 1 || d.Build == nil || len(d.Build.Images) != 1 || len(d.Commits) != 2 {
+		t.Fatalf("environment = %+v", env)
+	}
+	if len(v.AgentActivity) != 14 { // impact-analyzer 7, mr-verifier 7
+		t.Errorf("agent activity = %d calls, want 14", len(v.AgentActivity))
+	}
+
+	ch, err := DashboardChain(ctx, c, key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := ch.Chain
+	if cc.Status.Label != "released" || cc.Main.Actor.Kind != "user" || cc.Main.Actor.Who != "user1" ||
+		cc.MergeRequest == nil || cc.MergeRequest.Actor.Kind != "agent" || len(cc.Issues) != 1 ||
+		len(cc.Commits) != 1 || !cc.Commits[0].Assisted || cc.Build == nil || cc.Check == nil ||
+		len(cc.Deployments) != 1 || len(cc.Promotions[0].Gates) != 1 || cc.Security == nil {
+		t.Errorf("chain = %+v", cc)
+	}
+	if len(ch.Releases) != 2 {
+		t.Errorf("releases = %+v, want the run's merge and the initial deployment", ch.Releases)
+	}
+}
+
+func TestDashboardWaiting(t *testing.T) {
+	ch, err := DashboardChain(context.Background(), cluster(t, "waiting-approval"), appKey(ns("waiting-approval"), "lw-demo-help-app"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := ch.Chain
+	if cc.Status.Label != "waiting-for-person" || cc.Steps[0].Action == nil || cc.Steps[0].Action.URL == "" {
+		t.Errorf("chain = status %+v steps %+v", cc.Status, cc.Steps)
 	}
 }

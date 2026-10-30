@@ -13,6 +13,11 @@ status:
   vulnerableVersion: 6.0.3
   cve: CVE-2022-40152
   severity: medium
+  summary: Those using Woodstox to parse XML data may be vulnerable to Denial of Service attacks (DOS) if DTD support is enabled.
+  published: "2022-09-16T10:15:00Z"
+  upstreamFixed:
+  - 6.4.0
+  - 5.4.0
   startedAt: "2026-10-29T09:00:00Z"
   finishedAt: "2026-10-29T09:00:00Z"
   links:
@@ -58,11 +63,11 @@ status:
 apiVersion: eagleeye.io/v1alpha1
 kind: SBOM
 metadata:
-  name: lw-demo-help-app-e926e6f21c1d
+  name: lw-demo-help-app-fca3a8cc2d15
   labels:
     eagleeye.io/app: lw-demo-help-app
 spec:
-  subject: sha256:e926e6f21c1d7536800f3b8968003487ddf3b1d5eeb8a9d113a33b6565929dca
+  subject: sha256:fca3a8cc2d15004d5b4617db9d23b2f16fdcfb93d31a325653940e7402a7bb0f
   app: lw-demo-help-app
 status:
   state: Succeeded
@@ -81,7 +86,6 @@ status:
   - pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jdk8@2.13.2
   - pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jsr310@2.13.2
   - pkg:maven/com.fasterxml.jackson.module/jackson-module-parameter-names@2.13.2
-  - pkg:maven/com.fasterxml.woodstox/woodstox-core@6.0.3
   - pkg:maven/com.h2database/h2@2.1.214
   - pkg:maven/com.jayway.jsonpath/json-path@2.8.0
   - pkg:maven/commons-codec/commons-codec@1.15
@@ -261,7 +265,7 @@ status:
   finishedAt: "2026-10-27T08:40:00Z"
   links:
   - kind: sbom
-    url: https://tpa.apps.cluster-k7m2p.example.com/sboms/f3d975b2-0296
+    url: https://tpa.apps.cluster-k7m2p.example.com/sboms/6bedaa46-b184
     label: TPA
   identifiers: {}
   source:
@@ -388,16 +392,16 @@ status:
   image:
     name: lw-demo-help-app
     ref: quay.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app
-    digest: sha256:e926e6f21c1d7536800f3b8968003487ddf3b1d5eeb8a9d113a33b6565929dca
-    sbom: lw-demo-help-app-e926e6f21c1d
+    digest: sha256:fca3a8cc2d15004d5b4617db9d23b2f16fdcfb93d31a325653940e7402a7bb0f
+    sbom: lw-demo-help-app-fca3a8cc2d15
   history:
   - at: "2026-10-27T09:00:00Z"
     revision: 4b9e1d2
     image:
       name: lw-demo-help-app
       ref: quay.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app
-      digest: sha256:e926e6f21c1d7536800f3b8968003487ddf3b1d5eeb8a9d113a33b6565929dca
-      sbom: lw-demo-help-app-e926e6f21c1d
+      digest: sha256:fca3a8cc2d15004d5b4617db9d23b2f16fdcfb93d31a325653940e7402a7bb0f
+      sbom: lw-demo-help-app-fca3a8cc2d15
     health: Healthy
     title: Initial deployment
   events:
@@ -412,7 +416,7 @@ status:
     type: Normal
     reason: Pulled
     object: Pod/lw-demo-help-app-6c8d9b7f4-q2xzt
-    message: Successfully pulled image "quay.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app@sha256:e926e6f21c1d…"
+    message: Successfully pulled image "quay.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app@sha256:fca3a8cc2d15…"
   - at: "2026-10-27T09:00:00Z"
     source: argocd
     type: Normal

@@ -11,33 +11,44 @@
   {
     "type": "console.navigation/href",
     "properties": {
+      "id": "eagleeye-release-dashboard",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Release Dashboard%",
+      "href": "/eagleeye/release-dashboard"
+    }
+  },
+  {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "eagleeye-cve-remediation",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~CVE Remediation%",
+      "href": "/eagleeye/cve-remediation",
+      "insertAfter": "eagleeye-release-dashboard"
+    }
+  },
+  {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "eagleeye-traceability-chain",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Traceability Chain%",
+      "href": "/eagleeye/traceability-chain",
+      "insertAfter": "eagleeye-cve-remediation"
+    }
+  },
+  {
+    "type": "console.navigation/href",
+    "properties": {
       "id": "eagleeye-runs",
       "perspective": "admin",
       "section": "eagleeye",
       "name": "%plugin__eagleeye-console~Runs%",
-      "href": "/eagleeye/runs"
-    }
-  },
-  {
-    "type": "console.navigation/href",
-    "properties": {
-      "id": "eagleeye-traceability",
-      "perspective": "admin",
-      "section": "eagleeye",
-      "name": "%plugin__eagleeye-console~Traceability%",
-      "href": "/eagleeye/traceability",
-      "insertAfter": "eagleeye-runs"
-    }
-  },
-  {
-    "type": "console.navigation/href",
-    "properties": {
-      "id": "eagleeye-releases",
-      "perspective": "admin",
-      "section": "eagleeye",
-      "name": "%plugin__eagleeye-console~Releases%",
-      "href": "/eagleeye/releases",
-      "insertAfter": "eagleeye-traceability"
+      "href": "/eagleeye/runs",
+      "insertAfter": "eagleeye-traceability-chain"
     }
   },
   {
@@ -48,7 +59,7 @@
       "section": "eagleeye",
       "name": "%plugin__eagleeye-console~Impact%",
       "href": "/eagleeye/impact",
-      "insertAfter": "eagleeye-releases"
+      "insertAfter": "eagleeye-runs"
     }
   },
   {
@@ -65,23 +76,61 @@
   {
     "type": "console.navigation/href",
     "properties": {
-      "id": "eagleeye-agents",
-      "perspective": "admin",
-      "section": "eagleeye",
-      "name": "%plugin__eagleeye-console~Agents%",
-      "href": "/eagleeye/agents",
-      "insertAfter": "eagleeye-apps"
-    }
-  },
-  {
-    "type": "console.navigation/href",
-    "properties": {
       "id": "eagleeye-tickets",
       "perspective": "admin",
       "section": "eagleeye",
       "name": "%plugin__eagleeye-console~Tickets%",
       "href": "/eagleeye/tickets",
-      "insertAfter": "eagleeye-agents"
+      "insertAfter": "eagleeye-apps"
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/release-dashboard",
+        "/eagleeye/release-dashboard/:app"
+      ],
+      "component": {
+        "$codeRef": "ReleaseDashboardPage.ReleaseDashboardPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/cve-remediation"
+      ],
+      "component": {
+        "$codeRef": "CveImpactPage.CveImpactPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/traceability-chain"
+      ],
+      "component": {
+        "$codeRef": "TraceabilityChainPage.TraceabilityChainPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/sbom"
+      ],
+      "component": {
+        "$codeRef": "SbomPage.SbomPage"
+      }
     }
   },
   {
@@ -105,54 +154,6 @@
       ],
       "component": {
         "$codeRef": "RunPage.RunPage"
-      }
-    }
-  },
-  {
-    "type": "console.page/route",
-    "properties": {
-      "exact": true,
-      "path": [
-        "/eagleeye/traceability"
-      ],
-      "component": {
-        "$codeRef": "TraceabilityPage.TraceabilityListPage"
-      }
-    }
-  },
-  {
-    "type": "console.page/route",
-    "properties": {
-      "exact": true,
-      "path": [
-        "/eagleeye/traceability/:namespace/:name"
-      ],
-      "component": {
-        "$codeRef": "TraceabilityPage.TraceabilityPage"
-      }
-    }
-  },
-  {
-    "type": "console.page/route",
-    "properties": {
-      "exact": true,
-      "path": [
-        "/eagleeye/releases"
-      ],
-      "component": {
-        "$codeRef": "ReleasesPage.ReleasesListPage"
-      }
-    }
-  },
-  {
-    "type": "console.page/route",
-    "properties": {
-      "exact": true,
-      "path": [
-        "/eagleeye/releases/:namespace/:name"
-      ],
-      "component": {
-        "$codeRef": "ReleasesPage.ReleasePage"
       }
     }
   },
@@ -209,46 +210,10 @@
     "properties": {
       "exact": true,
       "path": [
-        "/eagleeye/agents"
-      ],
-      "component": {
-        "$codeRef": "AgentsPage.AgentsListPage"
-      }
-    }
-  },
-  {
-    "type": "console.page/route",
-    "properties": {
-      "exact": true,
-      "path": [
-        "/eagleeye/agents/:namespace/:name"
-      ],
-      "component": {
-        "$codeRef": "AgentsPage.AgentPage"
-      }
-    }
-  },
-  {
-    "type": "console.page/route",
-    "properties": {
-      "exact": true,
-      "path": [
         "/eagleeye/tickets"
       ],
       "component": {
         "$codeRef": "TicketsPage.TicketsPage"
-      }
-    }
-  },
-  {
-    "type": "console.page/route",
-    "properties": {
-      "exact": true,
-      "path": [
-        "/eagleeye/sboms/:namespace/:name"
-      ],
-      "component": {
-        "$codeRef": "SbomPage.SbomPage"
       }
     }
   }

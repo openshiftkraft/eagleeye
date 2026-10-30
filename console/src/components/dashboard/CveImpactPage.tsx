@@ -1,0 +1,638 @@
+import {
+  Alert,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  CardTitle,
+  Checkbox,
+  Content,
+  EmptyState,
+  EmptyStateBody,
+  Flex,
+  FlexItem,
+  Label,
+  LabelGroup,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  PageSection,
+  ProgressStep,
+  ProgressStepper,
+  SearchInput,
+  Spinner,
+  Switch,
+  Title,
+  Tooltip,
+} from '@patternfly/react-core';
+import {
+  CheckCircleIcon, ExclamationCircleIcon, EyeIcon, OutlinedQuestionCircleIcon, ShieldAltIcon, SyncAltIcon,
+} from '@patternfly/react-icons';
+import { ExpandableRowContent, Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
+import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
+import { useMemo, useState } from 'react';
+import type { FC, ReactNode } from 'react';
+import { Link } from 'react-router';
+
+import { advanceCampaign, fetchCve, startCampaign, usePolled } from './api';
+import { Ext, When, envTitle } from './EnvironmentView';
+import { chainPath } from './TraceabilityChainPage';
+import { BASE, SBOM } from './plugin';
+import type { Campaign, CampaignTarget, CveAdvisory, CveApp, CveImpactRow, CveView } from './types';
+
+const Muted: FC<{ children: ReactNode }> = ({ children }) => <Content component="small">{children}</Content>;
+
+const Help: FC<{ text: string }> = ({ text }) => (
+  <Tooltip content={text}>
+    <span tabIndex={0} aria-label={text} style={{ marginLeft: 6, cursor: 'help', color: 'var(--pf-t--global--icon--color--subtle)' }}>
+      <OutlinedQuestionCircleIcon />
+    </span>
+  </Tooltip>
+);
+
+/** Console pages of an environment: its workloads (list view), and the pods of one Deployment in it. */
+const projectUrl = (ns: string) => `/k8s/cluster/projects/${ns}/workloads?view=list`;
+const podsUrl = (ns: string, deployment: string) => `/k8s/ns/${ns}/deployments/${deployment}/pods`;
+
+const SEVERITY: Record<string, 'red' | 'orange' | 'yellow' | 'grey'> = {
+  CRITICAL: 'red', HIGH: 'red', MODERATE: 'orange', LOW: 'yellow',
+};
+const PHASE: Record<string, 'blue' | 'green' | 'orange' | 'red' | 'grey' | 'purple'> = {
+  Planning: 'blue', AwaitingApproval: 'orange', Coding: 'blue', Checking: 'blue', Retrying: 'purple', NeedsPerson: 'orange',
+  Paused: 'grey', Remediating: 'blue', AwaitingReview: 'orange', NeedsAgent: 'purple', Delivering: 'blue',
+  Completed: 'green', Failed: 'red',
+};
+const PHASE_TEXT: Record<string, string> = {
+  Planning: 'agent planning', AwaitingApproval: 'waiting for plan approval', Coding: 'agent making the change',
+  Checking: 'checks running', Retrying: 'agent fixing a check', NeedsPerson: 'needs a person',
+  Paused: 'paused', Remediating: 'bot is patching', AwaitingReview: 'waiting for review', NeedsAgent: 'handed to the agent',
+  Delivering: 'being delivered', Completed: 'patched everywhere', Failed: 'failed',
+};
+const ACTIVE = ['Paused', 'Remediating', 'AwaitingReview', 'NeedsAgent', 'Delivering'];
+
+/** One environment cell: the version running there, red if vulnerable, green if fixed. */
+const VersionCell: FC<{ rows: CveImpactRow[] }> = ({ rows }) => {
+  if (!rows.length) return <Muted>not present</Muted>;
+  return (
+    <LabelGroup>
+      {rows.map((r) => (
+        <Tooltip key={`${r.package}${r.digest}`} content={
+          <div>
+            <div>{r.package} {r.version} in {r.image}</div>
+            <div>image {r.digest?.slice(0, 19)}</div>
+            <div>runs in {r.namespace} (click for the image's SBOM)</div>
+            <div>evidence: SBOM {r.evidence.sbom?.slice(-12)}{r.evidence.revision ? `, built from ${r.evidence.revision.slice(0, 8)}` : ''}</div>
+            {r.fixVersion && <div>fix: {r.fixVersion} ({r.fixKind === 'lightwell-backport' ? 'Lightwell backport' : 'upstream'})</div>}
+          </div>
+        }>
+          <Link to={r.digest ? `${SBOM}?digest=${encodeURIComponent(r.digest)}&package=${encodeURIComponent(r.package)}`
+            + `${r.cve ? `&cve=${encodeURIComponent(r.cve)}` : ''}&state=${r.state}`
+            : podsUrl(r.namespace, r.component)}>
+            <Label isCompact isClickable color={r.state === 'vulnerable' ? 'red' : 'green'}
+              icon={r.state === 'vulnerable' ? <ExclamationCircleIcon /> : <CheckCircleIcon />}>
+              {r.version}{r.state === 'vulnerable' && r.fixVersion ? ` → ${r.fixVersion}` : ''}
+            </Label>
+          </Link>
+        </Tooltip>
+      ))}
+    </LabelGroup>
+  );
+};
+
+/** One app: components × environments for the selected CVEs. */
+const AppImpact: FC<{
+  app: CveApp; rows: CveImpactRow[]; selected: boolean; onSelect?: (v: boolean) => void; canPatch: boolean;
+}> = ({ app, rows, selected, onSelect, canPatch }) => {
+  const comps = Array.from(new Set(rows.map((r) => `${r.component}|${r.package}`)));
+  const vulnerable = rows.some((r) => r.state === 'vulnerable');
+  return (
+    <Card isCompact isSelected={selected} style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}>
+      <CardHeader actions={{
+        actions: onSelect && (
+          <Tooltip content={!vulnerable ? 'Nothing vulnerable to patch' : !canPatch ? 'Starting a patch needs the cve-operator role' : 'Select to patch this application'}>
+            <Checkbox id={`sel-${app.name}`} label="Patch" isChecked={selected} isDisabled={!vulnerable || !canPatch}
+              onChange={(_e, v) => onSelect(v)} />
+          </Tooltip>
+        ),
+      }}>
+        <CardTitle>
+          {app.dashboardApp ? <Link to={`${BASE}/${app.dashboardApp}`}>{app.displayName}</Link> : app.displayName}{' '}
+          <Label isCompact color={vulnerable ? 'red' : 'green'}>{vulnerable ? 'vulnerable' : 'fixed'}</Label>
+        </CardTitle>
+      </CardHeader>
+      <CardBody>
+        <Table aria-label={`impact on ${app.name}`} variant="compact">
+          <Thead>
+            <Tr>
+              <Th>Component</Th>
+              <Th>CVE</Th>
+              <Th>Package</Th>
+              {app.environments.map((e) => (
+                <Th key={e.name}>
+                  <Link to={projectUrl(e.namespace)}>{envTitle(e.name)}</Link> <Muted>{e.namespace}</Muted>
+                </Th>
+              ))}
+            </Tr>
+          </Thead>
+          <Tbody>
+            {comps.map((key) => {
+              const [comp, pkg] = key.split('|');
+              return (
+                <Tr key={key}>
+                  <Td>{comp}</Td>
+                  <Td>
+                    {Array.from(new Set(rows.filter((r) => r.component === comp && r.package === pkg).map((r) => r.cve)))
+                      .map((id) => <div key={id}>{id}</div>)}
+                  </Td>
+                  <Td><code>{pkg}</code></Td>
+                  {app.environments.map((e) => (
+                    <Td key={e.name}>
+                      <VersionCell rows={rows.filter((r) => r.component === comp && r.package === pkg && r.environment === e.name)} />
+                    </Td>
+                  ))}
+                </Tr>
+              );
+            })}
+          </Tbody>
+        </Table>
+      </CardBody>
+    </Card>
+  );
+};
+
+const TARGET_PHASE: Record<string, ['blue' | 'green' | 'orange' | 'red' | 'grey' | 'purple', string]> = {
+  pending: ['blue', 'In progress'], planning: ['blue', 'In progress'], 'plan-review': ['orange', 'Waiting for approval'],
+  coding: ['blue', 'In progress'], checks: ['blue', 'In progress'], retrying: ['purple', 'Agent fixing a check'],
+  review: ['orange', 'Waiting for merge'], delivering: ['blue', 'In progress'], remediating: ['blue', 'In progress'],
+  paused: ['grey', 'Paused'], 'needs-agent': ['purple', 'With the agent'], 'needs-person': ['orange', 'Needs a person'],
+  patched: ['green', 'Done'], failed: ['red', 'Failed'],
+};
+
+type Variant = 'default' | 'success' | 'info' | 'pending' | 'warning' | 'danger';
+type Step = { title: string; href?: string; variant: Variant; current?: boolean; description?: string; descHref?: string };
+
+/** An internal console path opens in place, anything else (GitLab) in a new tab. */
+const To: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
+  !href ? <>{children}</> : href.startsWith('/') ? <Link to={href}>{children}</Link>
+    : <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+
+const jobPath = (name?: string) => (name ? `/k8s/ns/cve-response/jobs/${name}/pods` : undefined);
+
+/** The steps of one app's remediation, each one real action with a link to its evidence:
+ *  plan (issue) -> approval (comment) -> change (MR) -> checks -> merge -> build -> each environment. */
+const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
+  const mr = t.mergeRequest;
+  const merged = mr?.state === 'merged';
+  const legacy = !!t.plan?.legacy;
+  const issueUrl = t.plan?.issue?.url || t.issue?.url;
+  const job = (phase: string) => jobPath([...(t.jobs || [])].reverse().find((j) => j.phase === phase)?.name);
+  const checks = mr ? checksOf(mr.checks) : undefined;
+  const lastRetry = (t.retries || [])[(t.retries || []).length - 1];
+  const chain = merged && mr?.mergeCommit && app?.dashboardApp ? releasePath(app, mr.mergeCommit) : undefined;
+  const envs = t.environments || [];
+  const built = merged && (t.next?.kind !== 'build' || envs.some((e) => e.state === 'patched'));
+  const ph = t.phase;
+  return [
+    {
+      title: 'Plan', href: issueUrl || job('plan'),
+      variant: issueUrl || legacy ? 'success' : ph === 'failed' ? 'danger' : ph === 'planning' ? 'info' : 'pending',
+      current: ph === 'planning', description: ph === 'planning' ? 'the agent is writing the plan' : undefined, descHref: job('plan'),
+    },
+    {
+      title: 'Approval', href: issueUrl,
+      variant: t.approval ? 'success' : ph === 'plan-review' ? 'warning' : 'pending',
+      current: ph === 'plan-review', description: ph === 'plan-review' ? 'comment "Approved" on the plan issue' : undefined,
+      descHref: issueUrl,
+    },
+    {
+      title: 'Change', href: mr?.url || job('code'),
+      variant: mr ? 'success' : ph === 'coding' ? 'info' : ph === 'failed' && t.approval ? 'danger' : 'pending',
+      current: ph === 'coding', description: ph === 'coding' ? 'the agent is making the change' : undefined, descHref: job('code'),
+    },
+    {
+      title: 'Checks', href: mr ? `${mr.url}/pipelines` : undefined,
+      variant: merged || checks === 'success' ? 'success' : ph === 'retrying' ? 'info' : ph === 'needs-person' || checks === 'failed'
+        ? 'danger' : mr ? 'info' : 'pending',
+      current: ['checks', 'retrying', 'needs-person'].includes(ph),
+      description: ph === 'retrying' ? 'a check failed: the agent is fixing it' : ph === 'needs-person' ? t.message
+        : ph === 'checks' ? 'app pipeline and cve-verify running' : undefined,
+      descHref: ph === 'retrying' ? jobPath(lastRetry?.name) : mr ? `${mr.url}/pipelines` : undefined,
+    },
+    {
+      title: 'Merge', href: mr?.url,
+      variant: merged ? 'success' : ph === 'review' ? 'warning' : 'pending',
+      current: ph === 'review', description: ph === 'review' ? 'waiting for a maintainer to merge' : undefined, descHref: mr?.url,
+    },
+    {
+      title: 'Build', href: t.build?.url,
+      variant: built ? 'success' : merged ? 'info' : 'pending',
+      current: merged && !built, description: merged && !built ? 'the app\'s pipeline is building' : undefined,
+      descHref: t.build?.url,
+    },
+    ...envs.map((e): Step => {
+      const isNext = !!built && t.next?.env === e.name;
+      const kind = t.next?.kind;
+      return {
+        title: envTitle(e.name),
+        href: e.state === 'patched' ? (e.release && app?.dashboardApp ? releasePath(app, e.release) : chain)
+          : isNext && kind === 'merge' ? t.next?.url || undefined : chain,
+        variant: e.state === 'patched' ? 'success' : isNext ? (kind === 'merge' ? 'warning' : 'info') : 'pending',
+        current: isNext,
+        description: isNext ? (kind === 'merge' ? 'merge the promotion' : kind === 'verify' ? 'verifying the deployment' : 'promoting')
+          : undefined,
+        descHref: isNext && kind === 'merge' ? t.next?.url || undefined : chain,
+      };
+    }),
+  ];
+};
+
+const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) => {
+  const word: Record<Variant, string> = {
+    success: 'done', info: 'in progress', warning: 'waiting', danger: 'failed', pending: 'not started', default: 'not started',
+  };
+  return (
+    <ProgressStepper isCenterAligned aria-label={`remediation steps of ${t.app}`}>
+      {stepsOf(t, app).map((st, i) => (
+        <ProgressStep key={st.title} id={`${t.app}-step-${i}`} titleId={`${t.app}-step-${i}-title`}
+          variant={st.variant} isCurrent={st.current}
+          description={['info', 'warning', 'danger'].includes(st.variant)
+            ? <><div>{word[st.variant]}</div>{st.description && <div><To href={st.descHref}>{st.description}</To></div>}</>
+            : undefined}>
+          <To href={st.href}>{st.title}</To>
+        </ProgressStep>
+      ))}
+    </ProgressStepper>
+  );
+};
+
+/** Where a merged fix's release can be followed: its Traceability chain (GitOps Promoter apps), else the
+ *  app's Release Dashboard page (deployments per environment). */
+const releasePath = (app: CveApp, sha: string) =>
+  app.delivery === 'gitops-promoter' || app.delivery === 'argocd' ? chainPath(app.dashboardApp as string, sha) : `${BASE}/${app.dashboardApp}`;
+
+/** One word for an MR's checks: each required check reports separately (app pipeline, cve-verify). */
+const checksOf = (checks?: string | Record<string, { status: string }>) => {
+  if (!checks || typeof checks === 'string') return checks || 'none';
+  const vals = Object.values(checks).map((c) => c.status);
+  return vals.includes('failed') ? 'failed' : vals.some((v) => ['running', 'pending', 'created'].includes(v)) ? 'running'
+    : vals.length ? 'success' : 'none';
+};
+
+/** Environment names of several apps in one promotion order: each app's own order is kept (dev before qa
+ *  before prod) and an environment only some apps have is placed after the ones that precede it. */
+const byPromotionOrder = (lists: string[][]) => {
+  const out: string[] = [];
+  for (const list of lists) {
+    list.forEach((name, i) => {
+      if (out.includes(name)) return;
+      const prev = list.slice(0, i).reverse().find((p) => out.includes(p));
+      out.splice(prev ? out.indexOf(prev) + 1 : 0, 0, name);
+    });
+  }
+  return out;
+};
+
+/** A campaign's applications: one row per app, its environments, and its traceability (collapsed). */
+const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targets, apps }) => {
+  const envs = byPromotionOrder(targets.map((t) => (t.environments || []).map((e) => e.name)));
+  const [open, setOpen] = useState<string[]>([]);
+  const cols = 4 + envs.length;
+  return (
+    <Table aria-label="applications in this campaign" variant="compact">
+      <Thead hasNestedHeader>
+        <Tr>
+          <Th rowSpan={2} screenReaderText="Traceability" />
+          <Th rowSpan={2}>Application</Th>
+          <Th rowSpan={2}>Library</Th>
+          <Th rowSpan={2}>Status</Th>
+          {envs.length > 0 && <Th colSpan={envs.length}>Environments</Th>}
+        </Tr>
+        <Tr>
+          {envs.map((e) => <Th key={e} isSubheader>{envTitle(e)}</Th>)}
+        </Tr>
+      </Thead>
+      {targets.map((t, i) => {
+        const app = apps.find((a) => a.name === t.app);
+        const mr = t.mergeRequest;
+        const [color, text] = TARGET_PHASE[t.phase] || ['blue', t.phase];
+        const isOpen = open.includes(t.app);
+        return (
+          <Tbody key={t.app} isExpanded={isOpen}>
+            <Tr>
+              <Td expand={{ rowIndex: i, isExpanded: isOpen,
+                onToggle: () => setOpen(isOpen ? open.filter((x) => x !== t.app) : [...open, t.app]) }} />
+              <Td dataLabel="Application">{app?.displayName || t.app}</Td>
+              <Td dataLabel="Library">
+                {(t.patch || []).map((p) => (
+                  <div key={`${p.component}${p.package}`}>{p.package.split(':').pop()} {p.from} → <strong>{p.to}</strong></div>
+                ))}
+              </Td>
+              <Td dataLabel="Status">
+                {(() => {
+                  const cur = stepsOf(t, app).find((x) => x.current);
+                  const label = <To href={cur?.descHref || cur?.href}><Label isCompact color={color} isClickable={!!cur}>{text}</Label></To>;
+                  return t.message ? <Tooltip content={t.message}>{label}</Tooltip> : label;
+                })()}
+              </Td>
+              {envs.map((name) => {
+                const e = (t.environments || []).find((x) => x.name === name);
+                if (!e) return <Td key={name} dataLabel={envTitle(name)}><Muted>N/A</Muted></Td>;
+                return (
+                  <Td key={name} dataLabel={envTitle(name)}>
+                    <Tooltip content={e.versions.join(', ') || e.state}>
+                      <Link to={e.state === 'patched' && mr?.mergeCommit && app?.dashboardApp
+                        ? releasePath(app, e.release || mr.mergeCommit) : projectUrl(e.namespace)}>
+                        {t.next?.env === name && t.next.kind === 'merge' ? (
+                          <Label isCompact isClickable color="orange">waiting</Label>
+                        ) : (
+                          <Label isCompact isClickable color={e.state === 'patched' ? 'green' : e.state === 'vulnerable' ? 'red'
+                            : e.state === 'verifying' ? 'blue' : 'grey'}>
+                            {e.state}
+                          </Label>
+                        )}
+                      </Link>
+                    </Tooltip>
+                  </Td>
+                );
+              })}
+            </Tr>
+            <Tr isExpanded={isOpen}>
+              <Td colSpan={cols}>
+                <ExpandableRowContent>
+                  <div style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}>
+                    <RemediationSteps t={t} app={app} />
+                  </div>
+                  <Table aria-label={`traceability of ${t.app}`} variant="compact" gridBreakPoint=""
+                    style={{ border: '1px solid var(--pf-t--global--border--color--default)' }}>
+                    <Thead>
+                      <Tr>
+                        <Th modifier="nowrap">Issue</Th>
+                        <Th modifier="nowrap">Remediation run</Th>
+                        <Th modifier="nowrap">Merge request</Th>
+                        <Th modifier="nowrap">Opened by</Th>
+                        <Th modifier="nowrap">Merged by</Th>
+                        <Th modifier="nowrap">Traceability chain</Th>
+                      </Tr>
+                    </Thead>
+                    <Tbody>
+                      <Tr>
+                        <Td>{t.issue ? <Ext href={t.issue.url}>#{t.issue.iid}</Ext> : '-'}</Td>
+                        <Td>{t.pipelineRun ? <Link to={t.pipelineRun.url}>{t.pipelineRun.name}</Link> : '-'}</Td>
+                        <Td>
+                          {mr ? (
+                            <>
+                              <Ext href={mr.url}>!{mr.iid}</Ext>{' '}
+                              <Label isCompact color={checksOf(mr.checks) === 'success' ? 'green' : checksOf(mr.checks) === 'failed' ? 'red' : 'blue'}>
+                                checks {checksOf(mr.checks)}
+                              </Label>
+                            </>
+                          ) : '-'}
+                        </Td>
+                        <Td>{mr?.author || '-'}</Td>
+                        <Td>{mr?.mergedBy || '-'}</Td>
+                        <Td>
+                          {mr?.mergeCommit && app?.dashboardApp
+                            ? <Link to={releasePath(app, mr.mergeCommit)} aria-label="Open the traceability chain"><EyeIcon /></Link> : '-'}
+                        </Td>
+                      </Tr>
+                    </Tbody>
+                  </Table>
+                </ExpandableRowContent>
+              </Td>
+            </Tr>
+          </Tbody>
+        );
+      })}
+    </Table>
+  );
+};
+
+/** One field of the campaign header: "Requested by jaafar". */
+const Field: FC<{ name: string; children: ReactNode }> = ({ name, children }) => (
+  <FlexItem><Muted>{name}</Muted> {children}</FlexItem>
+);
+
+const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChange: () => void }> = ({ c, apps, canPatch, onChange }) => {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const phase = c.status.phase || 'Pending';
+  const next = () => {
+    setBusy(true);
+    advanceCampaign(c.name).then(onChange).catch((e: Error) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  return (
+    <Card isCompact style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}>
+      <CardHeader actions={{
+        actions: c.status.paused && canPatch && (
+          <Button variant="primary" size="sm" onClick={next} isLoading={busy} isDisabled={busy}>Next step</Button>
+        ),
+      }}>
+        <CardTitle>
+          <ShieldAltIcon /> {c.spec.advisories.map((a) => a.toUpperCase()).join(', ')}{' '}
+          <Link to={`/eagleeye/runs/${c.name}`}><Label isCompact isClickable color={PHASE[phase] || 'blue'}>{PHASE_TEXT[phase] || phase}</Label></Link>
+        </CardTitle>
+        <Flex spaceItems={{ default: 'spaceItemsLg' }} style={{ marginTop: 4 }}>
+          {c.status.progress && <Field name="Environments patched">{c.status.progress}</Field>}
+          <Field name="Requested by">{c.spec.requestedBy || '?'}</Field>
+          <Field name="Started"><When at={c.created} /></Field>
+          <Field name="Campaign"><Link to={`/eagleeye/runs/${c.name}`}>{c.name}</Link></Field>
+          {c.spec.stepMode && <Field name="Mode">step by step</Field>}
+        </Flex>
+      </CardHeader>
+      <CardBody>
+        {c.status.paused && <Alert variant="info" isInline isPlain title={`Paused before: ${c.status.paused}`} />}
+        {err && <Alert variant="danger" isInline isPlain title={err} />}
+        <TargetsTable apps={apps}
+          targets={c.status.targets || c.spec.targets.map((t) => ({ app: t.app, phase: 'pending' } as CampaignTarget))} />
+      </CardBody>
+    </Card>
+  );
+};
+
+const PatchModal: FC<{
+  open: boolean; onClose: () => void; advisories: CveAdvisory[]; apps: CveApp[]; rows: CveImpactRow[];
+  onStarted: (name: string) => void;
+}> = ({ open, onClose, advisories, apps, rows, onStarted }) => {
+  const [stepMode, setStepMode] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const changes = useMemo(() => {
+    const seen = new Map<string, CveImpactRow>();
+    rows.filter((r) => r.state === 'vulnerable').forEach((r) => seen.set(`${r.app}|${r.component}|${r.package}`, r));
+    return Array.from(seen.values());
+  }, [rows]);
+  const go = () => {
+    setBusy(true);
+    setErr(undefined);
+    startCampaign({ advisories: advisories.map((a) => a.name), targets: apps.map((a) => a.name), stepMode })
+      .then((r) => { onStarted(r.name); onClose(); })
+      .catch((e: Error) => setErr(e.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Modal variant="medium" isOpen={open} onClose={onClose} aria-labelledby="patch-title">
+      <ModalHeader title={`Patch ${apps.length} application${apps.length > 1 ? 's' : ''}`} labelId="patch-title" />
+      <ModalBody>
+        <Content component="p">
+          For each application, the bot <strong>cve-remediator</strong> opens an issue, bumps the library on a branch, runs
+          the tests and opens a merge request. A maintainer reviews and merges; the app's own pipelines then build, sign and
+          promote the fix. If the tests fail, the AI agent <strong>cve-agent</strong> takes over the branch.
+        </Content>
+        <Table aria-label="planned changes" variant="compact">
+          <Thead><Tr><Th>Application</Th><Th>Component</Th><Th>Package</Th><Th>Change</Th></Tr></Thead>
+          <Tbody>
+            {changes.map((r) => (
+              <Tr key={`${r.app}${r.component}${r.package}`}>
+                <Td>{apps.find((a) => a.name === r.app)?.displayName || r.app}</Td>
+                <Td>{r.component}</Td>
+                <Td><code>{r.package}</code></Td>
+                <Td>{r.version} → <strong>{r.fixVersion}</strong> <Muted>({r.fixKind === 'lightwell-backport' ? 'Lightwell backport' : 'upstream fix'})</Muted></Td>
+              </Tr>
+            ))}
+          </Tbody>
+        </Table>
+        <div style={{ marginTop: 'var(--pf-t--global--spacer--md)' }}>
+          <Switch id="step-mode" label="Step by step: pause before each step until “Next step”" isChecked={stepMode}
+            onChange={(_e, v) => setStepMode(v)} />
+        </div>
+        {err && <Alert variant="danger" isInline title="Could not start the campaign" style={{ marginTop: 12 }}>{err}</Alert>}
+      </ModalBody>
+      <ModalFooter>
+        <Button variant="primary" onClick={go} isLoading={busy} isDisabled={busy || !changes.length}>Start remediation</Button>
+        <Button variant="link" onClick={onClose}>Cancel</Button>
+      </ModalFooter>
+    </Modal>
+  );
+};
+
+/** CVE Remediation: which apps and environments run a vulnerable version, patch them, follow the fix. */
+export const CveImpactPage: FC = () => {
+  const [live, setLive] = useState(false);
+  const view = usePolled<CveView>(fetchCve, live ? 10000 : 30000);
+  const v = view.data;
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const [targets, setTargets] = useState<string[]>([]);
+  const [q, setQ] = useState('');
+  const [modal, setModal] = useState(false);
+  const [started, setStarted] = useState<string>();
+
+  const advisories = v?.advisories || [];
+  const active = (v?.campaigns || []).some((c) => ACTIVE.includes(c.status.phase || ''));
+  if (active !== live) setLive(active);
+  const sel = picked ?? [];  // nothing selected until the user picks CVEs
+  const shown = advisories.filter((a) => !q || JSON.stringify([a.id, a.summary, a.packages, a.severity, a.source]).toLowerCase().includes(q.toLowerCase()));
+  const selAdvs = advisories.filter((a) => sel.includes(a.name));
+  const rows = selAdvs.flatMap((a) => a.impact.map((r) => ({ ...r, cve: a.id })));
+  const affectedApps = (v?.apps || []).filter((app) => rows.some((r) => r.app === app.name));
+  const campaigns = (v?.campaigns || []).filter((c) => c.spec.advisories.some((a) => sel.includes(a)));
+  const toggleAdv = (name: string, on: boolean) => setPicked(on ? [...sel, name] : sel.filter((n) => n !== name));
+
+  return (
+    <>
+      <DocumentTitle>CVE Remediation</DocumentTitle>
+      <ListPageHeader title="CVE Remediation">
+        <Button variant="plain" aria-label="Refresh" onClick={view.reload} icon={<SyncAltIcon />} />
+      </ListPageHeader>
+      <PageSection>
+        <Content component="p">
+          Advisories arrive from Lightwell. For each one, every enrolled application's running images are matched, through
+          their SBOMs, against the affected versions: the matrix shows which version runs in each environment. Select the
+          applications to patch; each fix goes through that application's own review and delivery, and this page follows
+          it until it runs everywhere.
+        </Content>
+        {view.error && <Alert variant="danger" isInline title="Could not load CVE data">{view.error}</Alert>}
+        {!v && !view.error && <Spinner size="lg" />}
+        {started && <Alert variant="success" isInline title={`Remediation campaign ${started} started`} style={{ marginBottom: 16 }}
+          actionClose={<Button variant="plain" onClick={() => setStarted(undefined)}>×</Button>} />}
+        {v && (
+          <>
+            <Title headingLevel="h2" size="lg">
+              Advisories<Help text="Vulnerabilities received from Lightwell (or entered by the security team), in OSV form: affected package, versions, and the fixed versions, including Lightwell backports for older release lines." />
+            </Title>
+            <SearchInput placeholder="Search CVE, package, severity" value={q} onChange={(_e, x) => setQ(x)} onClear={() => setQ('')}
+              style={{ maxWidth: 360, margin: '8px 0' }} />
+            {advisories.length === 0 ? (
+              <EmptyState titleText="No advisories yet" headingLevel="h3">
+                <EmptyStateBody>Lightwell has not sent any advisory.</EmptyStateBody>
+              </EmptyState>
+            ) : (
+              <Table aria-label="advisories" variant="compact">
+                <Thead>
+                  <Tr>
+                    <Th screenReaderText="select" />
+                    <Th>CVE</Th><Th>Severity</Th><Th>Package</Th><Th>Fixed in</Th><Th>Impact</Th><Th>Received</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {shown.map((a, i) => (
+                    <Tr key={a.name}>
+                      <Td select={{ rowIndex: i, isSelected: sel.includes(a.name), onSelect: (_e, on) => toggleAdv(a.name, on) }} />
+                      <Td>
+                        <strong>{a.id}</strong>{' '}
+                        {a.source === 'lightwell' && <Label isCompact color="purple">Lightwell</Label>}
+                        <div><Muted>{a.summary}</Muted></div>
+                        {a.references[0] && <Ext href={a.references[0].url}>advisory</Ext>}
+                      </Td>
+                      <Td><Label isCompact color={SEVERITY[a.severity || ''] || 'grey'}>{a.severity}{a.cvss ? ` ${a.cvss}` : ''}</Label></Td>
+                      <Td>{a.packages.map((p) => <div key={p.name}><code>{p.name}</code> <Muted>{p.ecosystem}</Muted></div>)}</Td>
+                      <Td>{a.packages.map((p) => (
+                        <div key={p.name}>
+                          {p.fixed.join(', ')}
+                          {p.backports.length > 0 && <div><Muted>Lightwell backports: {p.backports.map((b) => `${b.line}.x → ${b.version}`).join(', ')}</Muted></div>}
+                        </div>
+                      ))}</Td>
+                      <Td>
+                        {(a.summaryCounts.vulnerable || 0) > 0 ? (
+                          <Label isCompact color="red">{a.summaryCounts.affectedApps?.length} app(s), {a.summaryCounts.vulnerable} running</Label>
+                        ) : (a.summaryCounts.fixed || 0) > 0 ? (
+                          <Label isCompact color="green">fixed everywhere</Label>
+                        ) : <Label isCompact color="grey">not affected</Label>}
+                      </Td>
+                      <Td><Muted><When at={a.received || a.published} /></Muted></Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+            )}
+
+            <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginTop: 'var(--pf-t--global--spacer--xl)' }}>
+              <FlexItem>
+                <Title headingLevel="h2" size="lg">
+                  Impacted Applications{selAdvs.length ? `: ${selAdvs.map((a) => a.id).join(', ')}` : ''}
+                  <Help text="Each cell is the version of the affected package that runs in that environment, read from the SBOM of the exact image deployed there. Red: vulnerable (with the fix version), green: fixed." />
+                </Title>
+              </FlexItem>
+              <FlexItem align={{ default: 'alignRight' }}>
+                <Tooltip content={v.canPatch ? 'Opens issues and merge requests in each selected application' : 'Starting a patch needs the cve-operator role'}>
+                  <Button variant="primary" icon={<ShieldAltIcon />} isAriaDisabled={!targets.length || !v.canPatch}
+                    onClick={() => setModal(true)}>
+                    Patch selected apps{targets.length ? ` (${targets.length})` : ''}
+                  </Button>
+                </Tooltip>
+              </FlexItem>
+            </Flex>
+            {!selAdvs.length && <Muted>Select one or more advisories to see their impact.</Muted>}
+            {selAdvs.length > 0 && affectedApps.map((app) => (
+              <AppImpact key={app.name} app={app} rows={rows.filter((r) => r.app === app.name)} canPatch={v.canPatch}
+                selected={targets.includes(app.name)}
+                onSelect={(on) => setTargets(on ? [...targets, app.name] : targets.filter((t) => t !== app.name))} />
+            ))}
+
+            <Title headingLevel="h2" size="lg" style={{ marginTop: 'var(--pf-t--global--spacer--xl)' }}>
+              Remediation campaigns<Help text="Each campaign patches the selected applications for the selected CVEs. Per application: the issue, the bot's patch and tests, the merge request and who merged it, then each environment turning patched once its running image carries the fixed version." />
+            </Title>
+            {campaigns.length === 0 && <Muted>No campaign for the selected CVEs.</Muted>}
+            {campaigns.map((c) => <CampaignCard key={c.name} c={c} apps={v.apps} canPatch={v.canPatch} onChange={view.reload} />)}
+          </>
+        )}
+      </PageSection>
+      {v && (
+        <PatchModal open={modal} onClose={() => setModal(false)} advisories={selAdvs}
+          apps={v.apps.filter((a) => targets.includes(a.name))}
+          rows={rows.filter((r) => targets.includes(r.app))}
+          onStarted={(n) => { setStarted(n); setTargets([]); view.reload(); }} />
+      )}
+    </>
+  );
+};

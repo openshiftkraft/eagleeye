@@ -86,6 +86,12 @@ spec:
                 x-kubernetes-list-type: map
               package:
                 type: string
+              published:
+                description: |-
+                  Published is when the CVE was published; UpstreamFixed lists the upstream fixed versions,
+                  FixedVersion being the Lightwell backport the trigger carried.
+                format: date-time
+                type: string
               reason:
                 type: string
               severity:
@@ -117,6 +123,12 @@ spec:
                 - Failed
                 - Skipped
                 type: string
+              summary:
+                type: string
+              upstreamFixed:
+                items:
+                  type: string
+                type: array
               vulnerableVersion:
                 type: string
             type: object

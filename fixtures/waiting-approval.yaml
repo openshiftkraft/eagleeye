@@ -13,6 +13,11 @@ status:
   vulnerableVersion: 6.0.3
   cve: CVE-2022-40152
   severity: medium
+  summary: Those using Woodstox to parse XML data may be vulnerable to Denial of Service attacks (DOS) if DTD support is enabled.
+  published: "2022-09-16T10:15:00Z"
+  upstreamFixed:
+  - 6.4.0
+  - 5.4.0
   startedAt: "2026-10-29T09:00:00Z"
   finishedAt: "2026-10-29T09:00:00Z"
   links:

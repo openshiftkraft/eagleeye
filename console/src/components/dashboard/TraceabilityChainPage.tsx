@@ -1,0 +1,508 @@
+import {
+  Alert,
+  Button,
+  Card,
+  CardBody,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Content,
+  Divider,
+  EmptyState,
+  EmptyStateBody,
+  ExpandableSection,
+  Flex,
+  FlexItem,
+  Label,
+  LabelGroup,
+  List,
+  ListItem,
+  PageSection,
+  Spinner,
+  Title,
+  Tooltip,
+} from '@patternfly/react-core';
+import {
+  ArrowRightIcon, CogIcon, ShieldAltIcon, ExclamationTriangleIcon, OutlinedQuestionCircleIcon, RobotIcon, SyncAltIcon,
+  UserIcon,
+} from '@patternfly/react-icons';
+import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
+import { useCallback, useEffect, useState } from 'react';
+import type { FC, ReactNode } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
+
+import { fetchApps, fetchChain, usePolled } from './api';
+import { Ext, GateChips, RunLine, TraceLink, When, attestationUrl, digest, envTitle } from './EnvironmentView';
+import { BASE, CHAIN, CVE } from './plugin';
+import { AppPicker, SearchSelect, defaultApp } from './SearchSelect';
+import type {
+  Chain, ChainActor, ChainDeployment, ChainPromotion, ChainRelease, ChainStatus, ChainStep, ChainView, TracesConfig,
+} from './types';
+
+/** Route of this page: /<plugin>-chain?app=<app>&sha=<commit>. */
+export const chainPath = (app: string, sha?: string) =>
+  `${CHAIN}?app=${encodeURIComponent(app)}${sha ? `&sha=${encodeURIComponent(sha)}` : ''}`;
+
+/** Statuses where the release still moves: the page refreshes faster. */
+const LIVE: ChainStatus['label'][] = ['building', 'in-progress', 'waiting-for-person'];
+
+const Muted: FC<{ children: ReactNode }> = ({ children }) => <Content component="small">{children}</Content>;
+
+/** Who did the step: a person (blue), the agent on behalf of a person (purple), the platform (grey). */
+const ActorBadge: FC<{ a?: ChainActor; traces?: TracesConfig | null }> = ({ a, traces }) => {
+  if (!a) return null;
+  if (a.kind === 'agent') {
+    const t = a.traces?.[0];
+    return (
+      <span>
+        <Label color="purple" icon={<RobotIcon />} isCompact>
+          Agent{a.client ? ` (${a.client})` : ''} for {a.who || '?'}
+        </Label>
+        {a.session && <Muted> session {a.session}</Muted>}
+        {traces && t && <> · <TraceLink cfg={traces} t={t}>trace</TraceLink></>}
+      </span>
+    );
+  }
+  if (a.kind === 'platform') return <Label color="grey" icon={<CogIcon />} isCompact>Platform{a.who ? `: ${a.who}` : ''}</Label>;
+  return <Label color="blue" icon={<UserIcon />} isCompact>{a.who || 'User'}</Label>;
+};
+
+/** What the current step is doing, waiting for, or why it failed. */
+const NowBox: FC<{ s: ChainStep; stopped?: boolean }> = ({ s, stopped }) => (
+  <div style={{ marginTop: 'var(--pf-t--global--spacer--sm)' }}>
+    {s.failed ? (
+      <Alert variant="danger" isInline isPlain title={s.failed.what}
+        actionLinks={s.failed.url && <Ext href={s.failed.url}>see the run</Ext>} />
+    ) : s.action ? (
+      <Alert variant="warning" isInline title={`Waiting for ${s.action.who}: ${s.action.what}`}
+        actionLinks={s.action.url && (
+          <Button variant="primary" size="sm" component="a" href={s.action.url} target="_blank"
+            rel="noopener noreferrer">Open the MR</Button>
+        )} />
+    ) : s.doing ? (
+      <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsCenter' }} flexWrap={{ default: 'nowrap' }}>
+        {!stopped && <FlexItem><Spinner size="sm" aria-label="in progress" /></FlexItem>}
+        <FlexItem><Muted>{s.doing}</Muted></FlexItem>
+      </Flex>
+    ) : null}
+  </div>
+);
+
+/** A small (?) after a box title: what the box is. */
+const Help: FC<{ text: string }> = ({ text }) => (
+  <Tooltip content={text}>
+    <span tabIndex={0} aria-label={text} style={{ marginLeft: 6, cursor: 'help', color: 'var(--pf-t--global--icon--color--subtle)' }}>
+      <OutlinedQuestionCircleIcon />
+    </span>
+  </Tooltip>
+);
+
+/** What each box of the chain is. */
+const HELP = {
+  issue: 'The work item that says why the change is made. It comes first: the branch, the commits and the merge request all point back to it.',
+  branch: 'Where the change was developed, apart from main. Its name starts with the issue number, so the branch points to its issue.',
+  commits: 'The code changes made on the branch. Each message says "Refs #<issue>"; commits written with an AI agent carry an "Assisted-by" trailer.',
+  mr: 'The request to merge the branch into main. CI tests it, a maintainer reviews and merges it, and "Closes #<issue>" closes the issue.',
+  main: 'The merge commit on the protected main branch. Everything delivered below is built from this exact commit.',
+  build: 'The main pipeline: tests, container images tagged with the commit, provenance signed by Tekton Chains, and every environment rendered with those exact images.',
+  promotion: 'GitOps Promoter\'s merge request into this environment\'s branch. Its gates (provenance, same release, previous environment healthy) must pass; dev and qa merge automatically, prod waits for a person.',
+  deployment: 'Argo CD syncs the environment from its branch, then the verify pipeline runs smoke tests and records the GitLab deployment.',
+  env: 'An environment and its namespace: first the promotion into it, then its deployment.',
+  release: 'The GitLab Release of this commit: cut when the build renders the environments, completed as each environment is reached, released when prod is.',
+  direct: 'This commit reached main without an issue or a merge request, so nobody reviewed it.',
+};
+
+/** One link of the chain: what the step produced, then who acted (Actor). The current step has an
+ *  accent border, a "now" label and what it is doing. */
+const Node: FC<{
+  n: number; title: string; help: string; actor?: ChainActor; traces?: TracesConfig | null; inner?: boolean;
+  now?: ChainStep; stopped?: boolean; children: ReactNode;
+}> = ({ n, title, help, actor, traces, inner, now, stopped, children }) => {
+  const accent = now?.failed ? '--pf-t--global--color--status--danger--default'
+    : now?.action ? '--pf-t--global--color--status--warning--default' : '--pf-t--global--color--brand--default';
+  return (
+    // inner: a step inside an environment card, in the secondary colour so it stands out within it
+    <Card isCompact variant={inner ? 'secondary' : 'default'}
+      style={{ width: 270, height: '100%', ...(now && !stopped ? { outline: `2px solid var(${accent})` } : {}) }}>
+      <CardHeader>
+        <CardTitle>
+          <Muted>{n}.</Muted> {title}<Help text={help} />{' '}
+          {now && (stopped ? <Label isCompact color="grey">delivered later</Label>
+            : <Label isCompact color={now.failed ? 'red' : now.action ? 'orange' : 'blue'}>now</Label>)}
+        </CardTitle>
+      </CardHeader>
+      <CardBody>
+        {children}
+        {now && <NowBox s={now} stopped={stopped} />}
+      </CardBody>
+      {actor && (
+        <>
+          <Divider />
+          <CardFooter style={{ paddingTop: 'var(--pf-t--global--spacer--sm)' }}>
+            <div><Muted>Actor</Muted></div>
+            <ActorBadge a={actor} traces={traces} />
+          </CardFooter>
+        </>
+      )}
+    </Card>
+  );
+};
+
+/** A lane: nodes left to right with arrows between them, wrapping on narrow screens. */
+const Lane: FC<{ title: string; subtitle: string; tail?: ReactNode; children: ReactNode[] }> = ({ title, subtitle, tail, children }) => (
+  <div style={{ marginBottom: 'var(--pf-t--global--spacer--xl)' }}>
+    <Title headingLevel="h2" size="lg">{title}</Title>
+    <Content component="p"><Muted>{subtitle}</Muted></Content>
+    <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsStretch' }}>
+      {children.flatMap((c, i) => [
+        ...(i ? [<FlexItem key={`a${i}`} alignSelf={{ default: 'alignSelfCenter' }}><ArrowRightIcon /></FlexItem>] : []),
+        <FlexItem key={`n${i}`}>{c}</FlexItem>,
+      ])}
+      {tail && <FlexItem alignSelf={{ default: 'alignSelfCenter' }}>{tail}</FlexItem>}
+    </Flex>
+  </div>
+);
+
+/** One environment: a card like the other steps, holding its promotion and, once started, its deployment. */
+const EnvGroup: FC<{ env: string; namespace?: string; children: ReactNode[] }> = ({ env, namespace, children }) => (
+  <Card isCompact style={{ height: '100%' }}>
+    <CardHeader>
+      <CardTitle>
+        {envTitle(env)}
+        {namespace && <Muted> · {namespace}</Muted>}
+        <Help text={HELP.env} />
+      </CardTitle>
+    </CardHeader>
+    <CardBody>
+      <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsStretch' }} flexWrap={{ default: 'nowrap' }}>
+        {children.flatMap((c, i) => [
+          ...(i ? [<FlexItem key={`a${i}`} alignSelf={{ default: 'alignSelfCenter' }}><ArrowRightIcon /></FlexItem>] : []),
+          <FlexItem key={`n${i}`}>{c}</FlexItem>,
+        ])}
+      </Flex>
+    </CardBody>
+  </Card>
+);
+
+const PromotionNode: FC<{ n: number; p: ChainPromotion; now?: ChainStep; stopped?: boolean }> = ({ n, p, now, stopped }) => (
+  <Node n={n} inner title="Promotion" help={HELP.promotion} now={now} stopped={stopped}
+    actor={p.state === 'merged' ? p.actor : { kind: 'platform', who: 'GitOps Promoter' }}>
+    {p.mr?.url && <Ext href={p.mr.url}>!{p.mr.iid}</Ext>}{' '}
+    {p.state === 'merged' && <div><Muted>merged by {p.mr?.mergedBy} <When at={p.mr?.mergedAt} /></Muted></div>}
+    <div><GateChips gates={p.gates} /></div>
+  </Node>
+);
+
+const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep }> = ({ n, d, now }) => (
+  <Node n={n} inner title="Deployment" help={HELP.deployment} now={now} actor={{ kind: 'platform', who: 'Argo CD, verify pipeline' }}>
+    {d && (
+      <>
+        <Muted><When at={d.at} /></Muted>
+        <div><Muted>verified:</Muted> <RunLine run={d.verify} /></div>
+        <div>
+          {d.argoUrl && <Ext href={d.argoUrl}>Argo CD</Ext>}{' '}
+          {d.branchUrl && <Ext href={d.branchUrl}>manifests</Ext>}{' '}
+          <Ext href={d.environmentsUrl}>GitLab</Ext>{' '}
+          <Link to={`/k8s/cluster/projects/${d.namespace}`}>{d.namespace}</Link>
+        </div>
+      </>
+    )}
+  </Node>
+);
+
+/** A commit that reached main without issue or merge request: one warning instead of four empty boxes. */
+const DirectCommitBox: FC<{ c: Chain }> = ({ c }) => (
+  <Card isCompact style={{ width: 400, height: '100%' }}>
+    <CardHeader>
+      <CardTitle>
+        <ExclamationTriangleIcon color="var(--pf-t--global--icon--color--status--warning--default)" /> No issue, no merge request
+        <Help text={HELP.direct} />
+      </CardTitle>
+    </CardHeader>
+    <CardBody>
+      Committed directly to main by <strong>{c.main.actor.who || c.main.author || '?'}</strong>: nobody reviewed it
+      and no work item says why. <Ext href={c.main.url}>{c.main.short}</Ext>
+    </CardBody>
+  </Card>
+);
+
+/** The steps still ahead, in one greyed line: next: QA → PROD → released. */
+const NextHint: FC<{ steps: ChainStep[] }> = ({ steps }) => {
+  const names = steps.filter((s) => s.state === 'next' && s.key !== 'release').map((s) => {
+    const [kind, env] = s.key.split(':');
+    return env ? envTitle(env) : kind === 'build' ? 'Build' : kind;
+  });
+  const left = names.filter((x, i) => names.indexOf(x) === i);
+  if (!left.length) return null;
+  return <Muted>next: {left.join(' → ')}</Muted>;
+};
+
+const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null }> = ({ c, traces }) => {
+  const mr = c.mergeRequest;
+  const step = (key: string) => c.steps.find((s) => s.key === key);
+  const shown = (key: string) => (step(key)?.state ?? 'next') !== 'next';
+  const now = (key: string) => (step(key)?.state === 'current' ? step(key) : undefined);
+  const stopped = c.status.label === 'superseded';
+  let n = 0;
+
+  const change = c.change === 'direct' ? [<DirectCommitBox key="direct" c={c} />] : [
+    <Node key="issue" n={++n} title="Issue" help={HELP.issue} actor={c.issues?.[0]?.actor} traces={traces}>
+      {c.issues?.length ? (
+        <List isPlain>
+          {c.issues.map((i) => (
+            <ListItem key={i.iid}>
+              <Ext href={i.url}>#{i.iid}</Ext> {i.title} <Label isCompact>{i.state}</Label>
+              <div><Muted>opened by {i.author || '?'} <When at={i.createdAt} /></Muted></div>
+            </ListItem>
+          ))}
+        </List>
+      ) : <Muted>The merge request names no issue.</Muted>}
+    </Node>,
+    <Node key="branch" n={++n} title="Branch" help={HELP.branch} actor={c.branch?.actor} traces={traces}>
+      <code>{c.branch?.name}</code>
+      <div>
+        <Muted>
+          Working copy of main where the change was made
+          {c.issues?.[0] ? <>, named after issue #{c.issues[0].iid}</> : null}.
+          {' '}Its {c.commits?.length ?? 0} commit(s) reached main through {mr ? `!${mr.iid}` : 'the merge request'}.
+        </Muted>
+      </div>
+      {c.branch && <div><Ext href={c.branch.url}>See its commits in {mr ? `!${mr.iid}` : 'GitLab'}</Ext></div>}
+    </Node>,
+    <Node key="commits" n={++n} title={`Commits (${c.commits?.length ?? 0})`} help={HELP.commits} actor={c.branch?.actor} traces={traces}>
+      <List isPlain>
+        {(c.commits || []).map((m) => (
+          <ListItem key={m.sha}>
+            <Ext href={m.url}>{m.short}</Ext> {m.title}{' '}
+            {m.assisted && <Label isCompact color="purple">AI-assisted</Label>}
+            <div><Muted>{m.author}</Muted></div>
+          </ListItem>
+        ))}
+      </List>
+    </Node>,
+    <Node key="mr" n={++n} title="Merge request" help={HELP.mr} actor={mr?.actor} traces={traces}>
+      {mr && (
+        <>
+          <Ext href={mr.url}>!{mr.iid}</Ext> {mr.title}
+          {mr.labels.length > 0 && (
+            <LabelGroup>{mr.labels.map((l) => <Label key={l} isCompact color={l === 'ai-assisted' ? 'purple' : 'grey'}>{l}</Label>)}</LabelGroup>
+          )}
+          <div><Muted>checks:</Muted> <RunLine run={c.check} /></div>
+          {c.check?.tests && <div><Muted>{c.check.tests}</Muted></div>}
+        </>
+      )}
+    </Node>,
+  ];
+
+  const mainN = ++n;
+  const delivery: ReactNode[] = [];
+  if (shown('build')) {
+    delivery.push(
+      <Node key="build" n={++n} title="Build and sign" help={HELP.build} now={now('build')} actor={{ kind: 'platform', who: 'main pipeline, Tekton Chains' }}>
+        <RunLine run={c.build} />
+        {c.build?.tests && <div><Muted>tests: {c.build.tests}</Muted></div>}
+        <List isPlain>
+          {(c.build?.images || []).map((i) => (
+            <ListItem key={i.component}>
+              {i.tag ? <Link to={`/k8s/ns/${i.namespace}/imagestreamtags/${i.component}:${i.tag}`}><code>{i.component}@{digest(i.digest)}</code></Link>
+                : <code>{i.component}@{digest(i.digest)}</code>}{' '}
+              {i.signed ? (
+                i.attestation ? (
+                  <Link to={attestationUrl(i.attestation)}><Label isCompact color="green">signed</Label></Link>
+                ) : <Label isCompact color="green">signed</Label>
+              ) : <Label isCompact color="orange">not signed</Label>}
+            </ListItem>
+          ))}
+        </List>
+      </Node>,
+    );
+  }
+  for (const p of c.promotions) {
+    if (!shown(`promotion:${p.env}`)) continue;
+    const d = c.deployments.find((x) => x.env === p.env);
+    delivery.push(
+      <EnvGroup key={p.env} env={p.env} namespace={d?.namespace}>
+        {[
+          <PromotionNode key="p" n={++n} p={p} now={now(`promotion:${p.env}`)} stopped={stopped} />,
+          ...(shown(`deployment:${p.env}`) ? [<DeploymentNode key="d" n={++n} d={d} now={now(`deployment:${p.env}`)} />] : []),
+        ]}
+      </EnvGroup>,
+    );
+  }
+
+  return (
+    <>
+      <Lane title="The change" subtitle="Who asked, what the agent and the developer did, who approved the merge into main.">
+        {[
+          ...change,
+          <Node key="main" n={mainN} title="Merged into main" help={HELP.main} actor={c.main.actor}>
+            <Ext href={c.main.url}>{c.main.short}</Ext> {c.main.title}
+            <div><Muted>{mr?.mergedAt ? <>merged <When at={mr.mergedAt} /></> : <When at={c.main.at} />}</Muted></div>
+          </Node>,
+        ]}
+      </Lane>
+
+      <Lane title="Delivery" tail={!stopped && <NextHint steps={c.steps} />}
+        subtitle="What the platform built from that commit (signed images, the same release.json for every environment), then its promotion through each environment.">
+        {delivery}
+      </Lane>
+    </>
+  );
+};
+
+/** The GitLab Release: cut when the build renders the environments, completed as each one is reached. */
+const ReleaseCard: FC<{ c: Chain }> = ({ c }) => {
+  const step = c.steps.find((s) => s.key === 'release');
+  const r = c.release;
+  return (
+    <Card isCompact style={{ marginBottom: 'var(--pf-t--global--spacer--lg)' }}>
+      <CardHeader>
+        <CardTitle>
+          Release<Help text={HELP.release} />{' '}
+          {r ? <Ext href={r.url}>{r.tag}</Ext> : <Muted>not cut yet</Muted>}{' '}
+          {r && (r.released ? (
+            <Label isCompact color="green">released <When at={r.at || undefined} /></Label>
+          ) : (
+            <Label isCompact color={c.status.label === 'superseded' ? 'grey' : 'blue'}>
+              {c.status.label === 'superseded' ? 'delivered in a later release' : 'in progress'}
+              {r.reached.length ? `: reached ${r.reached.join(', ')}` : ''}
+            </Label>
+          ))}{' '}
+          {c.security && (
+            <Tooltip content={`Remediates ${c.security.cves.join(', ')}${c.security.campaign
+              ? ` (campaign ${c.security.campaign})` : ''}${c.security.bot ? ', patched by the remediation bot' : ''}`}>
+              <Link to={CVE}>
+                <Label isCompact color="red" icon={<ShieldAltIcon />} isClickable>
+                  Security fix: {c.security.cves.join(', ')}
+                </Label>
+              </Link>
+            </Tooltip>
+          )}
+        </CardTitle>
+        <ActorBadge a={r?.actor || { kind: 'platform', who: 'hydrator' }} />
+      </CardHeader>
+      <CardBody>
+        {!r && !c.identity && (
+          <Muted>The main pipeline cuts the GitLab Release when it renders the environments, then each environment adds its line.</Muted>
+        )}
+        {(r?.createdAt || c.identity) && (
+          <ExpandableSection toggleText="Release details" isIndented>
+            <Flex spaceItems={{ default: 'spaceItemsXl' }}>
+              {r?.createdAt && <FlexItem><Muted>cut</Muted> <When at={r.createdAt} /></FlexItem>}
+              {c.identity && (
+                <>
+                  <FlexItem><Muted>source</Muted> <code>{c.identity.drySha.slice(0, 8)}</code></FlexItem>
+                  {Object.entries(c.identity.images).map(([k, ref]) => (
+                    <FlexItem key={k}><Muted>{k}</Muted> <code>{digest(ref.split('@')[1])}</code></FlexItem>
+                  ))}
+                  <FlexItem><Muted>manifests</Muted> <code>{c.identity.manifestsHash.slice(0, 16)}</code></FlexItem>
+                  <FlexItem>
+                    <Muted>release.json</Muted>{' '}
+                    {c.identity.files.map((f, i) => (
+                      <span key={f.env}>{i ? ', ' : ''}<Ext href={f.url}>{f.env}</Ext></span>
+                    ))}
+                  </FlexItem>
+                </>
+              )}
+            </Flex>
+          </ExpandableSection>
+        )}
+        {step?.state === 'current' && <NowBox s={step} />}
+      </CardBody>
+    </Card>
+  );
+};
+
+const releaseDate = (at?: string | null) =>
+  at ? new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+
+/** Pick a release: newest commit first, searchable by commit, title, author, state or environment. */
+const ReleasePicker: FC<{ releases: ChainRelease[]; value?: string; onPick: (sha: string) => void }> = ({
+  releases, value, onPick,
+}) => (
+  <SearchSelect ariaLabel="Release" placeholder="Search commit, title, author, state" width={460} value={value} onPick={onPick}
+    items={releases.map((r) => ({
+      value: r.sha, text: `${r.short} · ${r.title || ''}`, label: <><code>{r.short}</code> {r.title}</>,
+      description: `${releaseDate(r.at)} · ${r.author || '?'} · ${r.state === 'superseded' ? 'delivered in a later release' : r.state}${r.envs.length ? ` (${r.envs.join(', ')})` : ''}`,
+    }))} />
+);
+
+/** Where the release is, in one line at the top. */
+const StatusLine: FC<{ c: Chain }> = ({ c }) => {
+  const variant = ({
+    building: 'info', 'in-progress': 'info', 'waiting-for-person': 'warning', blocked: 'danger',
+    released: 'success', superseded: 'custom',
+  } as const)[c.status.label];
+  return (
+    <Alert isInline variant={variant} style={{ marginBottom: 'var(--pf-t--global--spacer--lg)' }}
+      title={<><Ext href={c.main.url}><code>{c.short}</code></Ext> · {c.supersededBy
+        ? `delivered in a later release (${c.supersededBy.short})` : c.status.text}</>} />
+  );
+};
+
+/** One release, end to end: every artefact links to the real object and shows who acted. */
+export const TraceabilityChainPage: FC = () => {
+  const navigate = useNavigate();
+  const q = new URLSearchParams(useLocation().search);
+  const apps = usePolled(fetchApps, 120000);
+  const app = q.get('app') || defaultApp(apps.data);
+  const sha = q.get('sha') || undefined;
+  const load = useCallback(() => fetchChain(app as string, sha), [app, sha]);
+  const [live, setLive] = useState(true);
+  const view = usePolled<ChainView>(app ? load : null, live ? 15000 : 60000);
+  const v = view.data;
+  const label = v?.chain?.status.label;
+  useEffect(() => setLive(!label || LIVE.includes(label)), [label]);
+
+  return (
+    <>
+      <DocumentTitle>Traceability chain</DocumentTitle>
+      <ListPageHeader title="Traceability chain">
+        <Flex alignItems={{ default: 'alignItemsCenter' }}>
+          {apps.data && (
+            <FlexItem>
+              <AppPicker apps={apps.data} value={app} onPick={(a) => navigate(chainPath(a))} />
+            </FlexItem>
+          )}
+          {v && v.releases.length > 0 && (
+            <FlexItem>
+              <ReleasePicker releases={v.releases} value={v.chain?.sha} onPick={(x) => navigate(chainPath(v.app, x))} />
+            </FlexItem>
+          )}
+          <FlexItem>
+            <Button variant="plain" aria-label="Refresh" onClick={view.reload} icon={<SyncAltIcon />} />
+          </FlexItem>
+          {v?.chain && (
+            <FlexItem>
+              <Button variant="link" component={(props: object) => <Link {...props} to={`${BASE}/${v.app}`} />}>
+                Release Dashboard
+              </Button>
+              <Button variant="link" component="a" href={v.chain.gitlabUrl} target="_blank" rel="noopener noreferrer">GitLab</Button>
+            </FlexItem>
+          )}
+        </Flex>
+      </ListPageHeader>
+      <PageSection>
+        <Content component="p">
+          One release from request to production, as far as it got. Every box links to the real object; the badge
+          says who acted: a person, the agent on a person's behalf (with its trace), or the platform.
+        </Content>
+        {view.error && <Alert variant="danger" isInline title="Could not load the chain">{view.error}</Alert>}
+        {!v && !view.error && <Spinner size="lg" />}
+        {v && !v.chain && (
+          <EmptyState titleText="Nothing built yet" headingLevel="h2">
+            <EmptyStateBody>{v.displayName || v.app} has no release building or promoted yet.</EmptyStateBody>
+          </EmptyState>
+        )}
+        {v?.chain && <StatusLine c={v.chain} />}
+        {v?.chain?.supersededBy && (
+          <Alert isInline variant="info" style={{ marginBottom: 'var(--pf-t--global--spacer--lg)' }}
+            title={<>Delivered in a later release: <Link to={chainPath(v.app, v.chain.supersededBy.sha)}>{v.chain.supersededBy.title || v.chain.supersededBy.short}</Link>,
+              which includes this change and reached {v.chain.supersededBy.envs.map(envTitle).join(', ')}</>} />
+        )}
+        {v?.chain && <ReleaseCard c={v.chain} />}
+        {v?.chain && <ChainLanes c={v.chain} traces={v.traces} />}
+      </PageSection>
+    </>
+  );
+};
