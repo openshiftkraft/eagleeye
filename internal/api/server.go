@@ -50,6 +50,13 @@ func Handler(readerFor ReaderFor) http.Handler {
 	mux.HandleFunc("GET /api/apps", list(readerFor, ListApps))
 	mux.HandleFunc("GET /api/apps/{namespace}/{name}", one(readerFor, GetApp))
 	mux.HandleFunc("GET /api/tickets", list(readerFor, ListTickets))
+	mux.HandleFunc("GET /api/chains", list(readerFor, ListChains))
+	mux.HandleFunc("GET /api/chains/{namespace}/{name}", one(readerFor, GetChain))
+	mux.HandleFunc("GET /api/releases", list(readerFor, ListReleases))
+	mux.HandleFunc("GET /api/releases/{namespace}/{name}", one(readerFor, GetRelease))
+	mux.HandleFunc("GET /api/agents", list(readerFor, ListAgents))
+	mux.HandleFunc("GET /api/agents/{namespace}/{name}", one(readerFor, GetAgent))
+	mux.HandleFunc("GET /api/sboms/{namespace}/{name}", one(readerFor, GetSBOM))
 	return mux
 }
 

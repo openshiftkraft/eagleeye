@@ -168,6 +168,21 @@ spec:
                 items:
                   description: StepStatus is one workflow step of a Run or AppRun.
                   properties:
+                    actor:
+                      description: 'Actor is who did something: a person, an agent
+                        (on its own or for a person), or the platform.'
+                      properties:
+                        kind:
+                          enum:
+                          - person
+                          - agent
+                          - platform
+                          type: string
+                        who:
+                          type: string
+                      required:
+                      - kind
+                      type: object
                     links:
                       items:
                         description: Link points to the view or tool where a state,

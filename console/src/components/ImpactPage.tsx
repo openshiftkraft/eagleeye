@@ -34,10 +34,21 @@ import {
   outcomeWord,
   ownerWord,
   policyWord,
+  releasePath,
   rowsOf,
   runPath,
   when,
 } from './common';
+
+// What the running image has of the package: red while vulnerable, green once fixed.
+const RUNNING: Record<string, { word: string; color: 'red' | 'green' | 'grey' }> = {
+  vulnerable: { word: 'Vulnerable', color: 'red' },
+  fixed: { word: 'Fixed', color: 'green' },
+  absent: { word: 'Not used', color: 'grey' },
+  unknown: { word: 'No SBOM', color: 'grey' },
+};
+
+const packageName = (purl: string) => purl.split('/').pop() ?? purl;
 
 export const ImpactListPage: FC = () => {
   const { data, error } = usePolled(fetchImpacts);
@@ -57,6 +68,7 @@ export const ImpactListPage: FC = () => {
                 <Th>Fix</Th>
                 <Th>Namespace</Th>
                 <Th>Apps found</Th>
+                <Th>Running vulnerable</Th>
                 <Th>State</Th>
                 <Th>Started</Th>
               </Tr>
@@ -77,6 +89,15 @@ export const ImpactListPage: FC = () => {
                   </Td>
                   <Td dataLabel="Namespace">{im.namespace}</Td>
                   <Td dataLabel="Apps found">{im.affected}</Td>
+                  <Td dataLabel="Running vulnerable">
+                    {im.vulnerableRunning > 0 ? (
+                      <Label isCompact color="red">
+                        {im.vulnerableRunning}
+                      </Label>
+                    ) : (
+                      0
+                    )}
+                  </Td>
                   <Td dataLabel="State">
                     <StateLabel state={im.state} reason={im.reason} />
                   </Td>
@@ -178,6 +199,53 @@ export const ImpactPage: FC = () => {
                             </Td>
                             <Td dataLabel="Run">
                               {a.run && <Link to={runPath(a.run.namespace, a.run.name)}>Run</Link>}
+                            </Td>
+                          </Tr>
+                        ))}
+                      </Tbody>
+                    </Table>
+                  )}
+                </CardBody>
+              </Card>
+            </StackItem>
+            <StackItem>
+              <Card isCompact>
+                <CardHeader>
+                  <CardTitle>Running</CardTitle>
+                </CardHeader>
+                <CardBody>
+                  {v.running.length === 0 ? (
+                    <EmptyState titleText="Nothing deployed" headingLevel="h3" />
+                  ) : (
+                    <Table variant="compact" aria-label="Running">
+                      <Thead>
+                        <Tr>
+                          <Th>App</Th>
+                          <Th>Environment</Th>
+                          <Th>Version running</Th>
+                          <Th>Status</Th>
+                          <Th>SBOM</Th>
+                          <Th>Links</Th>
+                        </Tr>
+                      </Thead>
+                      <Tbody>
+                        {v.running.map((e) => (
+                          <Tr key={e.app + e.environment}>
+                            <Td dataLabel="App">
+                              <Link to={releasePath(v.namespace, e.app)}>{e.app}</Link>
+                            </Td>
+                            <Td dataLabel="Environment">{e.environment}</Td>
+                            <Td dataLabel="Version running">{e.version}</Td>
+                            <Td dataLabel="Status">
+                              <Label isCompact color={RUNNING[e.status].color}>
+                                {RUNNING[e.status].word}
+                              </Label>
+                            </Td>
+                            <Td dataLabel="SBOM">
+                              {e.sbomPath && <Link to={`${e.sbomPath}?package=${encodeURIComponent(packageName(v.package))}`}>SBOM</Link>}
+                            </Td>
+                            <Td dataLabel="Links">
+                              <Links links={e.links} />
                             </Td>
                           </Tr>
                         ))}

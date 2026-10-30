@@ -23,7 +23,7 @@ import type { FC } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { fetchRun, usePolled } from './api';
-import { Details, Ext, Links, Muted, StateLabel, appPath, impactPath, mergeWord, rowsOf, when } from './common';
+import { Details, Ext, Links, Muted, StateLabel, appPath, chainPath, impactPath, mergeWord, rowsOf, when } from './common';
 import type { AppRun, State, Step } from './types';
 
 const VARIANT: Record<State, 'success' | 'info' | 'warning' | 'danger' | 'pending' | 'default'> = {
@@ -115,6 +115,9 @@ const AppCard: FC<{ ar: AppRun; namespace: string }> = ({ ar, namespace }) => {
               </Label>
             </FlexItem>
           )}
+          <FlexItem>
+            <Link to={chainPath(namespace, ar.name)}>Traceability</Link>
+          </FlexItem>
         </Flex>
       </CardHeader>
       <CardBody>

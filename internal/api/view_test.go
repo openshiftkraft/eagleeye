@@ -72,7 +72,7 @@ func TestGetRunFullManual(t *testing.T) {
 		t.Fatalf("appRuns = %d", len(v.AppRuns))
 	}
 	ar := v.AppRuns[0]
-	if ar.GitlabPath != "lightwell/lw-demo-help-app" || ar.Ticket == nil || ar.Ticket.Number != "INC0010002" {
+	if ar.GitlabPath != "lightwell/lw-demo-help-app-k7m2p" || ar.Ticket == nil || ar.Ticket.Number != "INC0010002" {
 		t.Errorf("appRun = %+v", ar)
 	}
 	if s := step(t, ar.Steps, "Verify"); len(s.Items) != 3 || s.Summary == "" {

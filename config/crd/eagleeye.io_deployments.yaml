@@ -64,15 +64,114 @@ spec:
             type: object
           status:
             properties:
+              events:
+                description: Events holds the latest events, newest first.
+                items:
+                  description: Event is an Argo CD or Kubernetes event of the environment.
+                  properties:
+                    at:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    object:
+                      type: string
+                    reason:
+                      type: string
+                    source:
+                      enum:
+                      - argocd
+                      - kubernetes
+                      type: string
+                    type:
+                      type: string
+                  required:
+                  - at
+                  - message
+                  - source
+                  type: object
+                type: array
               finishedAt:
                 format: date-time
                 type: string
               health:
                 type: string
+              history:
+                description: History holds the rollouts, newest first.
+                items:
+                  description: Rollout is one change of what an environment runs,
+                    traced back to where it came from.
+                  properties:
+                    at:
+                      format: date-time
+                      type: string
+                    build:
+                      type: string
+                    change:
+                      type: string
+                    health:
+                      type: string
+                    image:
+                      description: Image is a container image a build produced or
+                        an environment runs.
+                      properties:
+                        digest:
+                          type: string
+                        name:
+                          type: string
+                        ref:
+                          type: string
+                        sbom:
+                          description: SBOM is the name of the SBOM object of this
+                            image.
+                          type: string
+                        signed:
+                          description: Signed is unknown (unset) until a signature
+                            source is connected.
+                          type: boolean
+                      required:
+                      - digest
+                      - name
+                      - ref
+                      type: object
+                    revision:
+                      type: string
+                    run:
+                      description: Run, Build and Change name the EagleEye objects
+                        behind the rollout, when it came from a run.
+                      type: string
+                    title:
+                      type: string
+                  required:
+                  - at
+                  - revision
+                  type: object
+                type: array
               identifiers:
                 additionalProperties:
                   type: string
                 description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              image:
+                description: Image is what the environment runs now.
+                properties:
+                  digest:
+                    type: string
+                  name:
+                    type: string
+                  ref:
+                    type: string
+                  sbom:
+                    description: SBOM is the name of the SBOM object of this image.
+                    type: string
+                  signed:
+                    description: Signed is unknown (unset) until a signature source
+                      is connected.
+                    type: boolean
+                required:
+                - digest
+                - name
+                - ref
                 type: object
               links:
                 items:

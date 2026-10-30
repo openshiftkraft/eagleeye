@@ -17,18 +17,20 @@ import (
 
 // ImpactSummary is one fixed artifact and how far it reaches.
 type ImpactSummary struct {
-	Namespace      string         `json:"namespace"`
-	Name           string         `json:"name"`
-	Title          string         `json:"title"`
-	CVE            string         `json:"cve,omitempty"`
-	Severity       string         `json:"severity,omitempty"`
-	Affected       int32          `json:"affected"`
-	AO             int32          `json:"ao"`
-	Renovate       int32          `json:"renovate"`
-	PolicyFailures int32          `json:"policyFailures"`
-	State          v1alpha1.State `json:"state"`
-	Reason         string         `json:"reason,omitempty"`
-	StartedAt      *metav1.Time   `json:"startedAt,omitempty"`
+	Namespace      string `json:"namespace"`
+	Name           string `json:"name"`
+	Title          string `json:"title"`
+	CVE            string `json:"cve,omitempty"`
+	Severity       string `json:"severity,omitempty"`
+	Affected       int32  `json:"affected"`
+	AO             int32  `json:"ao"`
+	Renovate       int32  `json:"renovate"`
+	PolicyFailures int32  `json:"policyFailures"`
+	// VulnerableRunning counts environments whose running image still has a vulnerable version.
+	VulnerableRunning int            `json:"vulnerableRunning"`
+	State             v1alpha1.State `json:"state"`
+	Reason            string         `json:"reason,omitempty"`
+	StartedAt         *metav1.Time   `json:"startedAt,omitempty"`
 }
 
 type ImpactView struct {
@@ -39,6 +41,7 @@ type ImpactView struct {
 	Links        []v1alpha1.Link   `json:"links,omitempty"`
 	Runs         []RunSummary      `json:"runs"`
 	Apps         []ImpactApp       `json:"apps"`
+	Running      []EnvImpact       `json:"running"`
 	ImpactLinks  []v1alpha1.Link   `json:"impactLinks,omitempty"`
 	Details      map[string]string `json:"details,omitempty"`
 }
@@ -106,6 +109,11 @@ func (ix *index) impactSummary(adv *v1alpha1.Advisory) ImpactSummary {
 	if len(states) > 0 {
 		s.State = v1alpha1.Worst(states...)
 	}
+	for _, e := range ix.running(adv) {
+		if e.Status == "vulnerable" {
+			s.VulnerableRunning++
+		}
+	}
 	return s
 }
 
@@ -122,6 +130,10 @@ func GetImpact(ctx context.Context, c client.Reader, ns, name string) (*ImpactVi
 		ImpactSummary: ix.impactSummary(adv),
 		Package:       adv.Status.Package, FixedVersion: adv.Status.FixedVersion,
 		Links: adv.Status.Links, Runs: []RunSummary{}, Apps: []ImpactApp{}, Details: adv.Status.Identifiers,
+		Running: ix.running(adv),
+	}
+	if v.Running == nil {
+		v.Running = []EnvImpact{}
 	}
 	for _, r := range ix.runsOf(adv) {
 		v.Runs = append(v.Runs, ix.summary(r))

@@ -66,6 +66,40 @@ spec:
             type: object
           status:
             properties:
+              calls:
+                items:
+                  description: ToolCall is one tool the agent used (GitLab MCP, oc,
+                    TPA, a skill).
+                  properties:
+                    at:
+                      format: date-time
+                      type: string
+                    durationMs:
+                      format: int64
+                      type: integer
+                    outcome:
+                      enum:
+                      - ok
+                      - error
+                      - refused
+                      type: string
+                    server:
+                      type: string
+                    target:
+                      description: Target is what the call acted on, in a few words
+                        (branch, file, job, route).
+                      type: string
+                    tool:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - at
+                  - outcome
+                  - server
+                  - tool
+                  type: object
+                type: array
               finishedAt:
                 format: date-time
                 type: string

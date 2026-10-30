@@ -5,7 +5,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // Kinds lists every kind of the metamodel, in workflow order.
 var Kinds = []string{
 	"Workflow", "Run", "Advisory", "App", "AppRun", "WorkItem", "AgentRun",
-	"Change", "Check", "Gate", "Build", "Deployment",
+	"Change", "Check", "Gate", "Build", "Deployment", "SBOM",
 }
 
 // ---------------------------------------------------------------- Workflow
@@ -310,11 +310,25 @@ type AgentRunSpec struct {
 	Skill   string `json:"skill,omitempty"`
 }
 
+// ToolCall is one tool the agent used (GitLab MCP, oc, TPA, a skill).
+type ToolCall struct {
+	At     metav1.Time `json:"at"`
+	Server string      `json:"server"`
+	Tool   string      `json:"tool"`
+	// Target is what the call acted on, in a few words (branch, file, job, route).
+	Target string `json:"target,omitempty"`
+	// +kubebuilder:validation:Enum=ok;error;refused
+	Outcome    string `json:"outcome"`
+	DurationMs int64  `json:"durationMs,omitempty"`
+	URL        string `json:"url,omitempty"`
+}
+
 type AgentRunStatus struct {
 	Status `json:",inline"`
 	// +kubebuilder:validation:Enum="";pending_mr;already_current;verified;failed
-	Outcome string `json:"outcome,omitempty"`
-	Summary string `json:"summary,omitempty"`
+	Outcome string     `json:"outcome,omitempty"`
+	Summary string     `json:"summary,omitempty"`
+	Calls   []ToolCall `json:"calls,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -361,6 +375,14 @@ type Merge struct {
 	At    *metav1.Time `json:"at,omitempty"`
 }
 
+type Commit struct {
+	SHA   string      `json:"sha"`
+	Title string      `json:"title"`
+	Actor Actor       `json:"actor"`
+	At    metav1.Time `json:"at"`
+	URL   string      `json:"url,omitempty"`
+}
+
 type ChangeStatus struct {
 	Status       `json:",inline"`
 	Title        string `json:"title,omitempty"`
@@ -371,6 +393,10 @@ type ChangeStatus struct {
 	Handoff      *Handoff `json:"handoff,omitempty"`
 	HandoffValid bool     `json:"handoffValid,omitempty"`
 	Merge        *Merge   `json:"merge,omitempty"`
+	// Commits on the source branch, oldest first.
+	Commits []Commit `json:"commits,omitempty"`
+	// MergeCommit is the commit the merge made on the target branch.
+	MergeCommit *Commit `json:"mergeCommit,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -468,10 +494,22 @@ type BuildSpec struct {
 	Change string `json:"change"`
 }
 
+// Image is a container image a build produced or an environment runs.
+type Image struct {
+	Name   string `json:"name"`
+	Ref    string `json:"ref"`
+	Digest string `json:"digest"`
+	// Signed is unknown (unset) until a signature source is connected.
+	Signed *bool `json:"signed,omitempty"`
+	// SBOM is the name of the SBOM object of this image.
+	SBOM string `json:"sbom,omitempty"`
+}
+
 type BuildStatus struct {
 	Status `json:",inline"`
 	// +kubebuilder:validation:Enum="";Succeeded;Failed;Cancelled;TimedOut
-	BuildState string `json:"buildState,omitempty"`
+	BuildState string  `json:"buildState,omitempty"`
+	Images     []Image `json:"images,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -500,10 +538,40 @@ type DeploymentSpec struct {
 	Environment string `json:"environment"`
 }
 
+// Rollout is one change of what an environment runs, traced back to where it came from.
+type Rollout struct {
+	At       metav1.Time `json:"at"`
+	Revision string      `json:"revision"`
+	Image    *Image      `json:"image,omitempty"`
+	Health   string      `json:"health,omitempty"`
+	// Run, Build and Change name the EagleEye objects behind the rollout, when it came from a run.
+	Run    string `json:"run,omitempty"`
+	Build  string `json:"build,omitempty"`
+	Change string `json:"change,omitempty"`
+	Title  string `json:"title,omitempty"`
+}
+
+// Event is an Argo CD or Kubernetes event of the environment.
+type Event struct {
+	At metav1.Time `json:"at"`
+	// +kubebuilder:validation:Enum=argocd;kubernetes
+	Source  string `json:"source"`
+	Type    string `json:"type,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Object  string `json:"object,omitempty"`
+	Message string `json:"message"`
+}
+
 type DeploymentStatus struct {
 	Status `json:",inline"`
 	Sync   string `json:"sync,omitempty"`
 	Health string `json:"health,omitempty"`
+	// Image is what the environment runs now.
+	Image *Image `json:"image,omitempty"`
+	// History holds the rollouts, newest first.
+	History []Rollout `json:"history,omitempty"`
+	// Events holds the latest events, newest first.
+	Events []Event `json:"events,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -527,6 +595,46 @@ type DeploymentList struct {
 	Items           []Deployment `json:"items"`
 }
 
+// ---------------------------------------------------------------- SBOM
+
+type SBOMSpec struct {
+	// Subject is what the SBOM describes: an image digest, or a repository for a source SBOM.
+	Subject string `json:"subject"`
+	App     string `json:"app,omitempty"`
+}
+
+type SBOMStatus struct {
+	Status `json:",inline"`
+	// Origin is where the SBOM comes from, e.g. tpa.
+	Origin string `json:"origin,omitempty"`
+	Format string `json:"format,omitempty"`
+	// Labels are the TPA labels, e.g. sdlc-demo-<guid>.
+	Labels []string `json:"labels,omitempty"`
+	// Packages are package URLs (purl, no qualifiers), as many as fit; Total counts all components.
+	Packages []string `json:"packages,omitempty"`
+	Total    int32    `json:"total,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eesbom
+// +kubebuilder:printcolumn:name="App",type=string,JSONPath=`.spec.app`
+// +kubebuilder:printcolumn:name="Subject",type=string,JSONPath=`.spec.subject`
+// +kubebuilder:printcolumn:name="Total",type=integer,JSONPath=`.status.total`
+type SBOM struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              SBOMSpec   `json:"spec"`
+	Status            SBOMStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type SBOMList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []SBOM `json:"items"`
+}
+
 func init() {
 	SchemeBuilder.Register(
 		&Workflow{}, &WorkflowList{},
@@ -541,5 +649,6 @@ func init() {
 		&Gate{}, &GateList{},
 		&Build{}, &BuildList{},
 		&Deployment{}, &DeploymentList{},
+		&SBOM{}, &SBOMList{},
 	)
 }

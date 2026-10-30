@@ -1,7 +1,10 @@
 {
   "EagleEye": "EagleEye",
   "Runs": "Runs",
+  "Traceability": "Traceability",
+  "Releases": "Releases",
   "Impact": "Impact",
   "Apps": "Apps",
+  "Agents": "Agents",
   "Tickets": "Tickets"
 }

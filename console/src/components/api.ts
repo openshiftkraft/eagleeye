@@ -1,7 +1,22 @@
 import { consoleFetchJSON } from '@openshift-console/dynamic-plugin-sdk';
 import { useCallback, useEffect, useState } from 'react';
 
-import type { AppSummary, AppView, ImpactSummary, ImpactView, RunSummary, RunView, TicketRow } from './types';
+import type {
+  AgentSummary,
+  AgentView,
+  AppSummary,
+  AppView,
+  ChainSummary,
+  ChainView,
+  ImpactSummary,
+  ImpactView,
+  ReleaseSummary,
+  ReleaseView,
+  RunSummary,
+  RunView,
+  SBOMView,
+  TicketRow,
+} from './types';
 
 // ConsolePlugin proxy alias "api" (authorization: UserToken): the backend reads as the viewer.
 const API = '/api/proxy/plugin/eagleeye-console/api/api';
@@ -23,6 +38,21 @@ export const fetchApp = (namespace: string, name: string): Promise<AppView> =>
   consoleFetchJSON(one('apps', namespace, name));
 
 export const fetchTickets = (): Promise<TicketRow[]> => consoleFetchJSON(`${API}/tickets`);
+
+export const fetchChains = (): Promise<ChainSummary[]> => consoleFetchJSON(`${API}/chains`);
+export const fetchChain = (namespace: string, name: string): Promise<ChainView> =>
+  consoleFetchJSON(one('chains', namespace, name));
+
+export const fetchReleases = (): Promise<ReleaseSummary[]> => consoleFetchJSON(`${API}/releases`);
+export const fetchRelease = (namespace: string, app: string): Promise<ReleaseView> =>
+  consoleFetchJSON(one('releases', namespace, app));
+
+export const fetchAgents = (): Promise<AgentSummary[]> => consoleFetchJSON(`${API}/agents`);
+export const fetchAgent = (namespace: string, name: string): Promise<AgentView> =>
+  consoleFetchJSON(one('agents', namespace, name));
+
+export const fetchSbom = (namespace: string, name: string): Promise<SBOMView> =>
+  consoleFetchJSON(one('sboms', namespace, name));
 
 /** Loads data, refreshes every `intervalMs`, and exposes a manual reload. */
 export const usePolled = <T,>(load: (() => Promise<T>) | null, intervalMs = 15000) => {

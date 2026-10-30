@@ -1,4 +1,5 @@
 import {
+  Alert,
   Content,
   DescriptionList,
   DescriptionListDescription,
@@ -6,6 +7,7 @@ import {
   DescriptionListTerm,
   ExpandableSection,
   Label,
+  Spinner,
 } from '@patternfly/react-core';
 import { useState } from 'react';
 import type { FC, ReactNode } from 'react';
@@ -68,6 +70,9 @@ export const when = (t?: string) =>
 const seg = (s: string) => encodeURIComponent(s);
 export const runPath = (namespace: string, name: string) => `/eagleeye/runs/${seg(namespace)}/${seg(name)}`;
 export const impactPath = (namespace: string, name: string) => `/eagleeye/impact/${seg(namespace)}/${seg(name)}`;
+export const chainPath = (namespace: string, name: string) => `/eagleeye/traceability/${seg(namespace)}/${seg(name)}`;
+export const releasePath = (namespace: string, app: string) => `/eagleeye/releases/${seg(namespace)}/${seg(app)}`;
+export const agentPath = (namespace: string, name: string) => `/eagleeye/agents/${seg(namespace)}/${seg(name)}`;
 export const appPath = (namespace: string, name: string) => `/eagleeye/apps/${seg(namespace)}/${seg(name)}`;
 
 // Tool values in words for newcomers.
@@ -117,3 +122,16 @@ export const Details: FC<{ rows: [string, string][] }> = ({ rows }) => {
 
 export const rowsOf = (d?: Record<string, string>, prefix = ''): [string, string][] =>
   Object.entries(d ?? {}).map(([k, v]) => [prefix ? `${prefix} ${k}` : k, v]);
+
+/** Who acted: a person, an agent, or the platform. */
+export const ActorLabel: FC<{ actor?: { kind: string; who?: string } }> = ({ actor }) =>
+  actor ? (
+    <Label isCompact variant="outline" color={actor.kind === 'person' ? 'purple' : actor.kind === 'agent' ? 'teal' : 'grey'}>
+      {actor.kind === 'person' ? 'Person' : actor.kind === 'agent' ? 'Agent' : 'Platform'}
+      {actor.who ? `: ${actor.who}` : ''}
+    </Label>
+  ) : null;
+
+/** Simple page states shared by every view. */
+export const Loading: FC<{ error?: string; ready: boolean }> = ({ error, ready }) =>
+  error ? <Alert variant="danger" isInline title={error} /> : !ready ? <Spinner size="lg" /> : null;

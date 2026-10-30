@@ -38,6 +38,7 @@ import {
   outcomeWord,
   ownerWord,
   policyWord,
+  releasePath,
   rowsOf,
   runPath,
   when,
@@ -150,7 +151,7 @@ export const AppPage: FC = () => {
                 </FlexItem>
               </Flex>
               <Muted>
-                {v.gitlabPath} · <Links links={v.links} />
+                {v.gitlabPath} · <Link to={releasePath(v.namespace, v.name)}>Releases</Link> · <Links links={v.links} />
               </Muted>
             </StackItem>
             <StackItem>

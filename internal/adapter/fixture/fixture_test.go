@@ -140,6 +140,8 @@ func links(o client.Object) []v1alpha1.Link {
 		return x.Status.Links
 	case *v1alpha1.Deployment:
 		return x.Status.Links
+	case *v1alpha1.SBOM:
+		return x.Status.Links
 	case *v1alpha1.Workflow:
 		return x.Status.Links
 	}

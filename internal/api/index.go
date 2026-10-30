@@ -22,7 +22,7 @@ func load(ctx context.Context, c client.Reader, ns string) (*index, error) {
 		"Run": &v1alpha1.RunList{}, "Advisory": &v1alpha1.AdvisoryList{}, "App": &v1alpha1.AppList{},
 		"AppRun": &v1alpha1.AppRunList{}, "WorkItem": &v1alpha1.WorkItemList{}, "AgentRun": &v1alpha1.AgentRunList{},
 		"Change": &v1alpha1.ChangeList{}, "Check": &v1alpha1.CheckList{}, "Gate": &v1alpha1.GateList{},
-		"Build": &v1alpha1.BuildList{}, "Deployment": &v1alpha1.DeploymentList{},
+		"Build": &v1alpha1.BuildList{}, "Deployment": &v1alpha1.DeploymentList{}, "SBOM": &v1alpha1.SBOMList{},
 	}
 	for kind, l := range lists {
 		if err := c.List(ctx, l, client.InNamespace(ns)); err != nil {
@@ -81,6 +81,10 @@ func items(l client.ObjectList) []client.Object {
 			add(&l.Items[i])
 		}
 	case *v1alpha1.DeploymentList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.SBOMList:
 		for i := range l.Items {
 			add(&l.Items[i])
 		}

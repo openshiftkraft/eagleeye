@@ -60,6 +60,41 @@ spec:
             type: object
           status:
             properties:
+              commits:
+                description: Commits on the source branch, oldest first.
+                items:
+                  properties:
+                    actor:
+                      description: 'Actor is who did something: a person, an agent
+                        (on its own or for a person), or the platform.'
+                      properties:
+                        kind:
+                          enum:
+                          - person
+                          - agent
+                          - platform
+                          type: string
+                        who:
+                          type: string
+                      required:
+                      - kind
+                      type: object
+                    at:
+                      format: date-time
+                      type: string
+                    sha:
+                      type: string
+                    title:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - actor
+                  - at
+                  - sha
+                  - title
+                  type: object
+                type: array
               finishedAt:
                 format: date-time
                 type: string
@@ -129,6 +164,40 @@ spec:
                     type: string
                 required:
                 - by
+                type: object
+              mergeCommit:
+                description: MergeCommit is the commit the merge made on the target
+                  branch.
+                properties:
+                  actor:
+                    description: 'Actor is who did something: a person, an agent (on
+                      its own or for a person), or the platform.'
+                    properties:
+                      kind:
+                        enum:
+                        - person
+                        - agent
+                        - platform
+                        type: string
+                      who:
+                        type: string
+                    required:
+                    - kind
+                    type: object
+                  at:
+                    format: date-time
+                    type: string
+                  sha:
+                    type: string
+                  title:
+                    type: string
+                  url:
+                    type: string
+                required:
+                - actor
+                - at
+                - sha
+                - title
                 type: object
               mrState:
                 enum:

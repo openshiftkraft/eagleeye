@@ -47,11 +47,19 @@ type Status struct {
 	Source      *Source           `json:"source,omitempty"`
 }
 
+// Actor is who did something: a person, an agent (on its own or for a person), or the platform.
+type Actor struct {
+	// +kubebuilder:validation:Enum=person;agent;platform
+	Kind string `json:"kind"`
+	Who  string `json:"who,omitempty"`
+}
+
 // StepStatus is one workflow step of a Run or AppRun.
 type StepStatus struct {
 	Step   string `json:"step"`
 	State  State  `json:"state"`
 	Reason string `json:"reason,omitempty"`
+	Actor  *Actor `json:"actor,omitempty"`
 	// Ref is Kind/name of the object behind the step.
 	Ref string `json:"ref,omitempty"`
 	// +listType=map
