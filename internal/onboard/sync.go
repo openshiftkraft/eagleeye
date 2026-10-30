@@ -16,7 +16,6 @@ import (
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 	"github.com/openshiftkraft/eagleeye/internal/decode"
 	"github.com/openshiftkraft/eagleeye/internal/workflow"
-	"github.com/openshiftkraft/eagleeye/templates"
 )
 
 // ErrNotFound is what a Repo returns for a missing file.
@@ -34,16 +33,22 @@ type Templates struct {
 	Flows     map[string]*v1alpha1.PromotionFlow
 }
 
-// EmbeddedTemplates reads the templates shipped with EagleEye (templates/), plus the given
-// workflows (the lw-sdlc fixtures), all usable by name.
-func EmbeddedTemplates(extra ...*v1alpha1.Workflow) (*Templates, error) {
+// TemplateLabel marks the Workflows and PromotionFlows apps can start from (.eagleeye/app.yaml).
+// Templates are created by users, like any workflow: EagleEye ships none.
+const TemplateLabel = "eagleeye.io/template"
+
+// LoadTemplates reads the templates in the YAML files of fsys (eagleeye validate --templates).
+func LoadTemplates(fsys fs.FS) (*Templates, error) {
 	t := &Templates{Workflows: map[string]*v1alpha1.Workflow{}, Flows: map[string]*v1alpha1.PromotionFlow{}}
-	files, err := fs.Glob(templates.FS, "*.yaml")
+	files, err := fs.Glob(fsys, "*.yaml")
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range files {
-		data, _ := fs.ReadFile(templates.FS, f)
+		data, err := fs.ReadFile(fsys, f)
+		if err != nil {
+			return nil, err
+		}
 		objs, err := decode.Objects(data)
 		if err != nil {
 			return nil, fmt.Errorf("template %s: %w", f, err)
@@ -56,9 +61,6 @@ func EmbeddedTemplates(extra ...*v1alpha1.Workflow) (*Templates, error) {
 				t.Flows[x.Name] = x
 			}
 		}
-	}
-	for _, w := range extra {
-		t.Workflows[w.Name] = w
 	}
 	return t, nil
 }
@@ -269,16 +271,13 @@ func names[T any](m map[string]T) string {
 	return strings.Join(out, ", ")
 }
 
-// ClusterTemplates are the embedded templates plus those labelled eagleeye.io/template=true in the
-// cluster (teams can add their own).
-func ClusterTemplates(ctx context.Context, c client.Reader, extra ...*v1alpha1.Workflow) (*Templates, error) {
-	t, err := EmbeddedTemplates(extra...)
-	if err != nil {
-		return nil, err
-	}
+// ClusterTemplates are the Workflows and PromotionFlows labelled eagleeye.io/template=true in the
+// cluster.
+func ClusterTemplates(ctx context.Context, c client.Reader) (*Templates, error) {
+	t := &Templates{Workflows: map[string]*v1alpha1.Workflow{}, Flows: map[string]*v1alpha1.PromotionFlow{}}
 	var wfs v1alpha1.WorkflowList
 	var pfs v1alpha1.PromotionFlowList
-	sel := client.MatchingLabels{templates.Label: "true"}
+	sel := client.MatchingLabels{TemplateLabel: "true"}
 	if err := c.List(ctx, &wfs, sel); err != nil {
 		return nil, err
 	}
@@ -292,22 +291,6 @@ func ClusterTemplates(ctx context.Context, c client.Reader, extra ...*v1alpha1.W
 		t.Flows[pfs.Items[i].Name] = &pfs.Items[i]
 	}
 	return t, nil
-}
-
-// TemplateObjects returns the embedded templates as objects to publish in namespace ns.
-func (t *Templates) TemplateObjects(ns string) []client.Object {
-	var out []client.Object
-	for _, w := range t.Workflows {
-		w := w.DeepCopy()
-		w.Namespace = ns
-		out = append(out, w)
-	}
-	for _, f := range t.Flows {
-		f := f.DeepCopy()
-		f.Namespace = ns
-		out = append(out, f)
-	}
-	return out
 }
 
 // Files is a repo held in memory (path -> content) at one commit: drafts from the wizard or MCP.

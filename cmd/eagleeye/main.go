@@ -49,7 +49,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: eagleeye validate [dir] | eagleeye onboard <gitlab project> [--namespace ns] [--ref main] [--name app] [--force]")
+	fmt.Fprintln(os.Stderr, "usage: eagleeye validate [--templates dir] [dir] | eagleeye onboard <gitlab project> [--namespace ns] [--ref main] [--name app] [--force]")
 	os.Exit(2)
 }
 
@@ -92,9 +92,12 @@ func printResult(res onboard.Result) error {
 }
 
 func validate(args []string) error {
+	fs := flag.NewFlagSet("validate", flag.ExitOnError)
+	templates := fs.String("templates", "", "folder of template YAML files (default: the cluster's templates)")
+	fs.Parse(args)
 	dir := ".eagleeye"
-	if len(args) > 0 {
-		dir = args[0]
+	if fs.NArg() > 0 {
+		dir = fs.Arg(0)
 	}
 	files := onboard.Files{}
 	entries, err := os.ReadDir(dir)
@@ -106,7 +109,7 @@ func validate(args []string) error {
 			files[path.Join(".eagleeye", e.Name())] = string(b)
 		}
 	}
-	tmpl, err := onboard.EmbeddedTemplates()
+	tmpl, err := loadTemplates(*templates)
 	if err != nil {
 		return err
 	}
@@ -115,6 +118,24 @@ func validate(args []string) error {
 	app := &v1alpha1.App{Spec: v1alpha1.AppSpec{GitlabPath: project, Source: &v1alpha1.AppSource{GitlabProject: project}}}
 	app.Name = project
 	return printResult(onboard.Sync(context.Background(), files, tmpl, app))
+}
+
+// loadTemplates reads the templates from a folder, or else from the cluster (kubeconfig).
+func loadTemplates(dir string) (*onboard.Templates, error) {
+	if dir != "" {
+		return onboard.LoadTemplates(os.DirFS(dir))
+	}
+	cfg, err := config.GetConfig()
+	if err != nil {
+		return nil, fmt.Errorf("no templates: pass --templates <folder> or log in to a cluster: %w", err)
+	}
+	scheme := runtime.NewScheme()
+	v1alpha1.AddToScheme(scheme)
+	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, err
+	}
+	return onboard.ClusterTemplates(context.Background(), c)
 }
 
 func onboardCmd(args []string) error {

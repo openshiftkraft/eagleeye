@@ -1,16 +1,13 @@
 CONTROLLER_GEN ?= $(shell go env GOPATH)/bin/controller-gen
 
-.PHONY: all generate fixtures test build install-crds
+.PHONY: all generate test build install-crds dev
 
-all: generate fixtures test build
+all: generate test build
 
 # deepcopy + CRDs from api/v1alpha1
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=config/crd
-
-fixtures:
-	python3 hack/gen-fixtures.py fixtures
 
 test:
 	go vet ./...

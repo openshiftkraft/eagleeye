@@ -5,24 +5,7 @@ import (
 	"testing"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
-	"github.com/openshiftkraft/eagleeye/fixtures"
 )
-
-func TestLoadFixtureWorkflows(t *testing.T) {
-	for name, file := range fixtures.Workflows {
-		wf, err := Load(fixtures.FS, file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if wf.Name != name {
-			t.Errorf("%s holds workflow %s", file, wf.Name)
-		}
-		if got, want := strings.Join(StepNames(wf.Spec.AppSteps), ","),
-			"Ticket,Fix,Verify,Approval,Merge,Build,Deploy,Close"; got != want {
-			t.Errorf("%s app steps = %s, want %s", name, got, want)
-		}
-	}
-}
 
 func TestValidate(t *testing.T) {
 	wf := &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{

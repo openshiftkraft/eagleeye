@@ -1,5 +1,5 @@
-// eagleeye-operator observes every source and applies what it sees as EagleEye objects.
-// Phase 2: the fixture source only.
+// eagleeye-operator observes every engine the cluster's workflows declare and applies what each
+// one knows as EagleEye objects; it also onboards the Apps that have a source.
 package main
 
 import (
@@ -7,124 +7,37 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-
-	"github.com/go-logr/logr"
 	"os"
 	"os/signal"
-	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"time"
 
+	"github.com/go-logr/logr"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
-	"github.com/openshiftkraft/eagleeye/fixtures"
-	"github.com/openshiftkraft/eagleeye/internal/adapter"
-	"github.com/openshiftkraft/eagleeye/internal/adapter/fixture"
-	"github.com/openshiftkraft/eagleeye/internal/decode"
 	"github.com/openshiftkraft/eagleeye/internal/gitlab"
 	"github.com/openshiftkraft/eagleeye/internal/live"
 	"github.com/openshiftkraft/eagleeye/internal/onboard"
-	"github.com/openshiftkraft/eagleeye/internal/workflow"
 )
 
 func main() {
 	ctrllog.SetLogger(logr.FromSlogHandler(slog.Default().Handler()))
-	variant := flag.String("variant", "full-manual", "fixture variant to serve")
-	namespace := flag.String("namespace", "", "namespace to apply into (default eagleeye-fixture-<variant>)")
 	interval := flag.Duration("interval", 30*time.Second, "time between observations")
 	once := flag.Bool("once", false, "observe and apply once, then exit")
-	printOnly := flag.Bool("print", false, "print what would be applied, touch no cluster")
-	liveMode := flag.Bool("live", false, "observe the engines the workflows declare instead of a fixture")
-	secretsNS := flag.String("secrets-namespace", "eagleeye-system", "live: namespace of the eagleeye-engine-<name> Secrets")
+	secretsNS := flag.String("secrets-namespace", "eagleeye-system", "namespace of the eagleeye-engine-<name> Secrets")
 	flag.Parse()
-	if *namespace == "" {
-		*namespace = "eagleeye-fixture-" + *variant
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if *liveMode {
-		if err := runLive(ctx, *secretsNS, *interval, *once); err != nil {
-			slog.Error("eagleeye-operator", "err", err)
-			os.Exit(1)
-		}
-		return
-	}
-	if err := run(ctx, *variant, *namespace, *interval, *once, *printOnly); err != nil {
+	if err := runLive(ctx, *secretsNS, *interval, *once); err != nil {
 		slog.Error("eagleeye-operator", "err", err)
 		os.Exit(1)
-	}
-}
-
-func run(ctx context.Context, variant, ns string, interval time.Duration, once, printOnly bool) error {
-	var wfs []client.Object
-	for _, file := range fixtures.Workflows {
-		wf, err := workflow.Load(fixtures.FS, file)
-		if err != nil {
-			return err
-		}
-		wfs = append(wfs, wf)
-	}
-	src, err := fixture.New(fixtures.FS, variant)
-	if err != nil {
-		return err
-	}
-	sources := []adapter.Source{src}
-
-	if printOnly {
-		objs, err := src.Observe(ctx)
-		if err != nil {
-			return err
-		}
-		for _, wf := range wfs {
-			fmt.Printf("Workflow/%s\n", wf.GetName())
-		}
-		for _, o := range objs {
-			fmt.Printf("%s/%s\t%s\n", o.GetObjectKind().GroupVersionKind().Kind, o.GetName(), state(o))
-		}
-		return nil
-	}
-
-	cfg, err := config.GetConfig()
-	if err != nil {
-		return err
-	}
-	c, err := client.New(cfg, client.Options{Scheme: decode.Scheme})
-	if err != nil {
-		return err
-	}
-	for {
-		copies := make([]client.Object, len(wfs))
-		for i, wf := range wfs {
-			copies[i] = wf.DeepCopyObject().(client.Object)
-		}
-		if err := apply(ctx, c, "workflow", ns, copies); err != nil {
-			slog.Error("apply workflow", "err", err)
-		}
-		for _, s := range sources {
-			objs, err := s.Observe(ctx)
-			if err == nil {
-				err = apply(ctx, c, s.Name(), ns, objs)
-			}
-			if err != nil {
-				slog.Error("source", "name", s.Name(), "err", err)
-				continue
-			}
-			slog.Info("applied", "source", s.Name(), "namespace", ns, "objects", len(objs))
-		}
-		if once {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(interval):
-		}
 	}
 }
 
@@ -149,7 +62,7 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 	secrets := live.SecretsIn(c, secretsNS)
 	trust := live.TrustIn(c, secretsNS, secrets)
 	for {
-		onboardApps(ctx, c, secrets, trust, secretsNS)
+		onboardApps(ctx, c, secrets, trust)
 		engines, errs := live.Engines(ctx, c, secrets, trust)
 		for _, err := range errs {
 			slog.Error("engine", "err", err)
@@ -157,7 +70,7 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 		for name, e := range engines {
 			objs, err := e.Observe(ctx)
 			if err == nil {
-				err = apply(ctx, c, name, "", objs)
+				err = apply(ctx, c, name, objs)
 			}
 			if err != nil {
 				slog.Error("engine", "name", name, "err", err)
@@ -218,20 +131,13 @@ func rollup(ctx context.Context, c client.Client) error {
 			objs = append(objs, o)
 		}
 	}
-	return apply(ctx, c, "rollup", "", objs)
+	return apply(ctx, c, "rollup", objs)
 }
 
-// onboardApps publishes the templates, then syncs every App that has a source: its .eagleeye/
-// folder becomes its Workflow and PromotionFlow, problems go on its conditions. The app repos are
-// read with the GitLab engine's url, token and certificates (Secret eagleeye-engine-gitlab).
-func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, trust live.Trust, ns string) {
-	tmpl, err := onboard.EmbeddedTemplates()
-	if err == nil {
-		err = apply(ctx, c, "templates", ns, tmpl.TemplateObjects(ns))
-	}
-	if err != nil {
-		slog.Error("templates", "err", err)
-	}
+// onboardApps syncs every App that has a source: its .eagleeye/ folder becomes its Workflow and
+// PromotionFlow, problems go on its conditions. The app repos are read with the GitLab engine's url,
+// token and certificates (Secret eagleeye-engine-gitlab).
+func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, trust live.Trust) {
 	var apps v1alpha1.AppList
 	if err := c.List(ctx, &apps); err != nil {
 		slog.Error("onboard", "err", err)
@@ -245,7 +151,8 @@ func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, tru
 		return
 	}
 	repo := &gitlab.Client{BaseURL: url, Token: token, HTTP: hc}
-	if tmpl, err = onboard.ClusterTemplates(ctx, c); err != nil {
+	tmpl, err := onboard.ClusterTemplates(ctx, c)
+	if err != nil {
 		slog.Error("templates", "err", err)
 		return
 	}
@@ -255,7 +162,7 @@ func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, tru
 			continue
 		}
 		res := onboard.Sync(ctx, repo, tmpl, app)
-		if err := apply(ctx, c, "onboarder", "", res.Objects()); err != nil {
+		if err := apply(ctx, c, "onboarder", res.Objects()); err != nil {
 			slog.Error("onboard", "app", app.Namespace+"/"+app.Name, "err", err)
 			continue
 		}
@@ -264,13 +171,9 @@ func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, tru
 }
 
 // apply writes each object, then its status, with server-side apply under the source's name.
-// ns, when set, is the namespace every object goes to (fixtures); live objects carry their own.
-func apply(ctx context.Context, c client.Client, owner, ns string, objs []client.Object) error {
+func apply(ctx context.Context, c client.Client, owner string, objs []client.Object) error {
 	opts := []client.PatchOption{client.FieldOwner("eagleeye-" + owner), client.ForceOwnership}
 	for _, o := range objs {
-		if ns != "" {
-			o.SetNamespace(ns)
-		}
 		o.SetManagedFields(nil)
 		o.SetResourceVersion("")
 		// Each patch carries only its own part: a typed body (null creationTimestamp, status on
@@ -345,32 +248,4 @@ func empty(v any) bool {
 		return x == 0
 	}
 	return false
-}
-
-func state(o client.Object) v1alpha1.State {
-	switch x := o.(type) {
-	case *v1alpha1.Run:
-		return x.Status.State
-	case *v1alpha1.AppRun:
-		return x.Status.State
-	case *v1alpha1.Advisory:
-		return x.Status.State
-	case *v1alpha1.App:
-		return x.Status.State
-	case *v1alpha1.WorkItem:
-		return x.Status.State
-	case *v1alpha1.AgentRun:
-		return x.Status.State
-	case *v1alpha1.Change:
-		return x.Status.State
-	case *v1alpha1.Check:
-		return x.Status.State
-	case *v1alpha1.Gate:
-		return x.Status.State
-	case *v1alpha1.Build:
-		return x.Status.State
-	case *v1alpha1.Deployment:
-		return x.Status.State
-	}
-	return ""
 }

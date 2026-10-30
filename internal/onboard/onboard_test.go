@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 
 func tmpl(t *testing.T) *Templates {
 	t.Helper()
-	tp, err := EmbeddedTemplates()
+	tp, err := LoadTemplates(os.DirFS("testdata"))
 	if err != nil {
 		t.Fatal(err)
 	}

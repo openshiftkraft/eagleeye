@@ -142,7 +142,6 @@ spec:
                       - gitops-promoter
                       - events
                       - tpa
-                      - fixture
                       type: string
                   required:
                   - type
