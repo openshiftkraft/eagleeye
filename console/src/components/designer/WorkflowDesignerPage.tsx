@@ -36,6 +36,7 @@ import {
   type WorkflowTemplate,
 } from './api';
 import { FlowGraph } from './FlowGraph';
+import { replaceStep, stepYaml } from './stepYaml';
 
 const NEW = '';
 
@@ -189,7 +190,44 @@ export const WorkflowDesignerPage: FC = () => {
   const [saveNs, setSaveNs] = useState('eagleeye-system');
   const [saveName, setSaveName] = useState('');
   const [saved, setSaved] = useState<string>();
+  // the selected step's YAML, edited on its own and put back in the workflow
+  const [stepText, setStepText] = useState('');
+  const [stepError, setStepError] = useState<string>();
+  const keepStepText = useRef(false);
   const seq = useRef(0);
+
+  useEffect(() => {
+    setStepError(undefined);
+    if (keepStepText.current) {
+      keepStepText.current = false; // the step was renamed while typing: keep the editor as is
+      return;
+    }
+    if (!selected) return;
+    const t = stepYaml(yaml, selected);
+    if (t === undefined) setSelected(undefined);
+    else setStepText(t);
+  }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const edit = (v: string) => {
+    if (!selected) {
+      setYaml(v);
+      return;
+    }
+    setStepText(v);
+    const res = replaceStep(yaml, selected, v);
+    if (res.error || !res.yaml) {
+      setStepError(res.error);
+      return;
+    }
+    setStepError(undefined);
+    setYaml(res.yaml);
+    if (res.id && res.id !== selected) {
+      keepStepText.current = true;
+      setSelected(res.id);
+    }
+  };
+
+  const select = (id: string) => setSelected(id === selected ? undefined : id);
 
   const loadTemplates = useCallback(
     () =>
@@ -310,7 +348,7 @@ export const WorkflowDesignerPage: FC = () => {
             <CardTitle>{spec?.title || check?.name || 'Flow'}</CardTitle>
           </CardHeader>
           <CardBody style={{ overflow: 'auto', height: '42vh', minHeight: 260 }}>
-            {spec && <FlowGraph spec={spec} selected={selected} onSelect={setSelected} />}
+            {spec && <FlowGraph spec={spec} selected={selected} onSelect={select} />}
           </CardBody>
         </Card>
       </PageSection>
@@ -329,14 +367,42 @@ export const WorkflowDesignerPage: FC = () => {
           </GridItem>
           <GridItem lg={7}>
             <Card isFullHeight>
-              <CardHeader>
-                <CardTitle>YAML</CardTitle>
+              <CardHeader
+                actions={
+                  selected
+                    ? {
+                        actions: (
+                          <Button variant="link" isInline onClick={() => setSelected(undefined)}>
+                            Whole workflow
+                          </Button>
+                        ),
+                        hasNoOffset: true,
+                      }
+                    : undefined
+                }
+              >
+                <CardTitle>{selected ? `YAML · ${step?.name ?? selected}` : 'YAML'}</CardTitle>
               </CardHeader>
               <CardBody>
                 {/* the editor fills its container: give it a real height */}
                 <div style={{ height: 460 }}>
-                  <YAMLEditor value={yaml} onChange={(v: string) => setYaml(v ?? '')} minHeight="460px" height="460px" />
+                  <YAMLEditor
+                    value={selected ? stepText : yaml}
+                    onChange={(v: string) => edit(v ?? '')}
+                    minHeight="460px"
+                    height="460px"
+                  />
                 </div>
+                {stepError && (
+                  <List style={{ marginTop: 12 }}>
+                    <ListItem>
+                      <Label color="red" isCompact>
+                        Error
+                      </Label>{' '}
+                      {stepError}
+                    </ListItem>
+                  </List>
+                )}
                 {check && (check.errors.length > 0 || check.warnings.length > 0) && (
                   <List style={{ marginTop: 12 }}>
                     {check.errors.map((e) => (
