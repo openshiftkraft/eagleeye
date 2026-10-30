@@ -1,0 +1,545 @@
+package v1alpha1
+
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+// Kinds lists every kind of the metamodel, in workflow order.
+var Kinds = []string{
+	"Workflow", "Run", "Advisory", "App", "AppRun", "WorkItem", "AgentRun",
+	"Change", "Check", "Gate", "Build", "Deployment",
+}
+
+// ---------------------------------------------------------------- Workflow
+
+type WorkflowSpec struct {
+	Orchestrator string                `json:"orchestrator"`
+	Correlation  []string              `json:"correlation,omitempty"`
+	AOWorkflows  map[string]AOWorkflow `json:"aoWorkflows,omitempty"`
+	// +listType=map
+	// +listMapKey=name
+	RunSteps []StepDef `json:"runSteps"`
+	// +listType=map
+	// +listMapKey=name
+	AppSteps []StepDef  `json:"appSteps"`
+	SkipApp  []SkipRule `json:"skipApp,omitempty"`
+}
+
+type AOWorkflow struct {
+	Webhook string `json:"webhook"`
+}
+
+// StepDef is a step the UI draws and the orchestrator node it maps to.
+type StepDef struct {
+	Name string `json:"name"`
+	// Produces lists Kind or Kind.field filled by this step.
+	Produces []string `json:"produces"`
+	Agent    string   `json:"agent,omitempty"`
+	AO       *AORef   `json:"ao,omitempty"`
+	SkipWhen string   `json:"skipWhen,omitempty"`
+	Auto     string   `json:"auto,omitempty"`
+}
+
+type AORef struct {
+	Workflow    string `json:"workflow,omitempty"`
+	Node        string `json:"node,omitempty"`
+	JobTemplate string `json:"jobTemplate,omitempty"`
+}
+
+type SkipRule struct {
+	When   string `json:"when"`
+	State  State  `json:"state,omitempty"`
+	Reason string `json:"reason"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eewf
+// +kubebuilder:printcolumn:name="Orchestrator",type=string,JSONPath=`.spec.orchestrator`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type Workflow struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              WorkflowSpec `json:"spec"`
+	Status            Status       `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type WorkflowList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Workflow `json:"items"`
+}
+
+// ---------------------------------------------------------------- Run
+
+type RunSpec struct {
+	Workflow string `json:"workflow"`
+}
+
+type Trigger struct {
+	// +kubebuilder:validation:Enum=fixedArtifact;advisory
+	Kind       string       `json:"kind"`
+	Source     string       `json:"source,omitempty"`
+	ReceivedAt *metav1.Time `json:"receivedAt,omitempty"`
+}
+
+type RunImpact struct {
+	SBOMLabel  string         `json:"sbomLabel,omitempty"`
+	Affected   int32          `json:"affected"`
+	Classified Classification `json:"classified,omitempty"`
+}
+
+type Classification struct {
+	AO             int32 `json:"ao"`
+	Renovate       int32 `json:"renovate"`
+	PolicyFailures int32 `json:"policyFailures"`
+}
+
+type AOExecution struct {
+	Workflow string `json:"workflow"`
+	ID       string `json:"id"`
+}
+
+type RunStatus struct {
+	Status   `json:",inline"`
+	Trigger  *Trigger   `json:"trigger,omitempty"`
+	Advisory string     `json:"advisory,omitempty"`
+	Impact   *RunImpact `json:"impact,omitempty"`
+	AppRuns  []string   `json:"appRuns,omitempty"`
+	Ticket   string     `json:"ticket,omitempty"`
+	// +listType=map
+	// +listMapKey=step
+	Steps []StepStatus `json:"steps,omitempty"`
+	// +listType=map
+	// +listMapKey=id
+	AOExecutions []AOExecution `json:"aoExecutions,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eerun
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+// +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.reason`
+// +kubebuilder:printcolumn:name="Advisory",type=string,JSONPath=`.status.advisory`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type Run struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              RunSpec   `json:"spec"`
+	Status            RunStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type RunList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Run `json:"items"`
+}
+
+// ---------------------------------------------------------------- Advisory
+
+type AdvisorySpec struct{}
+
+type AdvisoryStatus struct {
+	Status            `json:",inline"`
+	Package           string `json:"package,omitempty"`
+	FixedVersion      string `json:"fixedVersion,omitempty"`
+	VulnerableVersion string `json:"vulnerableVersion,omitempty"`
+	CVE               string `json:"cve,omitempty"`
+	Severity          string `json:"severity,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eeadv
+// +kubebuilder:printcolumn:name="Package",type=string,JSONPath=`.status.package`
+// +kubebuilder:printcolumn:name="Fixed",type=string,JSONPath=`.status.fixedVersion`
+// +kubebuilder:printcolumn:name="CVE",type=string,JSONPath=`.status.cve`
+type Advisory struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AdvisorySpec   `json:"spec,omitempty"`
+	Status            AdvisoryStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type AdvisoryList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Advisory `json:"items"`
+}
+
+// ---------------------------------------------------------------- App
+
+type AppSpec struct {
+	GitlabPath string `json:"gitlabPath"`
+}
+
+// Policy is .lightwell/policy.json as read from the app's default branch.
+type Policy struct {
+	// +kubebuilder:validation:Enum="";ao;renovate
+	RemediationOwner string `json:"remediationOwner"`
+	// +kubebuilder:validation:Enum="";auto_approve;needs_approval
+	Approval string `json:"approval"`
+	Valid    bool   `json:"valid"`
+	// Error is missing_or_unreadable, invalid_json, invalid_schema or http_<code>.
+	Error string `json:"error,omitempty"`
+}
+
+type AppStatus struct {
+	Status `json:",inline"`
+	Policy *Policy `json:"policy,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eeapp
+// +kubebuilder:printcolumn:name="Path",type=string,JSONPath=`.spec.gitlabPath`
+// +kubebuilder:printcolumn:name="Owner",type=string,JSONPath=`.status.policy.remediationOwner`
+// +kubebuilder:printcolumn:name="Approval",type=string,JSONPath=`.status.policy.approval`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+type App struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AppSpec   `json:"spec"`
+	Status            AppStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type AppList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []App `json:"items"`
+}
+
+// ---------------------------------------------------------------- AppRun
+
+type AppRunSpec struct {
+	Run string `json:"run"`
+	App string `json:"app"`
+}
+
+type AppImpact struct {
+	MatchedPurls []string `json:"matchedPurls,omitempty"`
+	// +kubebuilder:validation:Enum="";pending_mr;already_current
+	Outcome string `json:"outcome,omitempty"`
+}
+
+// PolicySnapshot is the app policy at classification time.
+type PolicySnapshot struct {
+	RemediationOwner string `json:"remediationOwner,omitempty"`
+	Approval         string `json:"approval,omitempty"`
+}
+
+type AppRunStatus struct {
+	Status `json:",inline"`
+	Impact *AppImpact      `json:"impact,omitempty"`
+	Policy *PolicySnapshot `json:"policy,omitempty"`
+	// +listType=map
+	// +listMapKey=step
+	Steps  []StepStatus `json:"steps,omitempty"`
+	Ticket string       `json:"ticket,omitempty"`
+	Change string       `json:"change,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eeapprun
+// +kubebuilder:printcolumn:name="Run",type=string,JSONPath=`.spec.run`
+// +kubebuilder:printcolumn:name="App",type=string,JSONPath=`.spec.app`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+// +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.reason`
+type AppRun struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AppRunSpec   `json:"spec"`
+	Status            AppRunStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type AppRunList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AppRun `json:"items"`
+}
+
+// ---------------------------------------------------------------- WorkItem
+
+type WorkItemSpec struct {
+	// +kubebuilder:validation:Enum=servicenow;gitlab
+	Provider string `json:"provider"`
+}
+
+type WorkItemStatus struct {
+	Status `json:",inline"`
+	Number string `json:"number,omitempty"`
+	// +kubebuilder:validation:Enum=parent;child
+	Role        string `json:"role,omitempty"`
+	Parent      string `json:"parent,omitempty"`
+	Title       string `json:"title,omitempty"`
+	TicketState string `json:"ticketState,omitempty"`
+	Comments    int32  `json:"comments,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eewi
+// +kubebuilder:printcolumn:name="Number",type=string,JSONPath=`.status.number`
+// +kubebuilder:printcolumn:name="Role",type=string,JSONPath=`.status.role`
+// +kubebuilder:printcolumn:name="Ticket",type=string,JSONPath=`.status.ticketState`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+type WorkItem struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              WorkItemSpec   `json:"spec"`
+	Status            WorkItemStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type WorkItemList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []WorkItem `json:"items"`
+}
+
+// ---------------------------------------------------------------- AgentRun
+
+type AgentRunSpec struct {
+	// +kubebuilder:validation:Enum=opencode;claude-code
+	Runtime string `json:"runtime"`
+	Agent   string `json:"agent"`
+	Skill   string `json:"skill,omitempty"`
+}
+
+type AgentRunStatus struct {
+	Status `json:",inline"`
+	// +kubebuilder:validation:Enum="";pending_mr;already_current;verified;failed
+	Outcome string `json:"outcome,omitempty"`
+	Summary string `json:"summary,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eeagent
+// +kubebuilder:printcolumn:name="Agent",type=string,JSONPath=`.spec.agent`
+// +kubebuilder:printcolumn:name="Outcome",type=string,JSONPath=`.status.outcome`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+type AgentRun struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              AgentRunSpec   `json:"spec"`
+	Status            AgentRunStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type AgentRunList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []AgentRun `json:"items"`
+}
+
+// ---------------------------------------------------------------- Change
+
+type ChangeSpec struct {
+	// +kubebuilder:validation:Enum=gitlab
+	Provider string `json:"provider"`
+}
+
+// Handoff is the agent-handoff JSON block at the end of the MR description.
+type Handoff struct {
+	ArtifactID      string `json:"artifact_id"`
+	NewVersion      string `json:"new_version"`
+	SourceBranch    string `json:"source_branch"`
+	TargetBranch    string `json:"target_branch"`
+	ProjectID       int64  `json:"project_id"`
+	MergeRequestIID int64  `json:"merge_request_iid"`
+}
+
+type Merge struct {
+	// +kubebuilder:validation:Enum=person;automation
+	By    string       `json:"by"`
+	Actor string       `json:"actor,omitempty"`
+	At    *metav1.Time `json:"at,omitempty"`
+}
+
+type ChangeStatus struct {
+	Status       `json:",inline"`
+	Title        string `json:"title,omitempty"`
+	SourceBranch string `json:"sourceBranch,omitempty"`
+	TargetBranch string `json:"targetBranch,omitempty"`
+	// +kubebuilder:validation:Enum="";opened;merged;closed
+	MRState      string   `json:"mrState,omitempty"`
+	Handoff      *Handoff `json:"handoff,omitempty"`
+	HandoffValid bool     `json:"handoffValid,omitempty"`
+	Merge        *Merge   `json:"merge,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eechange
+// +kubebuilder:printcolumn:name="MR",type=string,JSONPath=`.status.mrState`
+// +kubebuilder:printcolumn:name="Merged by",type=string,JSONPath=`.status.merge.by`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+type Change struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              ChangeSpec   `json:"spec"`
+	Status            ChangeStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type ChangeList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Change `json:"items"`
+}
+
+// ---------------------------------------------------------------- Check
+
+type CheckSpec struct {
+	Change   string `json:"change"`
+	AgentRun string `json:"agentRun,omitempty"`
+	// +kubebuilder:validation:Enum=verify;ephemeralSmoke;prPipeline;sbomVerify
+	Kind string `json:"kind"`
+}
+
+type CheckStatus struct {
+	Status  `json:",inline"`
+	Summary string `json:"summary,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eecheck
+// +kubebuilder:printcolumn:name="Kind",type=string,JSONPath=`.spec.kind`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+// +kubebuilder:printcolumn:name="Summary",type=string,JSONPath=`.status.summary`
+type Check struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              CheckSpec   `json:"spec"`
+	Status            CheckStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type CheckList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Check `json:"items"`
+}
+
+// ---------------------------------------------------------------- Gate
+
+type GateSpec struct {
+	// Node is the AO approval_node_id, e.g. await_gitlab_merge.
+	Node string `json:"node"`
+}
+
+type GateStatus struct {
+	Status `json:",inline"`
+	// +kubebuilder:validation:Enum="";policy;eda;person
+	DecidedBy string `json:"decidedBy,omitempty"`
+	Decider   string `json:"decider,omitempty"`
+	Notes     string `json:"notes,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eegate
+// +kubebuilder:printcolumn:name="Node",type=string,JSONPath=`.spec.node`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+// +kubebuilder:printcolumn:name="Decided by",type=string,JSONPath=`.status.decidedBy`
+type Gate struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              GateSpec   `json:"spec"`
+	Status            GateStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type GateList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Gate `json:"items"`
+}
+
+// ---------------------------------------------------------------- Build
+
+type BuildSpec struct {
+	Change string `json:"change"`
+}
+
+type BuildStatus struct {
+	Status `json:",inline"`
+	// +kubebuilder:validation:Enum="";Succeeded;Failed;Cancelled;TimedOut
+	BuildState string `json:"buildState,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eebuild
+// +kubebuilder:printcolumn:name="Build",type=string,JSONPath=`.status.buildState`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+type Build struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              BuildSpec   `json:"spec"`
+	Status            BuildStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type BuildList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Build `json:"items"`
+}
+
+// ---------------------------------------------------------------- Deployment
+
+type DeploymentSpec struct {
+	App         string `json:"app"`
+	Environment string `json:"environment"`
+}
+
+type DeploymentStatus struct {
+	Status `json:",inline"`
+	Sync   string `json:"sync,omitempty"`
+	Health string `json:"health,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:categories=eagleeye,shortName=eedeploy
+// +kubebuilder:printcolumn:name="App",type=string,JSONPath=`.spec.app`
+// +kubebuilder:printcolumn:name="Env",type=string,JSONPath=`.spec.environment`
+// +kubebuilder:printcolumn:name="Sync",type=string,JSONPath=`.status.sync`
+// +kubebuilder:printcolumn:name="Health",type=string,JSONPath=`.status.health`
+type Deployment struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              DeploymentSpec   `json:"spec"`
+	Status            DeploymentStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type DeploymentList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []Deployment `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(
+		&Workflow{}, &WorkflowList{},
+		&Run{}, &RunList{},
+		&Advisory{}, &AdvisoryList{},
+		&App{}, &AppList{},
+		&AppRun{}, &AppRunList{},
+		&WorkItem{}, &WorkItemList{},
+		&AgentRun{}, &AgentRunList{},
+		&Change{}, &ChangeList{},
+		&Check{}, &CheckList{},
+		&Gate{}, &GateList{},
+		&Build{}, &BuildList{},
+		&Deployment{}, &DeploymentList{},
+	)
+}

@@ -47,7 +47,7 @@ status:
     url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/blob/main/.lightwell/policy.json
     label: Policy
   identifiers:
-    projectId: 42
+    projectId: "42"
   source:
     adapter: fixture
     observedAt: "2026-10-29T11:00:00Z"
@@ -62,6 +62,13 @@ spec:
   workflow: lw-sdlc-opencode
 status:
   state: Succeeded
+  aoExecutions:
+  - workflow: start
+    id: 3f1c2a9e-5b7d-4e21-9a0c-71f56a17c5af
+  - workflow: merged
+    id: 8a2d4c61-0e9f-4b3a-b7d5-37ea6d8ad606
+  - workflow: deploy
+    id: c5e7f0b2-61a4-4d8e-8f13-ae6237c3a25d
   trigger:
     kind: fixedArtifact
     source: nexus
@@ -117,13 +124,6 @@ status:
     label: Start job
   identifiers:
     guid: k7m2p
-    aoExecutions:
-    - workflow: start
-      id: 3f1c2a9e-5b7d-4e21-9a0c-71f56a17c5af
-    - workflow: merged
-      id: 8a2d4c61-0e9f-4b3a-b7d5-37ea6d8ad606
-    - workflow: deploy
-      id: c5e7f0b2-61a4-4d8e-8f13-ae6237c3a25d
   source:
     adapter: fixture
     observedAt: "2026-10-29T11:00:00Z"
@@ -446,7 +446,7 @@ status:
     url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/merge_requests/1
     label: MR !1
   identifiers:
-    iid: 1
+    iid: "1"
     headSha: e3a91c07b5d24f6a8c1e9b03d7f25a6c4b8e1f90
     mergeCommitSha: 9c41f7a2d8e05b6c3a17f4e9d02b8c5a6e1f3d70
   source:

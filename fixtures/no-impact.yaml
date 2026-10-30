@@ -47,7 +47,7 @@ status:
     url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/blob/main/.lightwell/policy.json
     label: Policy
   identifiers:
-    projectId: 42
+    projectId: "42"
   source:
     adapter: fixture
     observedAt: "2026-10-29T11:00:00Z"
@@ -63,6 +63,9 @@ spec:
 status:
   state: Skipped
   reason: no_impact
+  aoExecutions:
+  - workflow: start
+    id: 3f1c2a9e-5b7d-4e21-9a0c-60e4e836f12e
   trigger:
     kind: fixedArtifact
     source: nexus
@@ -114,9 +117,6 @@ status:
     label: Start job
   identifiers:
     guid: k7m2p
-    aoExecutions:
-    - workflow: start
-      id: 3f1c2a9e-5b7d-4e21-9a0c-60e4e836f12e
   source:
     adapter: fixture
     observedAt: "2026-10-29T11:00:00Z"

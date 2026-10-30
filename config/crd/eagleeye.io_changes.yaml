@@ -1,0 +1,182 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: changes.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: Change
+    listKind: ChangeList
+    plural: changes
+    shortNames:
+    - eechange
+    singular: change
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.mrState
+      name: MR
+      type: string
+    - jsonPath: .status.merge.by
+      name: Merged by
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              provider:
+                enum:
+                - gitlab
+                type: string
+            required:
+            - provider
+            type: object
+          status:
+            properties:
+              finishedAt:
+                format: date-time
+                type: string
+              handoff:
+                description: Handoff is the agent-handoff JSON block at the end of
+                  the MR description.
+                properties:
+                  artifact_id:
+                    type: string
+                  merge_request_iid:
+                    format: int64
+                    type: integer
+                  new_version:
+                    type: string
+                  project_id:
+                    format: int64
+                    type: integer
+                  source_branch:
+                    type: string
+                  target_branch:
+                    type: string
+                required:
+                - artifact_id
+                - merge_request_iid
+                - new_version
+                - project_id
+                - source_branch
+                - target_branch
+                type: object
+              handoffValid:
+                type: boolean
+              identifiers:
+                additionalProperties:
+                  type: string
+                description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              links:
+                items:
+                  description: Link points to the view or tool where a state, step
+                    or event happens.
+                  properties:
+                    kind:
+                      type: string
+                    label:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
+              merge:
+                properties:
+                  actor:
+                    type: string
+                  at:
+                    format: date-time
+                    type: string
+                  by:
+                    enum:
+                    - person
+                    - automation
+                    type: string
+                required:
+                - by
+                type: object
+              mrState:
+                enum:
+                - ""
+                - opened
+                - merged
+                - closed
+                type: string
+              reason:
+                type: string
+              source:
+                description: Source records which adapter last wrote an object and
+                  when.
+                properties:
+                  adapter:
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                required:
+                - adapter
+                - observedAt
+                type: object
+              sourceBranch:
+                type: string
+              startedAt:
+                format: date-time
+                type: string
+              state:
+                description: State is the one UI vocabulary every adapter maps its
+                  tool's states to (metamodel §3).
+                enum:
+                - Pending
+                - Running
+                - Waiting
+                - Succeeded
+                - Failed
+                - Skipped
+                type: string
+              targetBranch:
+                type: string
+              title:
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

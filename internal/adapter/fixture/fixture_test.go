@@ -1,0 +1,181 @@
+package fixture
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+	"github.com/openshiftkraft/eagleeye/fixtures"
+	"github.com/openshiftkraft/eagleeye/internal/adapter"
+	"github.com/openshiftkraft/eagleeye/internal/workflow"
+)
+
+func load(t *testing.T, variant string) []client.Object {
+	t.Helper()
+	f, err := New(fixtures.FS, variant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs, err := f.Observe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return objs
+}
+
+func kindName(o client.Object) string {
+	return o.GetObjectKind().GroupVersionKind().Kind + "/" + o.GetName()
+}
+
+// TestVariants checks the metamodel's rules on every stub variant.
+func TestVariants(t *testing.T) {
+	wf, err := workflow.Load(fixtures.FS, fixtures.Workflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range fixtures.Variants {
+		t.Run(v, func(t *testing.T) {
+			objs := load(t, v)
+			index := map[string]client.Object{}
+			for _, o := range objs {
+				index[kindName(o)] = o
+			}
+
+			for _, o := range objs {
+				if len(links(o)) == 0 {
+					t.Errorf("%s has no link to a tool", kindName(o))
+				}
+			}
+
+			var runs []*v1alpha1.Run
+			var appRuns []*v1alpha1.AppRun
+			for _, o := range objs {
+				switch x := o.(type) {
+				case *v1alpha1.Run:
+					runs = append(runs, x)
+				case *v1alpha1.AppRun:
+					appRuns = append(appRuns, x)
+				}
+			}
+			if len(runs) != 1 {
+				t.Fatalf("want 1 Run, got %d", len(runs))
+			}
+			run := runs[0]
+
+			checkSteps(t, "Run", run.Status.Steps, workflow.StepNames(wf.Spec.RunSteps), index)
+			for _, ar := range appRuns {
+				checkSteps(t, "AppRun/"+ar.Name, ar.Status.Steps, workflow.StepNames(wf.Spec.AppSteps), index)
+				if ar.Status.Policy != nil && ar.Status.Policy.RemediationOwner == "" {
+					// policy failure: the app fails closed whatever its steps say
+					if ar.Status.State != v1alpha1.Failed {
+						t.Errorf("AppRun/%s with invalid policy is %s, want Failed", ar.Name, ar.Status.State)
+					}
+				} else if want := v1alpha1.Worst(v1alpha1.StepStates(ar.Status.Steps)...); ar.Status.State != want {
+					t.Errorf("AppRun/%s is %s, steps roll up to %s", ar.Name, ar.Status.State, want)
+				}
+				if _, ok := index["Run/"+ar.Spec.Run]; !ok {
+					t.Errorf("AppRun/%s points to missing Run %s", ar.Name, ar.Spec.Run)
+				}
+			}
+			if len(appRuns) > 0 {
+				var states []v1alpha1.State
+				for _, ar := range appRuns {
+					states = append(states, ar.Status.State)
+				}
+				if want := v1alpha1.Worst(states...); run.Status.State != want {
+					t.Errorf("Run is %s, AppRuns roll up to %s", run.Status.State, want)
+				}
+			}
+			if run.Status.Ticket != "" {
+				if _, ok := index["WorkItem/"+run.Status.Ticket]; !ok {
+					t.Errorf("Run ticket %s missing", run.Status.Ticket)
+				}
+			}
+		})
+	}
+}
+
+func checkSteps(t *testing.T, owner string, steps []v1alpha1.StepStatus, want []string, index map[string]client.Object) {
+	t.Helper()
+	var got []string
+	for _, s := range steps {
+		got = append(got, s.Step)
+		if s.Ref != "" {
+			if _, ok := index[s.Ref]; !ok {
+				t.Errorf("%s step %s: ref %s not in variant", owner, s.Step, s.Ref)
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%s steps = %v, workflow says %v", owner, got, want)
+	}
+}
+
+func links(o client.Object) []v1alpha1.Link {
+	switch x := o.(type) {
+	case *v1alpha1.Run:
+		return x.Status.Links
+	case *v1alpha1.Advisory:
+		return x.Status.Links
+	case *v1alpha1.App:
+		return x.Status.Links
+	case *v1alpha1.AppRun:
+		return x.Status.Links
+	case *v1alpha1.WorkItem:
+		return x.Status.Links
+	case *v1alpha1.AgentRun:
+		return x.Status.Links
+	case *v1alpha1.Change:
+		return x.Status.Links
+	case *v1alpha1.Check:
+		return x.Status.Links
+	case *v1alpha1.Gate:
+		return x.Status.Links
+	case *v1alpha1.Build:
+		return x.Status.Links
+	case *v1alpha1.Deployment:
+		return x.Status.Links
+	case *v1alpha1.Workflow:
+		return x.Status.Links
+	}
+	return nil
+}
+
+func TestDecideGate(t *testing.T) {
+	f, err := New(fixtures.FS, "waiting-approval")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = func() time.Time { return time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC) }
+	ctx := context.Background()
+	const gate = "lw-demo-help-app-await-gitlab-merge"
+
+	if err := f.DecideGate(ctx, "nope", adapter.Decision{Approve: true}); !errors.Is(err, adapter.ErrNotFound) {
+		t.Errorf("unknown gate: err = %v", err)
+	}
+	if err := f.DecideGate(ctx, gate, adapter.Decision{Approve: true, By: "user1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DecideGate(ctx, gate, adapter.Decision{Approve: true}); !errors.Is(err, adapter.ErrNotWaiting) {
+		t.Errorf("second decision: err = %v", err)
+	}
+
+	objs, _ := f.Observe(ctx)
+	g := find[*v1alpha1.Gate](objs, gate)
+	if g.Status.State != v1alpha1.Succeeded || g.Status.DecidedBy != "person" || g.Status.Decider != "user1" {
+		t.Errorf("gate status = %+v", g.Status)
+	}
+	ar := find[*v1alpha1.AppRun](objs, "lw-demo-help-app")
+	if ar.Status.State != v1alpha1.Pending {
+		t.Errorf("AppRun = %s, want Pending (Merge not started)", ar.Status.State)
+	}
+	run := find[*v1alpha1.Run](objs, ar.Spec.Run)
+	if run.Status.State != v1alpha1.Pending {
+		t.Errorf("Run = %s, want Pending", run.Status.State)
+	}
+}
