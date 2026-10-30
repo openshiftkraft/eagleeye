@@ -1,4 +1,4 @@
-// Package adapter defines how tools feed EagleEye and how actions reach the orchestrator.
+// Package adapter defines how tools feed EagleEye and how actions reach the engine that owns them.
 package adapter
 
 import (
@@ -25,11 +25,15 @@ type Decision struct {
 	Notes   string
 }
 
-// Orchestrator sends actions. Only the orchestrator adapter (AO, or the fixture) implements it:
-// EagleEye never acts on GitLab, Argo CD or the other tools directly.
-type Orchestrator interface {
-	DecideGate(ctx context.Context, gate string, d Decision) error
-	StartRun(ctx context.Context, advisory v1alpha1.AdvisoryStatus) error
+// Engine is a workflow engine (AO, Tekton, GitLab CI, Argo CD...): EagleEye observes it and
+// forwards to it the actions on what it owns. It never asks an engine to start a step on its own
+// initiative: Start is only called for "start run", on the flow's conductor.
+type Engine interface {
+	Source
+	// DecideGate records a person's decision on a gate this engine holds.
+	DecideGate(ctx context.Context, gate *v1alpha1.Gate, d Decision) error
+	// Start starts the flow b points to, with params (correlation keys among them).
+	Start(ctx context.Context, b v1alpha1.Binding, params map[string]string) (v1alpha1.Execution, error)
 }
 
 var (

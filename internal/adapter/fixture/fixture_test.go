@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
@@ -34,9 +35,13 @@ func kindName(o client.Object) string {
 
 // TestVariants checks the metamodel's rules on every stub variant.
 func TestVariants(t *testing.T) {
-	wf, err := workflow.Load(fixtures.FS, fixtures.Workflow)
-	if err != nil {
-		t.Fatal(err)
+	wfs := map[string]*v1alpha1.Workflow{}
+	for name, file := range fixtures.Workflows {
+		wf, err := workflow.Load(fixtures.FS, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wfs[name] = wf
 	}
 	for _, v := range fixtures.Variants {
 		t.Run(v, func(t *testing.T) {
@@ -66,6 +71,22 @@ func TestVariants(t *testing.T) {
 				t.Fatalf("want 1 Run, got %d", len(runs))
 			}
 			run := runs[0]
+			wf := wfs[run.Spec.Workflow]
+			if wf == nil {
+				t.Fatalf("Run uses unknown workflow %q", run.Spec.Workflow)
+			}
+			for _, e := range run.Status.Executions {
+				if _, ok := wf.Spec.Engines[e.Engine]; !ok {
+					t.Errorf("execution %s on engine %q not declared by %s", e.ID, e.Engine, wf.Name)
+				}
+			}
+			for _, o := range objs {
+				if g, ok := o.(*v1alpha1.Gate); ok {
+					if _, ok := wf.Spec.Engines[g.Spec.Engine]; !ok {
+						t.Errorf("Gate/%s on engine %q not declared by %s", g.Name, g.Spec.Engine, wf.Name)
+					}
+				}
+			}
 
 			checkSteps(t, "Run", run.Status.Steps, workflow.StepNames(wf.Spec.RunSteps), index)
 			for _, ar := range appRuns {
@@ -157,13 +178,14 @@ func TestDecideGate(t *testing.T) {
 	ctx := context.Background()
 	const gate = "lw-demo-help-app-await-gitlab-merge"
 
-	if err := f.DecideGate(ctx, "nope", adapter.Decision{Approve: true}); !errors.Is(err, adapter.ErrNotFound) {
+	gateNamed := func(name string) *v1alpha1.Gate { return &v1alpha1.Gate{ObjectMeta: metav1.ObjectMeta{Name: name}} }
+	if err := f.DecideGate(ctx, gateNamed("nope"), adapter.Decision{Approve: true}); !errors.Is(err, adapter.ErrNotFound) {
 		t.Errorf("unknown gate: err = %v", err)
 	}
-	if err := f.DecideGate(ctx, gate, adapter.Decision{Approve: true, By: "user1"}); err != nil {
+	if err := f.DecideGate(ctx, gateNamed(gate), adapter.Decision{Approve: true, By: "user1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.DecideGate(ctx, gate, adapter.Decision{Approve: true}); !errors.Is(err, adapter.ErrNotWaiting) {
+	if err := f.DecideGate(ctx, gateNamed(gate), adapter.Decision{Approve: true}); !errors.Is(err, adapter.ErrNotWaiting) {
 		t.Errorf("second decision: err = %v", err)
 	}
 

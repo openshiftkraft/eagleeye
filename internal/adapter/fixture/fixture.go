@@ -26,8 +26,8 @@ type Fixture struct {
 }
 
 var (
-	_ adapter.Source       = (*Fixture)(nil)
-	_ adapter.Orchestrator = (*Fixture)(nil)
+	_ adapter.Source = (*Fixture)(nil)
+	_ adapter.Engine = (*Fixture)(nil)
 )
 
 // New loads <variant>.yaml from fsys.
@@ -56,9 +56,11 @@ func (f *Fixture) Observe(context.Context) ([]client.Object, error) {
 }
 
 // DecideGate records a person's decision on a Waiting gate and rolls it up to its AppRun and Run.
-func (f *Fixture) DecideGate(_ context.Context, name string, d adapter.Decision) error {
+// The fixture plays every engine, so it decides gates whatever engine holds them.
+func (f *Fixture) DecideGate(_ context.Context, g *v1alpha1.Gate, d adapter.Decision) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	name := g.Name
 	gate := find[*v1alpha1.Gate](f.objs, name)
 	if gate == nil {
 		return fmt.Errorf("gate %s: %w", name, adapter.ErrNotFound)
@@ -94,8 +96,8 @@ func (f *Fixture) DecideGate(_ context.Context, name string, d adapter.Decision)
 	return nil
 }
 
-func (f *Fixture) StartRun(context.Context, v1alpha1.AdvisoryStatus) error {
-	return fmt.Errorf("fixture %s: start run: %w", f.variant, adapter.ErrNotSupported)
+func (f *Fixture) Start(context.Context, v1alpha1.Binding, map[string]string) (v1alpha1.Execution, error) {
+	return v1alpha1.Execution{}, fmt.Errorf("fixture %s: start: %w", f.variant, adapter.ErrNotSupported)
 }
 
 func (f *Fixture) rollupRun(name string) {

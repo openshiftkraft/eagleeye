@@ -10,10 +10,24 @@ var Kinds = []string{
 
 // ---------------------------------------------------------------- Workflow
 
+// EngineSpec declares a workflow engine (or event source) the workflow's steps are bound to.
+type EngineSpec struct {
+	// +kubebuilder:validation:Enum=ao;tekton;gitlab-ci;argocd;gitops-promoter;events;fixture
+	Type        string `json:"type"`
+	DisplayName string `json:"displayName,omitempty"`
+	// Config is engine-specific: base URL, namespace, event source...
+	Config map[string]string `json:"config,omitempty"`
+}
+
 type WorkflowSpec struct {
-	Orchestrator string                `json:"orchestrator"`
-	Correlation  []string              `json:"correlation,omitempty"`
-	AOWorkflows  map[string]AOWorkflow `json:"aoWorkflows,omitempty"`
+	// Engines are the tools that run the steps, by the name steps refer to.
+	Engines map[string]EngineSpec `json:"engines"`
+	// Conductor is the engine that conducts the flow: it calls and waits for the others, and
+	// "start run" goes to it. EagleEye never conducts.
+	Conductor   string   `json:"conductor"`
+	Correlation []string `json:"correlation,omitempty"`
+	// Flows are the conductor's entry points (AO: start, merged, deploy workflows).
+	Flows map[string]Binding `json:"flows,omitempty"`
 	// +listType=map
 	// +listMapKey=name
 	RunSteps []StepDef `json:"runSteps"`
@@ -23,25 +37,17 @@ type WorkflowSpec struct {
 	SkipApp  []SkipRule `json:"skipApp,omitempty"`
 }
 
-type AOWorkflow struct {
-	Webhook string `json:"webhook"`
-}
-
 // StepDef is a step the UI draws and the orchestrator node it maps to.
 type StepDef struct {
 	Name string `json:"name"`
 	// Produces lists Kind or Kind.field filled by this step.
 	Produces []string `json:"produces"`
 	Agent    string   `json:"agent,omitempty"`
-	AO       *AORef   `json:"ao,omitempty"`
+	// Run is what executes the step; Gate the approval or check that holds it.
+	Run      *Binding `json:"run,omitempty"`
+	Gate     *Binding `json:"gate,omitempty"`
 	SkipWhen string   `json:"skipWhen,omitempty"`
 	Auto     string   `json:"auto,omitempty"`
-}
-
-type AORef struct {
-	Workflow    string `json:"workflow,omitempty"`
-	Node        string `json:"node,omitempty"`
-	JobTemplate string `json:"jobTemplate,omitempty"`
 }
 
 type SkipRule struct {
@@ -53,7 +59,7 @@ type SkipRule struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:categories=eagleeye,shortName=eewf
-// +kubebuilder:printcolumn:name="Orchestrator",type=string,JSONPath=`.spec.orchestrator`
+// +kubebuilder:printcolumn:name="Conductor",type=string,JSONPath=`.spec.conductor`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 type Workflow struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -94,11 +100,6 @@ type Classification struct {
 	PolicyFailures int32 `json:"policyFailures"`
 }
 
-type AOExecution struct {
-	Workflow string `json:"workflow"`
-	ID       string `json:"id"`
-}
-
 type RunStatus struct {
 	Status   `json:",inline"`
 	Trigger  *Trigger   `json:"trigger,omitempty"`
@@ -109,9 +110,10 @@ type RunStatus struct {
 	// +listType=map
 	// +listMapKey=step
 	Steps []StepStatus `json:"steps,omitempty"`
+	// Executions are the engine runs behind this run, in every engine.
 	// +listType=map
 	// +listMapKey=id
-	AOExecutions []AOExecution `json:"aoExecutions,omitempty"`
+	Executions []Execution `json:"executions,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -461,8 +463,14 @@ type CheckList struct {
 // ---------------------------------------------------------------- Gate
 
 type GateSpec struct {
-	// Node is the AO approval_node_id, e.g. await_gitlab_merge.
-	Node string `json:"node"`
+	// Binding is the engine that holds and enforces the gate, and the gate in it
+	// (ao node, tekton approvalTask, gitlab-ci job, gitops-promoter key, argocd application).
+	Binding `json:",inline"`
+	// Kind is what the gate is, in the UI's words.
+	// +kubebuilder:validation:Enum=approval;check;health;identity;policy;window
+	Kind string `json:"kind,omitempty"`
+	// Promotion names the Promotion this gate holds, for promotion gates.
+	Promotion string `json:"promotion,omitempty"`
 }
 
 type GateStatus struct {
@@ -476,7 +484,8 @@ type GateStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:categories=eagleeye,shortName=eegate
-// +kubebuilder:printcolumn:name="Node",type=string,JSONPath=`.spec.node`
+// +kubebuilder:printcolumn:name="Engine",type=string,JSONPath=`.spec.engine`
+// +kubebuilder:printcolumn:name="Kind",type=string,JSONPath=`.spec.kind`
 // +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
 // +kubebuilder:printcolumn:name="Decided by",type=string,JSONPath=`.status.decidedBy`
 type Gate struct {
@@ -550,10 +559,11 @@ type Rollout struct {
 	Image    *Image      `json:"image,omitempty"`
 	Health   string      `json:"health,omitempty"`
 	// Run, Build and Change name the EagleEye objects behind the rollout, when it came from a run.
-	Run    string `json:"run,omitempty"`
-	Build  string `json:"build,omitempty"`
-	Change string `json:"change,omitempty"`
-	Title  string `json:"title,omitempty"`
+	Run       string `json:"run,omitempty"`
+	Build     string `json:"build,omitempty"`
+	Change    string `json:"change,omitempty"`
+	Promotion string `json:"promotion,omitempty"`
+	Title     string `json:"title,omitempty"`
 }
 
 // Event is an Argo CD or Kubernetes event of the environment.

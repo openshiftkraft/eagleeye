@@ -19,8 +19,8 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.orchestrator
-      name: Orchestrator
+    - jsonPath: .spec.conductor
+      name: Conductor
       type: string
     - jsonPath: .metadata.creationTimestamp
       name: Age
@@ -48,15 +48,6 @@ spec:
             type: object
           spec:
             properties:
-              aoWorkflows:
-                additionalProperties:
-                  properties:
-                    webhook:
-                      type: string
-                  required:
-                  - webhook
-                  type: object
-                type: object
               appSteps:
                 items:
                   description: StepDef is a step the UI draws and the orchestrator
@@ -64,17 +55,26 @@ spec:
                   properties:
                     agent:
                       type: string
-                    ao:
-                      properties:
-                        jobTemplate:
-                          type: string
-                        node:
-                          type: string
-                        workflow:
-                          type: string
-                      type: object
                     auto:
                       type: string
+                    gate:
+                      description: Binding says which engine runs (or holds the gate
+                        of) a step, and what in that engine.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
                     name:
                       type: string
                     produces:
@@ -83,6 +83,24 @@ spec:
                       items:
                         type: string
                       type: array
+                    run:
+                      description: Run is what executes the step; Gate the approval
+                        or check that holds it.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
                     skipWhen:
                       type: string
                   required:
@@ -93,12 +111,66 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              conductor:
+                description: |-
+                  Conductor is the engine that conducts the flow: it calls and waits for the others, and
+                  "start run" goes to it. EagleEye never conducts.
+                type: string
               correlation:
                 items:
                   type: string
                 type: array
-              orchestrator:
-                type: string
+              engines:
+                additionalProperties:
+                  description: EngineSpec declares a workflow engine (or event source)
+                    the workflow's steps are bound to.
+                  properties:
+                    config:
+                      additionalProperties:
+                        type: string
+                      description: 'Config is engine-specific: base URL, namespace,
+                        event source...'
+                      type: object
+                    displayName:
+                      type: string
+                    type:
+                      enum:
+                      - ao
+                      - tekton
+                      - gitlab-ci
+                      - argocd
+                      - gitops-promoter
+                      - events
+                      - fixture
+                      type: string
+                  required:
+                  - type
+                  type: object
+                description: Engines are the tools that run the steps, by the name
+                  steps refer to.
+                type: object
+              flows:
+                additionalProperties:
+                  description: Binding says which engine runs (or holds the gate of)
+                    a step, and what in that engine.
+                  properties:
+                    engine:
+                      description: Engine names an engine declared in the Workflow
+                        (spec.engines).
+                      type: string
+                    ref:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Ref identifies the thing in that engine; its keys depend on the engine type
+                        (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                      type: object
+                  required:
+                  - engine
+                  type: object
+                description: 'Flows are the conductor''s entry points (AO: start,
+                  merged, deploy workflows).'
+                type: object
               runSteps:
                 items:
                   description: StepDef is a step the UI draws and the orchestrator
@@ -106,17 +178,26 @@ spec:
                   properties:
                     agent:
                       type: string
-                    ao:
-                      properties:
-                        jobTemplate:
-                          type: string
-                        node:
-                          type: string
-                        workflow:
-                          type: string
-                      type: object
                     auto:
                       type: string
+                    gate:
+                      description: Binding says which engine runs (or holds the gate
+                        of) a step, and what in that engine.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
                     name:
                       type: string
                     produces:
@@ -125,6 +206,24 @@ spec:
                       items:
                         type: string
                       type: array
+                    run:
+                      description: Run is what executes the step; Gate the approval
+                        or check that holds it.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
                     skipWhen:
                       type: string
                   required:
@@ -160,7 +259,8 @@ spec:
                 type: array
             required:
             - appSteps
-            - orchestrator
+            - conductor
+            - engines
             - runSteps
             type: object
           status:

@@ -13,7 +13,7 @@ func TestObjects(t *testing.T) {
 apiVersion: eagleeye.io/v1alpha1
 kind: Gate
 metadata: {name: g}
-spec: {node: await_build}
+spec: {engine: ao, ref: {node: await_build}, kind: check}
 status: {state: Waiting}
 ---
 apiVersion: eagleeye.io/v1alpha1
@@ -27,7 +27,7 @@ spec: {change: c}
 	if len(objs) != 2 {
 		t.Fatalf("got %d objects", len(objs))
 	}
-	if g := objs[0].(*v1alpha1.Gate); g.Status.State != v1alpha1.Waiting || g.Spec.Node != "await_build" {
+	if g := objs[0].(*v1alpha1.Gate); g.Status.State != v1alpha1.Waiting || g.Spec.Ref["node"] != "await_build" || g.Spec.Engine != "ao" {
 		t.Errorf("gate = %+v", g)
 	}
 }

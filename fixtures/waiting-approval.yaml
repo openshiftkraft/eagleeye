@@ -283,9 +283,13 @@ spec:
   workflow: lw-sdlc-opencode
 status:
   state: Waiting
-  aoExecutions:
-  - workflow: start
+  executions:
+  - engine: ao
+    flow: start
     id: 3f1c2a9e-5b7d-4e21-9a0c-903c611e04be
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-903c611e04be
+    state: Running
+    startedAt: "2026-10-29T09:00:00Z"
   trigger:
     kind: fixedArtifact
     source: nexus
@@ -312,7 +316,7 @@ status:
     - kind: nexusComponent
       url: "https://nexus.apps.cluster-k7m2p.example.com/#browse/browse:redhat-packages-remediated:com%2Ffasterxml%2Fwoodstox%2Fwoodstox-core%2F6.0.3.rhlw-00001"
       label: Nexus
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
       label: Start job
   - step: Ticket
@@ -330,7 +334,7 @@ status:
     - kind: sbom
       url: https://tpa.apps.cluster-k7m2p.example.com/sboms?labels=sdlc-demo-k7m2p
       label: SBOMs
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1203/output
       label: Query TPA job
   - step: Classify
@@ -339,15 +343,15 @@ status:
       kind: platform
       who: Automation Orchestrator
     links:
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1204/output
       label: Classify job
   startedAt: "2026-10-29T09:00:00Z"
   links:
-  - kind: aoExecution
+  - kind: execution
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-903c611e04be
     label: AO run
-  - kind: aoJob
+  - kind: job
     url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
     label: Start job
   identifiers:
@@ -823,7 +827,11 @@ metadata:
     eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
     eagleeye.io/app: lw-demo-help-app
 spec:
-  node: await_gitlab_merge
+  engine: ao
+  ref:
+    workflow: start
+    node: await_gitlab_merge
+  kind: approval
 status:
   state: Waiting
   decidedBy: ""
@@ -831,10 +839,10 @@ status:
   notes: ""
   startedAt: "2026-10-29T09:24:00Z"
   links:
-  - kind: aoApproval
+  - kind: approval
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/approvals/a71e01
     label: Approval
-  - kind: aoExecution
+  - kind: execution
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-903c611e04be
     label: AO run
   - kind: mr

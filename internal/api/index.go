@@ -23,6 +23,7 @@ func load(ctx context.Context, c client.Reader, ns string) (*index, error) {
 		"AppRun": &v1alpha1.AppRunList{}, "WorkItem": &v1alpha1.WorkItemList{}, "AgentRun": &v1alpha1.AgentRunList{},
 		"Change": &v1alpha1.ChangeList{}, "Check": &v1alpha1.CheckList{}, "Gate": &v1alpha1.GateList{},
 		"Build": &v1alpha1.BuildList{}, "Deployment": &v1alpha1.DeploymentList{}, "SBOM": &v1alpha1.SBOMList{},
+		"Workflow": &v1alpha1.WorkflowList{},
 	}
 	for kind, l := range lists {
 		if err := c.List(ctx, l, client.InNamespace(ns)); err != nil {
@@ -85,6 +86,10 @@ func items(l client.ObjectList) []client.Object {
 			add(&l.Items[i])
 		}
 	case *v1alpha1.SBOMList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.WorkflowList:
 		for i := range l.Items {
 			add(&l.Items[i])
 		}
@@ -159,3 +164,37 @@ func timeKey(t *metav1.Time) string {
 }
 
 func newestFirst(a, b *metav1.Time) int { return -strings.Compare(timeKey(a), timeKey(b)) }
+
+// engineName is how the UI names an engine of the run's workflow: its displayName, else its name.
+func (ix *index) engineName(ns, run, engine string) string {
+	if r, ok := get[*v1alpha1.Run](ix, ns, "Run/"+run); ok {
+		if wf, ok := get[*v1alpha1.Workflow](ix, ns, "Workflow/"+r.Spec.Workflow); ok {
+			if e, ok := wf.Spec.Engines[engine]; ok && e.DisplayName != "" {
+				return e.DisplayName
+			}
+		}
+	}
+	return engine
+}
+
+// conductor returns the engine conducting the run, and its UI name.
+func (ix *index) conductor(ns, run string) (engine, name string) {
+	r, ok := get[*v1alpha1.Run](ix, ns, "Run/"+run)
+	if !ok {
+		return "", "the conductor"
+	}
+	if wf, ok := get[*v1alpha1.Workflow](ix, ns, "Workflow/"+r.Spec.Workflow); ok {
+		return wf.Spec.Conductor, ix.engineName(ns, run, wf.Spec.Conductor)
+	}
+	return "", "the conductor"
+}
+
+// gateKey names a gate the way its engine does (AO node, GitLab job, Promoter key...).
+func gateKey(g *v1alpha1.Gate) string {
+	for _, k := range []string{"node", "job", "key", "approvalTask", "application"} {
+		if v := g.Spec.Ref[k]; v != "" {
+			return v
+		}
+	}
+	return g.Name
+}

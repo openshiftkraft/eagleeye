@@ -496,13 +496,31 @@ spec:
   workflow: lw-sdlc-opencode
 status:
   state: Succeeded
-  aoExecutions:
-  - workflow: start
+  executions:
+  - engine: ao
+    flow: start
     id: 3f1c2a9e-5b7d-4e21-9a0c-71f56a17c5af
-  - workflow: merged
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-71f56a17c5af
+    state: Succeeded
+    startedAt: "2026-10-29T09:00:00Z"
+  - engine: ao
+    flow: merged
     id: 8a2d4c61-0e9f-4b3a-b7d5-37ea6d8ad606
-  - workflow: deploy
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/8a2d4c61-0e9f-4b3a-b7d5-37ea6d8ad606
+    state: Succeeded
+    startedAt: "2026-10-29T09:52:00Z"
+  - engine: ao
+    flow: deploy
     id: c5e7f0b2-61a4-4d8e-8f13-ae6237c3a25d
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/c5e7f0b2-61a4-4d8e-8f13-ae6237c3a25d
+    state: Succeeded
+    startedAt: "2026-10-29T10:16:00Z"
+  - engine: pac
+    step: Build
+    id: lw-demo-help-app-on-push-m4xv8
+    url: https://console-openshift-console.apps.cluster-k7m2p.example.com/k8s/ns/lw-demo-help-app-ci/tekton.dev~v1~PipelineRun/lw-demo-help-app-on-push-m4xv8
+    state: Succeeded
+    startedAt: "2026-10-29T09:53:00Z"
   trigger:
     kind: fixedArtifact
     source: nexus
@@ -529,7 +547,7 @@ status:
     - kind: nexusComponent
       url: "https://nexus.apps.cluster-k7m2p.example.com/#browse/browse:redhat-packages-remediated:com%2Ffasterxml%2Fwoodstox%2Fwoodstox-core%2F6.0.3.rhlw-00001"
       label: Nexus
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
       label: Start job
   - step: Ticket
@@ -547,7 +565,7 @@ status:
     - kind: sbom
       url: https://tpa.apps.cluster-k7m2p.example.com/sboms?labels=sdlc-demo-k7m2p
       label: SBOMs
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1203/output
       label: Query TPA job
   - step: Classify
@@ -556,16 +574,16 @@ status:
       kind: platform
       who: Automation Orchestrator
     links:
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1204/output
       label: Classify job
   startedAt: "2026-10-29T09:00:00Z"
   finishedAt: "2026-10-29T10:24:00Z"
   links:
-  - kind: aoExecution
+  - kind: execution
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-71f56a17c5af
     label: AO run
-  - kind: aoJob
+  - kind: job
     url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
     label: Start job
   identifiers:
@@ -1120,7 +1138,11 @@ metadata:
     eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
     eagleeye.io/app: lw-demo-help-app
 spec:
-  node: await_gitlab_merge
+  engine: ao
+  ref:
+    workflow: start
+    node: await_gitlab_merge
+  kind: approval
 status:
   state: Succeeded
   decidedBy: eda
@@ -1129,10 +1151,10 @@ status:
   startedAt: "2026-10-29T09:24:00Z"
   finishedAt: "2026-10-29T09:52:00Z"
   links:
-  - kind: aoApproval
+  - kind: approval
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/approvals/a71e01
     label: Approval
-  - kind: aoExecution
+  - kind: execution
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-71f56a17c5af
     label: AO run
   identifiers:
@@ -1150,7 +1172,11 @@ metadata:
     eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
     eagleeye.io/app: lw-demo-help-app
 spec:
-  node: await_build
+  engine: ao
+  ref:
+    workflow: merged
+    node: await_build
+  kind: check
 status:
   state: Succeeded
   decidedBy: eda
@@ -1159,10 +1185,10 @@ status:
   startedAt: "2026-10-29T09:53:00Z"
   finishedAt: "2026-10-29T10:15:00Z"
   links:
-  - kind: aoApproval
+  - kind: approval
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/approvals/a71e02
     label: Approval
-  - kind: aoExecution
+  - kind: execution
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/8a2d4c61-0e9f-4b3a-b7d5-37ea6d8ad606
     label: AO run
   identifiers:
@@ -1210,7 +1236,11 @@ metadata:
     eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
     eagleeye.io/app: lw-demo-help-app
 spec:
-  node: await_deploy
+  engine: ao
+  ref:
+    workflow: deploy
+    node: await_deploy
+  kind: health
 status:
   state: Succeeded
   decidedBy: eda
@@ -1219,10 +1249,10 @@ status:
   startedAt: "2026-10-29T10:16:00Z"
   finishedAt: "2026-10-29T10:22:00Z"
   links:
-  - kind: aoApproval
+  - kind: approval
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/approvals/a71e03
     label: Approval
-  - kind: aoExecution
+  - kind: execution
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/c5e7f0b2-61a4-4d8e-8f13-ae6237c3a25d
     label: AO run
   - kind: argoApp

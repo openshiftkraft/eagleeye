@@ -14,6 +14,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/fixtures"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/fixture"
 	"github.com/openshiftkraft/eagleeye/internal/decode"
+	"github.com/openshiftkraft/eagleeye/internal/workflow"
 )
 
 // cluster loads variants, each into namespace eagleeye-fixture-<variant>, as the operator does.
@@ -26,6 +27,13 @@ func cluster(t *testing.T, variants ...string) client.Client {
 			t.Fatal(err)
 		}
 		objs, _ := f.Observe(context.Background())
+		for _, file := range fixtures.Workflows { // the operator applies every workflow next to the variant
+			wf, err := workflow.Load(fixtures.FS, file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			objs = append(objs, wf)
+		}
 		for _, o := range objs {
 			o.SetNamespace("eagleeye-fixture-" + v)
 		}

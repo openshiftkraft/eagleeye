@@ -19,8 +19,11 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.node
-      name: Node
+    - jsonPath: .spec.engine
+      name: Engine
+      type: string
+    - jsonPath: .spec.kind
+      name: Kind
       type: string
     - jsonPath: .status.state
       name: State
@@ -51,11 +54,32 @@ spec:
             type: object
           spec:
             properties:
-              node:
-                description: Node is the AO approval_node_id, e.g. await_gitlab_merge.
+              engine:
+                description: Engine names an engine declared in the Workflow (spec.engines).
                 type: string
+              kind:
+                description: Kind is what the gate is, in the UI's words.
+                enum:
+                - approval
+                - check
+                - health
+                - identity
+                - policy
+                - window
+                type: string
+              promotion:
+                description: Promotion names the Promotion this gate holds, for promotion
+                  gates.
+                type: string
+              ref:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Ref identifies the thing in that engine; its keys depend on the engine type
+                  (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                type: object
             required:
-            - node
+            - engine
             type: object
           status:
             properties:

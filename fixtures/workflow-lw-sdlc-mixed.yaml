@@ -1,0 +1,43 @@
+# lw-sdlc-opencode with engines mixed: AO still conducts, but
+# - Verify is a Tekton PipelineRun verify-mr that AO launches and waits for,
+# - the merge approval is a GitLab manual job on the MR pipeline,
+# - Close is reported by ServiceNow itself, through EagleEye's event intake (no adapter needed).
+apiVersion: eagleeye.io/v1alpha1
+kind: Workflow
+metadata:
+  name: lw-sdlc-mixed
+spec:
+  engines:
+    ao: {type: ao, displayName: Automation Orchestrator}
+    tekton: {type: tekton, displayName: Tekton}
+    gitlab: {type: gitlab-ci, displayName: GitLab CI}
+    pac: {type: tekton, displayName: Pipelines as Code}
+    argocd: {type: argocd, displayName: Argo CD}
+    servicenow: {type: events, displayName: ServiceNow, config: {source: servicenow}}
+  conductor: ao
+  correlation: [guid, gitlab_path]
+  flows:
+    start: {engine: ao, ref: {workflow: start}}
+  runSteps:
+    - {name: Trigger, produces: [Run.trigger], run: {engine: ao, ref: {workflow: start}}}
+    - {name: Ticket, produces: [WorkItem], run: {engine: ao, ref: {workflow: start}}}
+    - {name: Impact, produces: [Run.impact], run: {engine: ao, ref: {workflow: start, jobTemplate: Query TPA}}}
+    - {name: Classify, produces: [App.policy], run: {engine: ao, ref: {workflow: start}}}
+  appSteps:
+    - {name: Ticket, produces: [WorkItem], run: {engine: ao, ref: {workflow: start}}}
+    - {name: Fix, produces: [AgentRun], agent: impact-analyzer, run: {engine: ao, ref: {workflow: start}}}
+    - name: Verify
+      produces: [Check]
+      run: {engine: tekton, ref: {pipeline: verify-mr}}
+      skipWhen: AppRun.impact.outcome == already_current
+    - name: Approval
+      produces: [Gate]
+      gate: {engine: gitlab, ref: {job: merge-approval}}
+      auto: App.policy.approval == auto_approve
+    - {name: Merge, produces: [Change.merge], run: {engine: ao, ref: {workflow: start}}}
+    - {name: Build, produces: [Build], run: {engine: pac, ref: {pipeline: build-push-to-main}}}
+    - {name: Deploy, produces: [Deployment], run: {engine: argocd, ref: {application: "{{app}}-{{guid}}"}}}
+    - {name: Close, produces: [WorkItem], run: {engine: servicenow, ref: {type: io.eagleeye.step.finished, step: Close}}}
+  skipApp:
+    - {when: App.policy.remediationOwner == renovate, reason: renovate}
+    - {when: "!App.policy.valid", state: Failed, reason: App.policy.error}

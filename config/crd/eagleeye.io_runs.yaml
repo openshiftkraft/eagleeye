@@ -63,25 +63,49 @@ spec:
             properties:
               advisory:
                 type: string
-              aoExecutions:
+              appRuns:
                 items:
+                  type: string
+                type: array
+              executions:
+                description: Executions are the engine runs behind this run, in every
+                  engine.
+                items:
+                  description: 'Execution is one run in an engine: an AO execution,
+                    a PipelineRun, a GitLab pipeline...'
                   properties:
+                    engine:
+                      type: string
+                    flow:
+                      type: string
                     id:
                       type: string
-                    workflow:
+                    startedAt:
+                      format: date-time
+                      type: string
+                    state:
+                      description: State is the one UI vocabulary every adapter maps
+                        its tool's states to (metamodel §3).
+                      enum:
+                      - Pending
+                      - Running
+                      - Waiting
+                      - Succeeded
+                      - Failed
+                      - Skipped
+                      type: string
+                    step:
+                      type: string
+                    url:
                       type: string
                   required:
+                  - engine
                   - id
-                  - workflow
                   type: object
                 type: array
                 x-kubernetes-list-map-keys:
                 - id
                 x-kubernetes-list-type: map
-              appRuns:
-                items:
-                  type: string
-                type: array
               finishedAt:
                 format: date-time
                 type: string

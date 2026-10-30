@@ -47,6 +47,26 @@ type Status struct {
 	Source      *Source           `json:"source,omitempty"`
 }
 
+// Binding says which engine runs (or holds the gate of) a step, and what in that engine.
+type Binding struct {
+	// Engine names an engine declared in the Workflow (spec.engines).
+	Engine string `json:"engine"`
+	// Ref identifies the thing in that engine; its keys depend on the engine type
+	// (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+	Ref map[string]string `json:"ref,omitempty"`
+}
+
+// Execution is one run in an engine: an AO execution, a PipelineRun, a GitLab pipeline...
+type Execution struct {
+	Engine    string       `json:"engine"`
+	Flow      string       `json:"flow,omitempty"`
+	Step      string       `json:"step,omitempty"`
+	ID        string       `json:"id"`
+	URL       string       `json:"url,omitempty"`
+	State     State        `json:"state,omitempty"`
+	StartedAt *metav1.Time `json:"startedAt,omitempty"`
+}
+
 // Actor is who did something: a person, an agent (on its own or for a person), or the platform.
 type Actor struct {
 	// +kubebuilder:validation:Enum=person;agent;platform

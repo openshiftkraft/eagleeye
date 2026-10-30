@@ -134,6 +134,8 @@ spec:
                       - name
                       - ref
                       type: object
+                    promotion:
+                      type: string
                     revision:
                       type: string
                     run:

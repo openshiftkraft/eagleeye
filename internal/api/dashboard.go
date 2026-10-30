@@ -57,12 +57,13 @@ func envNamespace(d *v1alpha1.Deployment) string {
 	return d.Namespace
 }
 
-func actorOf(a v1alpha1.Actor, session string) dActor {
+// actorOf maps an actor to the views' badge; an agent acts for the flow's conductor.
+func actorOf(a v1alpha1.Actor, session, conductor string) dActor {
 	switch a.Kind {
 	case "person":
 		return dActor{Kind: "user", Who: a.Who}
 	case "agent":
-		return dActor{Kind: "agent", Who: "Automation Orchestrator", Client: a.Who, Session: session}
+		return dActor{Kind: "agent", Who: conductor, Client: a.Who, Session: session}
 	}
 	return dActor{Kind: "platform", Who: a.Who}
 }
@@ -392,13 +393,15 @@ var serverName = map[string]string{"gitlab": "GitLab MCP", "oc": "OpenShift (oc)
 func (ix *index) agentActivity(ns, app string) []dAgentCall {
 	out := []dAgentCall{}
 	for _, a := range all[*v1alpha1.AgentRun](ix, "AgentRun") {
-		if a.Namespace != ns || ix.agentApp(a) != app {
+		agentApp, run := ix.agentApp(a)
+		if a.Namespace != ns || agentApp != app {
 			continue
 		}
+		_, conductor := ix.conductor(ns, run)
 		session := a.Status.Identifiers["sessionId"]
 		for i, c := range a.Status.Calls {
 			call := dAgentCall{
-				At: tsv(c.At), User: "Automation Orchestrator", Client: "OpenCode " + a.Spec.Agent, Session: short(session, 12),
+				At: tsv(c.At), User: conductor, Client: "OpenCode " + a.Spec.Agent, Session: short(session, 12),
 				Allowed: c.Outcome != "refused", Status: 200, Tool: c.Tool, Server: serverName[c.Server],
 				DurationMs: c.DurationMs, RequestID: fmt.Sprintf("%s-%d", session, i+1), Outcome: "ok",
 				Arguments: map[string]string{"target": c.Target},
@@ -422,7 +425,8 @@ func (ix *index) agentActivity(ns, app string) []dAgentCall {
 	return out
 }
 
-func (ix *index) agentApp(a *v1alpha1.AgentRun) string {
+// agentApp returns the app and the run an agent run worked for.
+func (ix *index) agentApp(a *v1alpha1.AgentRun) (app, run string) {
 	ref := "AgentRun/" + a.Name
 	for _, ar := range all[*v1alpha1.AppRun](ix, "AppRun") {
 		if ar.Namespace != a.Namespace {
@@ -430,11 +434,11 @@ func (ix *index) agentApp(a *v1alpha1.AgentRun) string {
 		}
 		for _, st := range ar.Status.Steps {
 			if st.Ref == ref {
-				return ar.Spec.App
+				return ar.Spec.App, ar.Spec.Run
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func DashboardApp(ctx context.Context, c client.Reader, key string) (*dAppView, error) {
@@ -705,13 +709,14 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		if ag, ok := get[*v1alpha1.AgentRun](ix, a.Namespace, stepRef(ar, "Fix")); ok {
 			session = short(ag.Status.Identifiers["sessionId"], 12)
 		}
-		agent := dActor{Kind: "agent", Who: "Automation Orchestrator", Client: "impact-analyzer", Session: session}
+		_, conductor := ix.conductor(a.Namespace, ar.Spec.Run)
+		agent := dActor{Kind: "agent", Who: conductor, Client: "impact-analyzer", Session: session}
 		if wi := ix.ticketOfChange(a.Namespace, ch.Name); wi != nil {
 			c.Issues = append(c.Issues, dChainIssue{
 				dIssue: dIssue{IID: wi.Status.Number, Title: wi.Status.Title, URL: linkOf(wi.Status.Links, "incident"),
 					State: strings.ToLower(wi.Status.TicketState)},
-				Author: "Automation Orchestrator", CreatedAt: ts(wi.Status.StartedAt),
-				Actor: dActor{Kind: "platform", Who: "Automation Orchestrator"},
+				Author: conductor, CreatedAt: ts(wi.Status.StartedAt),
+				Actor: dActor{Kind: "platform", Who: conductor},
 			})
 		}
 		mrURL := linkOf(ch.Status.Links, "mr")
@@ -738,7 +743,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			}
 		}
 		if mc := ch.Status.MergeCommit; mc != nil {
-			c.Main = dMain{dCommit: commitOf(*mc), Actor: actorOf(mc.Actor, "")}
+			c.Main = dMain{dCommit: commitOf(*mc), Actor: actorOf(mc.Actor, "", conductor)}
 			if ch.Status.Merge != nil {
 				c.Main.MergedBy = ch.Status.Merge.Actor
 			}
@@ -768,15 +773,23 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 	for _, d := range ix.deploymentsOf(a.Namespace, a.Name) {
 		env := d.Spec.Environment
 		reached := slices.Contains(r.Envs, env)
-		p := dPromotion{Env: env, State: "not-started", Gates: []dGate{}, Actor: dActor{Kind: "platform", Who: "Automation Orchestrator"}}
+		who := "the platform"
 		if r.appRun != nil {
-			if g, ok := get[*v1alpha1.Gate](ix, a.Namespace, "Gate/"+a.Name+"-await-deploy"); ok {
+			_, who = ix.conductor(a.Namespace, r.appRun.Spec.Run)
+		}
+		p := dPromotion{Env: env, State: "not-started", Gates: []dGate{}, Actor: dActor{Kind: "platform", Who: who}}
+		if r.appRun != nil {
+			// the run's health gates hold the deployment (AO await_deploy, Argo CD health...)
+			for _, g := range all[*v1alpha1.Gate](ix, "Gate") {
+				if g.Namespace != a.Namespace || g.Spec.Kind != "health" || g.Spec.Promotion != "" {
+					continue
+				}
 				phase := map[v1alpha1.State]string{v1alpha1.Succeeded: "success", v1alpha1.Failed: "failure"}[g.Status.State]
 				if phase == "" {
 					phase = "pending"
 				}
-				p.Gates = append(p.Gates, dGate{Key: g.Spec.Node, Phase: phase, Description: g.Status.Notes,
-					URL: linkOf(g.Status.Links, "aoApproval")})
+				p.Gates = append(p.Gates, dGate{Key: gateKey(g), Phase: phase, Description: g.Status.Notes,
+					URL: firstURL(g.Status.Links)})
 			}
 		}
 		if reached {
@@ -1228,8 +1241,11 @@ func (ix *index) campaign(r *v1alpha1.Run) dCampaign {
 			}
 			t.MergeRequest = mr
 		}
-		if u := linkOf(r.Status.Links, "aoExecution"); u != "" {
-			t.PipelineRun = map[string]any{"name": "AO run", "status": string(r.Status.State), "url": u}
+		engine, conductor := ix.conductor(r.Namespace, r.Name)
+		for _, e := range r.Status.Executions {
+			if e.Engine == engine && t.PipelineRun == nil {
+				t.PipelineRun = map[string]any{"name": conductor + " run", "status": string(e.State), "url": e.URL}
+			}
 		}
 		if b, ok := get[*v1alpha1.Build](ix, r.Namespace, stepRef(ar, "Build")); ok {
 			u := linkOf(b.Status.Links, "pipelineRun")
@@ -1315,7 +1331,7 @@ func dashboardRoutes(mux *http.ServeMux, readerFor ReaderFor) {
 	})
 	// Starting or advancing a remediation goes to the orchestrator (AO): not connected yet.
 	notYet := func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "starting a remediation goes through Automation Orchestrator, not connected yet", http.StatusNotImplemented)
+		http.Error(w, "starting a remediation goes to the flow's conductor engine, not connected yet", http.StatusNotImplemented)
 	}
 	mux.HandleFunc("POST /api/dashboard/cve/campaigns", notYet)
 	mux.HandleFunc("POST /api/dashboard/cve/campaigns/{name}/advance", notYet)

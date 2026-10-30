@@ -497,9 +497,13 @@ spec:
 status:
   state: Succeeded
   reason: already_current
-  aoExecutions:
-  - workflow: start
+  executions:
+  - engine: ao
+    flow: start
     id: 3f1c2a9e-5b7d-4e21-9a0c-fadeb3013f46
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-fadeb3013f46
+    state: Succeeded
+    startedAt: "2026-10-29T09:00:00Z"
   trigger:
     kind: fixedArtifact
     source: nexus
@@ -526,7 +530,7 @@ status:
     - kind: nexusComponent
       url: "https://nexus.apps.cluster-k7m2p.example.com/#browse/browse:redhat-packages-remediated:com%2Ffasterxml%2Fwoodstox%2Fwoodstox-core%2F6.0.3.rhlw-00001"
       label: Nexus
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
       label: Start job
   - step: Ticket
@@ -544,7 +548,7 @@ status:
     - kind: sbom
       url: https://tpa.apps.cluster-k7m2p.example.com/sboms?labels=sdlc-demo-k7m2p
       label: SBOMs
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1203/output
       label: Query TPA job
   - step: Classify
@@ -553,16 +557,16 @@ status:
       kind: platform
       who: Automation Orchestrator
     links:
-    - kind: aoJob
+    - kind: job
       url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1204/output
       label: Classify job
   startedAt: "2026-10-29T09:00:00Z"
   finishedAt: "2026-10-29T09:12:00Z"
   links:
-  - kind: aoExecution
+  - kind: execution
     url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-fadeb3013f46
     label: AO run
-  - kind: aoJob
+  - kind: job
     url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
     label: Start job
   identifiers:

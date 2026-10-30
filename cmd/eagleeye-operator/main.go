@@ -44,9 +44,13 @@ func main() {
 }
 
 func run(ctx context.Context, variant, ns string, interval time.Duration, once, printOnly bool) error {
-	wf, err := workflow.Load(fixtures.FS, fixtures.Workflow)
-	if err != nil {
-		return err
+	var wfs []client.Object
+	for _, file := range fixtures.Workflows {
+		wf, err := workflow.Load(fixtures.FS, file)
+		if err != nil {
+			return err
+		}
+		wfs = append(wfs, wf)
 	}
 	src, err := fixture.New(fixtures.FS, variant)
 	if err != nil {
@@ -59,7 +63,9 @@ func run(ctx context.Context, variant, ns string, interval time.Duration, once, 
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Workflow/%s\n", wf.Name)
+		for _, wf := range wfs {
+			fmt.Printf("Workflow/%s\n", wf.GetName())
+		}
 		for _, o := range objs {
 			fmt.Printf("%s/%s\t%s\n", o.GetObjectKind().GroupVersionKind().Kind, o.GetName(), state(o))
 		}
@@ -75,8 +81,11 @@ func run(ctx context.Context, variant, ns string, interval time.Duration, once, 
 		return err
 	}
 	for {
-		wf := wf.DeepCopy()
-		if err := apply(ctx, c, "workflow", ns, []client.Object{wf}); err != nil {
+		copies := make([]client.Object, len(wfs))
+		for i, wf := range wfs {
+			copies[i] = wf.DeepCopyObject().(client.Object)
+		}
+		if err := apply(ctx, c, "workflow", ns, copies); err != nil {
 			slog.Error("apply workflow", "err", err)
 		}
 		for _, s := range sources {

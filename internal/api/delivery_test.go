@@ -56,12 +56,12 @@ func TestDashboardRenders(t *testing.T) {
 	if a.ID != "CVE-2022-40152" || a.Severity != "MODERATE" || len(a.Packages[0].Backports) != 1 || a.Packages[0].Backports[0].Line != "6.0" {
 		t.Errorf("advisory = %+v", a)
 	}
-	// full-manual, full-auto, already-current run the fix; waiting, renovate, policy-failure still run
-	// 6.0.3; no-impact's image has no woodstox
-	if a.SummaryCounts.Fixed != 3 || a.SummaryCounts.Vulnerable != 3 {
+	// full-manual, full-auto, already-current, mixed-engines run the fix; waiting, renovate,
+	// policy-failure still run 6.0.3; no-impact's image has no woodstox
+	if a.SummaryCounts.Fixed != 4 || a.SummaryCounts.Vulnerable != 3 {
 		t.Errorf("counts = %+v", a.SummaryCounts)
 	}
-	if len(cve.Campaigns) != 6 {
+	if len(cve.Campaigns) != 7 {
 		t.Errorf("campaigns = %d, want one per run with an app", len(cve.Campaigns))
 	}
 	for _, r := range a.Impact {
@@ -114,5 +114,38 @@ func TestDashboardWaiting(t *testing.T) {
 	cc := ch.Chain
 	if cc.Status.Label != "waiting-for-person" || cc.Steps[0].Action == nil || cc.Steps[0].Action.URL == "" {
 		t.Errorf("chain = status %+v steps %+v", cc.Status, cc.Steps)
+	}
+}
+
+// TestMixedEngines: the views name each engine of the mixed workflow, not AO everywhere.
+func TestMixedEngines(t *testing.T) {
+	ctx := context.Background()
+	c := cluster(t, "mixed-engines")
+	nsm := ns("mixed-engines")
+	ix, err := load(ctx, c, nsm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if engine, name := ix.conductor(nsm, adv); engine != "ao" || name != "Automation Orchestrator" {
+		t.Errorf("conductor = %s %q", engine, name)
+	}
+	v, err := GetRun(ctx, c, nsm, adv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ar := v.AppRuns[0]
+	if s := step(t, ar.Steps, "Verify"); len(s.Items) != 3 || len(s.Links) == 0 {
+		t.Errorf("Verify (Tekton) = %+v", s)
+	}
+	if s := step(t, ar.Steps, "Approval"); s.By != "user1" || !strings.Contains(s.Links[0].URL, "/-/jobs/") {
+		t.Errorf("Approval (GitLab manual job) = %+v", s)
+	}
+	cve, err := DashboardCVE(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := cve.Campaigns[0].Status["targets"].([]dTarget)[0].PipelineRun
+	if pr["name"] != "Automation Orchestrator run" {
+		t.Errorf("campaign run = %v", pr)
 	}
 }
