@@ -7,9 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+
+	"github.com/go-logr/logr"
 	"net/http"
 	"os"
 	"path/filepath"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"strings"
 	"time"
 
@@ -24,6 +27,7 @@ import (
 )
 
 func main() {
+	ctrllog.SetLogger(logr.FromSlogHandler(slog.Default().Handler()))
 	addr := flag.String("addr", ":8443", "listen address")
 	tlsDir := flag.String("tls-dir", "", "directory with tls.crt and tls.key (serving certificate); plain HTTP when empty")
 	kubeconfig := flag.String("kubeconfig", "", "development: read as this kubeconfig's user instead of the caller")

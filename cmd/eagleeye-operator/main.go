@@ -7,8 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+
+	"github.com/go-logr/logr"
 	"os"
 	"os/signal"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +33,7 @@ import (
 )
 
 func main() {
+	ctrllog.SetLogger(logr.FromSlogHandler(slog.Default().Handler()))
 	variant := flag.String("variant", "full-manual", "fixture variant to serve")
 	namespace := flag.String("namespace", "", "namespace to apply into (default eagleeye-fixture-<variant>)")
 	interval := flag.Duration("interval", 30*time.Second, "time between observations")
