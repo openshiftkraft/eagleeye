@@ -18,3 +18,6 @@ build:
 
 install-crds:
 	kubectl apply --server-side -f config/crd
+
+dev:
+	./hack/dev.sh
