@@ -1,0 +1,37 @@
+# Workflow definition of sshaaf/lw-sdlc-opencode.
+# AO node ids marked TBD come from their canvas export in phase 4.
+apiVersion: eagleeye.io/v1alpha1
+kind: Workflow
+metadata:
+  name: lw-sdlc-opencode
+spec:
+  orchestrator: ao
+  correlation: [guid, gitlab_path]
+  aoWorkflows:
+    start: {webhook: start}
+    merged: {webhook: merged}
+    deploy: {webhook: deploy}
+  runSteps:
+    - {name: Trigger, produces: Run.trigger}
+    - {name: Ticket, produces: WorkItem, ao: {workflow: start, node: TBD}}
+    - {name: Impact, produces: Run.impact, ao: {workflow: start, node: TBD, jobTemplate: Query TPA}}
+    - {name: Classify, produces: App.policy, ao: {workflow: start, node: TBD}}
+  appSteps:
+    - {name: Ticket, produces: WorkItem, ao: {workflow: start, node: TBD}}
+    - {name: Fix, produces: AgentRun, agent: impact-analyzer, ao: {workflow: start, node: TBD}}
+    - name: Verify
+      produces: [AgentRun, Check]
+      agent: mr-verifier
+      ao: {workflow: start, node: TBD}
+      skipWhen: AppRun.impact.outcome == already_current
+    - name: Approval
+      produces: Gate
+      ao: {workflow: start, node: await_gitlab_merge}
+      auto: App.policy.approval == auto_approve
+    - {name: Merge, produces: Change.merge}
+    - {name: Build, produces: Build, ao: {workflow: merged, node: await_build}}
+    - {name: Deploy, produces: Deployment, ao: {workflow: deploy, node: await_deploy}}
+    - {name: Close, produces: WorkItem, ao: {workflow: deploy, node: TBD}}
+  skipApp:
+    - {when: App.policy.remediationOwner == renovate, reason: renovate}
+    - {when: "!App.policy.valid", state: Failed, reason: App.policy.error}

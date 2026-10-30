@@ -1,0 +1,177 @@
+# Fixture variant: No app uses the artifact.
+# Generated; EagleEye objects as the fixture adapter serves them (status filled).
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Advisory
+metadata:
+  name: woodstox-core-6.0.3.rhlw-00001
+spec: {}
+status:
+  state: Succeeded
+  package: pkg:maven/com.fasterxml.woodstox/woodstox-core
+  fixedVersion: 6.0.3.rhlw-00001
+  vulnerableVersion: ""
+  cve: ""
+  severity: medium
+  startedAt: "2026-10-29T09:00:00Z"
+  finishedAt: "2026-10-29T09:00:00Z"
+  links:
+  - kind: nexusComponent
+    url: "https://nexus.apps.cluster-k7m2p.example.com/#browse/browse:redhat-packages-remediated:com%2Ffasterxml%2Fwoodstox%2Fwoodstox-core%2F6.0.3.rhlw-00001"
+    label: Nexus
+  identifiers: {}
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: App
+metadata:
+  name: lw-demo-help-app
+  labels:
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  gitlabPath: lightwell/lw-demo-help-app
+status:
+  state: Succeeded
+  policy:
+    remediationOwner: ao
+    approval: needs_approval
+    valid: true
+    error: ""
+  links:
+  - kind: project
+    url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app
+    label: GitLab
+  - kind: file
+    url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/blob/main/.lightwell/policy.json
+    label: Policy
+  identifiers:
+    projectId: 42
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Run
+metadata:
+  name: woodstox-core-6.0.3.rhlw-00001
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+spec:
+  workflow: lw-sdlc-opencode
+status:
+  state: Skipped
+  reason: no_impact
+  trigger:
+    kind: fixedArtifact
+    source: nexus
+    receivedAt: "2026-10-29T09:00:00Z"
+  advisory: woodstox-core-6.0.3.rhlw-00001
+  impact:
+    sbomLabel: sdlc-demo-k7m2p
+    affected: 0
+    classified:
+      ao: 0
+      renovate: 0
+      policyFailures: 0
+  appRuns: []
+  ticket: inc0010001
+  steps:
+  - step: Trigger
+    state: Succeeded
+    ref: Advisory/woodstox-core-6.0.3.rhlw-00001
+    links:
+    - kind: nexusComponent
+      url: "https://nexus.apps.cluster-k7m2p.example.com/#browse/browse:redhat-packages-remediated:com%2Ffasterxml%2Fwoodstox%2Fwoodstox-core%2F6.0.3.rhlw-00001"
+      label: Nexus
+    - kind: aoJob
+      url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
+      label: Start job
+  - step: Ticket
+    state: Succeeded
+    ref: WorkItem/inc0010001
+  - step: Impact
+    state: Succeeded
+    reason: no_impact
+    links:
+    - kind: sbom
+      url: https://tpa.apps.cluster-k7m2p.example.com/sboms?labels=sdlc-demo-k7m2p
+      label: SBOMs
+    - kind: aoJob
+      url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1203/output
+      label: Query TPA job
+  - step: Classify
+    state: Skipped
+  startedAt: "2026-10-29T09:00:00Z"
+  finishedAt: "2026-10-29T09:12:00Z"
+  links:
+  - kind: aoExecution
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-60e4e836f12e
+    label: AO run
+  - kind: aoJob
+    url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
+    label: Start job
+  identifiers:
+    guid: k7m2p
+    aoExecutions:
+    - workflow: start
+      id: 3f1c2a9e-5b7d-4e21-9a0c-60e4e836f12e
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: WorkItem
+metadata:
+  name: inc0010001
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+spec:
+  provider: servicenow
+status:
+  state: Succeeded
+  number: INC0010001
+  role: parent
+  title: "[CVE-] Lightwell remediation — woodstox-core → 6.0.3.rhlw-00001"
+  ticketState: Resolved
+  comments: 4
+  startedAt: "2026-10-29T09:01:00Z"
+  finishedAt: "2026-10-29T09:12:00Z"
+  links:
+  - kind: incident
+    url: https://snow-mock.apps.cluster-k7m2p.example.com/incidents/INC0010001
+    label: INC0010001
+  identifiers: {}
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Deployment
+metadata:
+  name: lw-demo-help-app-default
+  labels:
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  app: lw-demo-help-app
+  environment: default
+status:
+  state: Succeeded
+  sync: Synced
+  health: Healthy
+  links:
+  - kind: argoApp
+    url: https://openshift-gitops-server-openshift-gitops.apps.cluster-k7m2p.example.com/applications/openshift-gitops/lw-demo-help-app-k7m2p
+    label: Argo CD
+  - kind: route
+    url: https://lw-demo-help-app-k7m2p.apps.cluster-k7m2p.example.com
+    label: App
+  - kind: consoleProject
+    url: https://console-openshift-console.apps.cluster-k7m2p.example.com/k8s/cluster/projects/lw-demo-help-app-k7m2p
+    label: Project
+  identifiers:
+    revision: 4b9e1d2
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"

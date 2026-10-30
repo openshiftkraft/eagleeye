@@ -1,0 +1,573 @@
+# Fixture variant: Full run, merged automatically by policy.
+# Generated; EagleEye objects as the fixture adapter serves them (status filled).
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Advisory
+metadata:
+  name: woodstox-core-6.0.3.rhlw-00001
+spec: {}
+status:
+  state: Succeeded
+  package: pkg:maven/com.fasterxml.woodstox/woodstox-core
+  fixedVersion: 6.0.3.rhlw-00001
+  vulnerableVersion: ""
+  cve: ""
+  severity: medium
+  startedAt: "2026-10-29T09:00:00Z"
+  finishedAt: "2026-10-29T09:00:00Z"
+  links:
+  - kind: nexusComponent
+    url: "https://nexus.apps.cluster-k7m2p.example.com/#browse/browse:redhat-packages-remediated:com%2Ffasterxml%2Fwoodstox%2Fwoodstox-core%2F6.0.3.rhlw-00001"
+    label: Nexus
+  identifiers: {}
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: App
+metadata:
+  name: lw-demo-help-app
+  labels:
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  gitlabPath: lightwell/lw-demo-help-app
+status:
+  state: Succeeded
+  policy:
+    remediationOwner: ao
+    approval: auto_approve
+    valid: true
+    error: ""
+  links:
+  - kind: project
+    url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app
+    label: GitLab
+  - kind: file
+    url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/blob/main/.lightwell/policy.json
+    label: Policy
+  identifiers:
+    projectId: 42
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Run
+metadata:
+  name: woodstox-core-6.0.3.rhlw-00001
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+spec:
+  workflow: lw-sdlc-opencode
+status:
+  state: Succeeded
+  trigger:
+    kind: fixedArtifact
+    source: nexus
+    receivedAt: "2026-10-29T09:00:00Z"
+  advisory: woodstox-core-6.0.3.rhlw-00001
+  impact:
+    sbomLabel: sdlc-demo-k7m2p
+    affected: 1
+    classified:
+      ao: 1
+      renovate: 0
+      policyFailures: 0
+  appRuns:
+  - lw-demo-help-app
+  ticket: inc0010001
+  steps:
+  - step: Trigger
+    state: Succeeded
+    ref: Advisory/woodstox-core-6.0.3.rhlw-00001
+    links:
+    - kind: nexusComponent
+      url: "https://nexus.apps.cluster-k7m2p.example.com/#browse/browse:redhat-packages-remediated:com%2Ffasterxml%2Fwoodstox%2Fwoodstox-core%2F6.0.3.rhlw-00001"
+      label: Nexus
+    - kind: aoJob
+      url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
+      label: Start job
+  - step: Ticket
+    state: Succeeded
+    ref: WorkItem/inc0010001
+  - step: Impact
+    state: Succeeded
+    links:
+    - kind: sbom
+      url: https://tpa.apps.cluster-k7m2p.example.com/sboms?labels=sdlc-demo-k7m2p
+      label: SBOMs
+    - kind: aoJob
+      url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1203/output
+      label: Query TPA job
+  - step: Classify
+    state: Succeeded
+    links:
+    - kind: aoJob
+      url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1204/output
+      label: Classify job
+  startedAt: "2026-10-29T09:00:00Z"
+  finishedAt: "2026-10-29T10:02:00Z"
+  links:
+  - kind: aoExecution
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-5766c32e6517
+    label: AO run
+  - kind: aoJob
+    url: https://aap.apps.cluster-k7m2p.example.com/execution/jobs/playbook/1201/output
+    label: Start job
+  identifiers:
+    guid: k7m2p
+    aoExecutions:
+    - workflow: start
+      id: 3f1c2a9e-5b7d-4e21-9a0c-5766c32e6517
+    - workflow: merged
+      id: 8a2d4c61-0e9f-4b3a-b7d5-be638ff45ac4
+    - workflow: deploy
+      id: c5e7f0b2-61a4-4d8e-8f13-9322fd2d5d65
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: WorkItem
+metadata:
+  name: inc0010001
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+spec:
+  provider: servicenow
+status:
+  state: Succeeded
+  number: INC0010001
+  role: parent
+  title: "[CVE-] Lightwell remediation — woodstox-core → 6.0.3.rhlw-00001"
+  ticketState: Resolved
+  comments: 9
+  startedAt: "2026-10-29T09:01:00Z"
+  finishedAt: "2026-10-29T10:02:00Z"
+  links:
+  - kind: incident
+    url: https://snow-mock.apps.cluster-k7m2p.example.com/incidents/INC0010001
+    label: INC0010001
+  identifiers: {}
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Deployment
+metadata:
+  name: lw-demo-help-app-default
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  app: lw-demo-help-app
+  environment: default
+status:
+  state: Succeeded
+  sync: Synced
+  health: Healthy
+  startedAt: "2026-10-29T09:54:00Z"
+  finishedAt: "2026-10-29T10:00:00Z"
+  links:
+  - kind: argoApp
+    url: https://openshift-gitops-server-openshift-gitops.apps.cluster-k7m2p.example.com/applications/openshift-gitops/lw-demo-help-app-k7m2p
+    label: Argo CD
+  - kind: route
+    url: https://lw-demo-help-app-k7m2p.apps.cluster-k7m2p.example.com
+    label: App
+  - kind: consoleProject
+    url: https://console-openshift-console.apps.cluster-k7m2p.example.com/k8s/cluster/projects/lw-demo-help-app-k7m2p
+    label: Project
+  identifiers:
+    revision: 9c41f7a
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: AppRun
+metadata:
+  name: lw-demo-help-app
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  run: woodstox-core-6.0.3.rhlw-00001
+  app: lw-demo-help-app
+status:
+  state: Succeeded
+  impact:
+    matchedPurls:
+    - pkg:maven/com.fasterxml.woodstox/woodstox-core@6.0.3
+    outcome: pending_mr
+  policy:
+    remediationOwner: ao
+    approval: auto_approve
+  steps:
+  - step: Ticket
+    state: Succeeded
+    ref: WorkItem/inc0010002
+  - step: Fix
+    state: Succeeded
+    ref: AgentRun/lw-demo-help-app-impact-analyzer
+  - step: Verify
+    state: Succeeded
+    ref: AgentRun/lw-demo-help-app-mr-verifier
+  - step: Approval
+    state: Succeeded
+    reason: auto_approve
+    ref: Gate/lw-demo-help-app-await-gitlab-merge
+  - step: Merge
+    state: Succeeded
+    ref: Change/lw-demo-help-app-mr-1
+  - step: Build
+    state: Succeeded
+    ref: Build/lw-demo-help-app-push-9c41f7a
+  - step: Deploy
+    state: Succeeded
+    ref: Deployment/lw-demo-help-app-default
+  - step: Close
+    state: Succeeded
+    ref: WorkItem/inc0010002
+  ticket: inc0010002
+  change: lw-demo-help-app-mr-1
+  startedAt: "2026-10-29T09:03:00Z"
+  finishedAt: "2026-10-29T10:02:00Z"
+  links:
+  - kind: incident
+    url: https://snow-mock.apps.cluster-k7m2p.example.com/incidents/INC0010002
+    label: INC0010002
+  - kind: file
+    url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/blob/main/.lightwell/policy.json
+    label: Policy
+  identifiers: {}
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: WorkItem
+metadata:
+  name: inc0010002
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  provider: servicenow
+status:
+  state: Succeeded
+  number: INC0010002
+  role: child
+  parent: inc0010001
+  title: "[CVE-] lw-demo-help-app (auto_approve) — pkg:maven/com.fasterxml.woodstox/woodstox-core → 6.0.3.rhlw-00001"
+  ticketState: Resolved
+  comments: 8
+  startedAt: "2026-10-29T09:04:00Z"
+  finishedAt: "2026-10-29T10:02:00Z"
+  links:
+  - kind: incident
+    url: https://snow-mock.apps.cluster-k7m2p.example.com/incidents/INC0010002
+    label: INC0010002
+  identifiers: {}
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: AgentRun
+metadata:
+  name: lw-demo-help-app-impact-analyzer
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  runtime: opencode
+  agent: impact-analyzer
+  skill: dependency-impact-remediation
+status:
+  state: Succeeded
+  outcome: pending_mr
+  summary: Bumped com.fasterxml.woodstox:woodstox-core to 6.0.3.rhlw-00001 in pom.xml; no deprecated API use found. Opened MR !1.
+  startedAt: "2026-10-29T09:05:00Z"
+  finishedAt: "2026-10-29T09:11:00Z"
+  links:
+  - kind: session
+    url: https://opencode.apps.cluster-k7m2p.example.com/session/ses_7Qx2Lw1hd9aKpR
+    label: OpenCode session
+  - kind: mr
+    url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/merge_requests/1
+    label: MR !1
+  identifiers:
+    sessionId: ses_7Qx2Lw1hd9aKpR
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: AgentRun
+metadata:
+  name: lw-demo-help-app-mr-verifier
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  runtime: opencode
+  agent: mr-verifier
+  skill: mr-verify-ephemeral
+status:
+  state: Succeeded
+  outcome: verified
+  summary: mvn clean verify passed (42 tests); ephemeral app up, smoke 3/3.
+  startedAt: "2026-10-29T09:12:00Z"
+  finishedAt: "2026-10-29T09:24:00Z"
+  links:
+  - kind: session
+    url: https://opencode.apps.cluster-k7m2p.example.com/session/ses_9Fv4Tn6cw2bMzE
+    label: OpenCode session
+  - kind: mrNote
+    url: "https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/merge_requests/1#note_311"
+    label: MR note
+  identifiers:
+    sessionId: ses_9Fv4Tn6cw2bMzE
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Check
+metadata:
+  name: lw-demo-help-app-verify
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  change: lw-demo-help-app-mr-1
+  kind: verify
+  agentRun: lw-demo-help-app-mr-verifier
+status:
+  state: Succeeded
+  summary: mvn clean verify passed, 42 tests
+  startedAt: "2026-10-29T09:13:00Z"
+  finishedAt: "2026-10-29T09:19:00Z"
+  links:
+  - kind: job
+    url: https://console-openshift-console.apps.cluster-k7m2p.example.com/k8s/ns/sdlc-sandboxes-k7m2p/jobs/verify-mr-x8q2d
+    label: Verify job
+  identifiers: {}
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Check
+metadata:
+  name: lw-demo-help-app-ephemeral-smoke
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  change: lw-demo-help-app-mr-1
+  kind: ephemeralSmoke
+  agentRun: lw-demo-help-app-mr-verifier
+status:
+  state: Succeeded
+  summary: Smoke tests 3/3 on the ephemeral app
+  startedAt: "2026-10-29T09:19:00Z"
+  finishedAt: "2026-10-29T09:24:00Z"
+  links:
+  - kind: route
+    url: https://ephemeral-app-pr-test-mr-k7m2p-1.apps.cluster-k7m2p.example.com
+    label: Ephemeral app
+  - kind: consoleProject
+    url: https://console-openshift-console.apps.cluster-k7m2p.example.com/k8s/cluster/projects/pr-test-mr-k7m2p-1
+    label: Project
+  identifiers: {}
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Check
+metadata:
+  name: lw-demo-help-app-pr-pipeline
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  change: lw-demo-help-app-mr-1
+  kind: prPipeline
+status:
+  state: Succeeded
+  summary: build-pull-request succeeded
+  startedAt: "2026-10-29T09:11:00Z"
+  finishedAt: "2026-10-29T09:18:00Z"
+  links:
+  - kind: pipelineRun
+    url: https://console-openshift-console.apps.cluster-k7m2p.example.com/k8s/ns/lw-demo-help-app-ci/tekton.dev~v1~PipelineRun/lw-demo-help-app-on-pull-request-7k2qd
+    label: Pipeline run
+  identifiers:
+    commitSha: e3a91c07b5d24f6a8c1e9b03d7f25a6c4b8e1f90
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Change
+metadata:
+  name: lw-demo-help-app-mr-1
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  provider: gitlab
+status:
+  state: Succeeded
+  title: "chore(deps): update com.fasterxml.woodstox:woodstox-core to 6.0.3.rhlw-00001"
+  sourceBranch: update-artifact-6.0.3.rhlw-00001
+  targetBranch: main
+  mrState: merged
+  handoff:
+    artifact_id: com.fasterxml.woodstox:woodstox-core
+    new_version: 6.0.3.rhlw-00001
+    source_branch: update-artifact-6.0.3.rhlw-00001
+    target_branch: main
+    project_id: 42
+    merge_request_iid: 1
+  handoffValid: true
+  merge:
+    by: automation
+    actor: AO (merge-gitlab-mr)
+    at: "2026-10-29T09:30:00Z"
+  startedAt: "2026-10-29T09:11:00Z"
+  finishedAt: "2026-10-29T09:30:00Z"
+  links:
+  - kind: mr
+    url: https://gitlab.apps.cluster-k7m2p.example.com/lightwell/lw-demo-help-app/-/merge_requests/1
+    label: MR !1
+  identifiers:
+    iid: 1
+    headSha: e3a91c07b5d24f6a8c1e9b03d7f25a6c4b8e1f90
+    mergeCommitSha: 9c41f7a2d8e05b6c3a17f4e9d02b8c5a6e1f3d70
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Gate
+metadata:
+  name: lw-demo-help-app-await-gitlab-merge
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  node: await_gitlab_merge
+status:
+  state: Succeeded
+  decidedBy: policy
+  decider: ""
+  notes: "auto_approve: merged after build-pull-request succeeded"
+  startedAt: "2026-10-29T09:24:00Z"
+  finishedAt: "2026-10-29T09:30:00Z"
+  links:
+  - kind: aoApproval
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/approvals/a71e01
+    label: Approval
+  - kind: aoExecution
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/3f1c2a9e-5b7d-4e21-9a0c-5766c32e6517
+    label: AO run
+  identifiers:
+    approvalId: a71e01
+    executionId: 3f1c2a9e-5b7d-4e21-9a0c-5766c32e6517
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Gate
+metadata:
+  name: lw-demo-help-app-await-build
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  node: await_build
+status:
+  state: Succeeded
+  decidedBy: eda
+  decider: ""
+  notes: build Succeeded (poll-build-status)
+  startedAt: "2026-10-29T09:31:00Z"
+  finishedAt: "2026-10-29T09:53:00Z"
+  links:
+  - kind: aoApproval
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/approvals/a71e02
+    label: Approval
+  - kind: aoExecution
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/8a2d4c61-0e9f-4b3a-b7d5-be638ff45ac4
+    label: AO run
+  identifiers:
+    approvalId: a71e02
+    executionId: 8a2d4c61-0e9f-4b3a-b7d5-be638ff45ac4
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Build
+metadata:
+  name: lw-demo-help-app-push-9c41f7a
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  change: lw-demo-help-app-mr-1
+status:
+  state: Succeeded
+  buildState: Succeeded
+  startedAt: "2026-10-29T09:31:00Z"
+  finishedAt: "2026-10-29T09:52:00Z"
+  links:
+  - kind: pipelineRun
+    url: https://console-openshift-console.apps.cluster-k7m2p.example.com/k8s/ns/lw-demo-help-app-ci/tekton.dev~v1~PipelineRun/lw-demo-help-app-on-push-m4xv8
+    label: Pipeline run
+  identifiers:
+    commitSha: 9c41f7a2d8e05b6c3a17f4e9d02b8c5a6e1f3d70
+    statusName: Pipelines as Code CI / build-push-to-main
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
+---
+apiVersion: eagleeye.io/v1alpha1
+kind: Gate
+metadata:
+  name: lw-demo-help-app-await-deploy
+  labels:
+    eagleeye.io/run: woodstox-core-6.0.3.rhlw-00001
+    eagleeye.io/app: lw-demo-help-app
+spec:
+  node: await_deploy
+status:
+  state: Succeeded
+  decidedBy: eda
+  decider: ""
+  notes: "argo_healthy: Synced / Healthy"
+  startedAt: "2026-10-29T09:54:00Z"
+  finishedAt: "2026-10-29T10:00:00Z"
+  links:
+  - kind: aoApproval
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/approvals/a71e03
+    label: Approval
+  - kind: aoExecution
+    url: https://aap.apps.cluster-k7m2p.example.com/automation-orchestrator/executions/c5e7f0b2-61a4-4d8e-8f13-9322fd2d5d65
+    label: AO run
+  - kind: argoApp
+    url: https://openshift-gitops-server-openshift-gitops.apps.cluster-k7m2p.example.com/applications/openshift-gitops/lw-demo-help-app-k7m2p
+    label: Argo CD
+  identifiers:
+    approvalId: a71e03
+    executionId: c5e7f0b2-61a4-4d8e-8f13-9322fd2d5d65
+  source:
+    adapter: fixture
+    observedAt: "2026-10-29T11:00:00Z"
