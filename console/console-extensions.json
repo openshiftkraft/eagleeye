@@ -85,17 +85,6 @@
     }
   },
   {
-    "type": "console.navigation/href",
-    "properties": {
-      "id": "eagleeye-workflows",
-      "perspective": "admin",
-      "section": "eagleeye",
-      "name": "%plugin__eagleeye-console~Workflows%",
-      "href": "/eagleeye/workflows",
-      "insertAfter": "eagleeye-tickets"
-    }
-  },
-  {
     "type": "console.page/route",
     "properties": {
       "exact": true,
@@ -225,18 +214,6 @@
       ],
       "component": {
         "$codeRef": "TicketsPage.TicketsPage"
-      }
-    }
-  },
-  {
-    "type": "console.page/route",
-    "properties": {
-      "exact": true,
-      "path": [
-        "/eagleeye/workflows"
-      ],
-      "component": {
-        "$codeRef": "WorkflowDesignerPage.WorkflowDesignerPage"
       }
     }
   }

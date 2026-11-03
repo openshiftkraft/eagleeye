@@ -113,8 +113,8 @@ spec:
                 x-kubernetes-list-type: map
               conductor:
                 description: |-
-                  Before the graph (still read by the adapters until they move to steps): a conductor, its
-                  flows, and two fixed step lists.
+                  A conductor, its flows, and two fixed step lists (until flows come from the conductor's
+                  own definitions).
                 type: string
               correlation:
                 items:
@@ -151,39 +151,6 @@ spec:
                 description: Engines are the tools that run the steps, by the name
                   steps refer to.
                 type: object
-              environments:
-                description: |-
-                  Environments are where releases are deployed; steps repeat over them with
-                  forEach: environments.
-                items:
-                  description: EnvironmentDef is an environment and the engine that
-                    reports what runs there.
-                  properties:
-                    deploy:
-                      description: |-
-                        Deploy is the engine that deploys and reports it (argocd application...). Refs may use
-                        {{app}}, {{env}} and {{guid}}.
-                      properties:
-                        engine:
-                          description: Engine names an engine declared in the Workflow
-                            (spec.engines).
-                          type: string
-                        ref:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Ref identifies the thing in that engine; its keys depend on the engine type
-                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
-                          type: object
-                      required:
-                      - engine
-                      type: object
-                    name:
-                      type: string
-                  required:
-                  - name
-                  type: object
-                type: array
               flows:
                 additionalProperties:
                   description: Binding says which engine runs (or holds the gate of)
@@ -206,24 +173,6 @@ spec:
                 description: 'Flows are the conductor''s entry points (AO: start,
                   merged, deploy workflows).'
                 type: object
-              inputs:
-                description: Inputs are the values a run carries.
-                items:
-                  description: InputDef is a value a run carries, given when it starts
-                    (or set by its first step).
-                  properties:
-                    default:
-                      type: string
-                    name:
-                      type: string
-                    required:
-                      type: boolean
-                    title:
-                      type: string
-                  required:
-                  - name
-                  type: object
-                type: array
               runSteps:
                 items:
                   description: StepDef is a step the UI draws and the orchestrator
@@ -310,165 +259,6 @@ spec:
                   - when
                   type: object
                 type: array
-              start:
-                description: 'Start is the id of the first step (default: the first
-                  one).'
-                type: string
-              steps:
-                description: Steps are the workflow's graph (flow.go).
-                items:
-                  description: FlowStep is one step of the workflow graph.
-                  properties:
-                    description:
-                      type: string
-                    forEach:
-                      description: |-
-                        ForEach repeats the step for each element of a list (CEL), e.g. "environments"; the element
-                        is "item" in the step's expressions.
-                      type: string
-                    gate:
-                      description: Gate holds the step until it passes.
-                      properties:
-                        engine:
-                          description: Engine names an engine declared in the Workflow
-                            (spec.engines).
-                          type: string
-                        kind:
-                          enum:
-                          - approval
-                          - check
-                          - health
-                          - policy
-                          - window
-                          type: string
-                        ref:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Ref identifies the thing in that engine; its keys depend on the engine type
-                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
-                          type: object
-                        when:
-                          description: 'When the gate applies (CEL); default: always.'
-                          type: string
-                      required:
-                      - engine
-                      - kind
-                      type: object
-                    id:
-                      description: 'ID is the step''s key: transitions (next.to) and
-                        expressions (steps.<id>) use it.'
-                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
-                      type: string
-                    name:
-                      description: 'Name is what the views show: an action (Approval,
-                        Merge, Build).'
-                      type: string
-                    next:
-                      description: |-
-                        Next are the transitions out of the step, tried in order; one without when is the default.
-                        A step without next ends the flow.
-                      items:
-                        description: Transition moves the flow to another step.
-                        properties:
-                          label:
-                            description: Label is what the designer shows on the arrow.
-                            type: string
-                          to:
-                            type: string
-                          when:
-                            description: 'When the transition is taken (CEL); empty:
-                              the default.'
-                            type: string
-                        required:
-                        - to
-                        type: object
-                      type: array
-                    observe:
-                      description: |-
-                        Observe is the tool object the step's state and record are read from (default: the
-                        execution Run started).
-                      properties:
-                        engine:
-                          type: string
-                        match:
-                          description: Match selects the run's object (CEL over obj,
-                            run, item).
-                          type: string
-                        object:
-                          description: Object is a kind of object the engine's adapter
-                            reads (GET /api/engine-types lists them).
-                          type: string
-                      required:
-                      - engine
-                      - object
-                      type: object
-                    phase:
-                      description: Phase groups steps in the views (e.g. plan, code,
-                        review, build, release).
-                      type: string
-                    record:
-                      description: Record is what the step leaves in the run's trace.
-                      properties:
-                        actor:
-                          type: string
-                        fields:
-                          additionalProperties:
-                            type: string
-                          description: Fields are kept on the record (CEL values by
-                            name).
-                          type: object
-                        role:
-                          description: |-
-                            Role tells the views what the record is (ticket, commit, change, check, review, merge,
-                            build, sbom, deployment, release...).
-                          type: string
-                        title:
-                          description: Title, URL and Actor are CEL.
-                          type: string
-                        url:
-                          type: string
-                      type: object
-                    run:
-                      description: 'Run is what implements the step: a Tekton pipeline,
-                        an AAP job template, an AO node...'
-                      properties:
-                        engine:
-                          description: Engine names an engine declared in the Workflow
-                            (spec.engines).
-                          type: string
-                        ref:
-                          additionalProperties:
-                            type: string
-                          description: |-
-                            Ref identifies the thing in that engine; its keys depend on the engine type
-                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
-                          type: object
-                      required:
-                      - engine
-                      type: object
-                    state:
-                      description: State maps the observed object to the step's state.
-                      properties:
-                        done:
-                          type: string
-                        failed:
-                          type: string
-                        running:
-                          type: string
-                        skipped:
-                          type: string
-                        waiting:
-                          type: string
-                      type: object
-                  required:
-                  - id
-                  - name
-                  type: object
-                type: array
-                x-kubernetes-list-map-keys:
-                - id
-                x-kubernetes-list-type: map
               title:
                 description: Title and Description are what the designer and the views
                   show.

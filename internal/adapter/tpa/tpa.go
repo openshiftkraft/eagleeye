@@ -32,7 +32,7 @@ type Adapter struct {
 	Resolve      func(context.Context) (*correlate.Resolver, error)
 }
 
-var _ adapter.Engine = (*Adapter)(nil)
+var _ adapter.Source = (*Adapter)(nil)
 
 func (a *Adapter) Name() string { return "eagleeye-" + a.Engine }
 
@@ -174,12 +174,4 @@ func (a *Adapter) object(app correlate.AppRef, s sbom, pkgs []pkg, total int32) 
 	o.Status.Links = []v1alpha1.Link{{Kind: "sbom", URL: strings.TrimRight(a.BaseURL, "/") + "/sboms/" + url.PathEscape(s.ID), Label: "TPA"}}
 	o.Status.Identifiers = map[string]string{"tpaId": s.ID, "revision": s.Labels["revision"]}
 	return o
-}
-
-func (a *Adapter) DecideGate(_ context.Context, g *v1alpha1.Gate, _ adapter.Decision) error {
-	return fmt.Errorf("gate %s: TPA holds no gates: %w", g.Name, adapter.ErrNotSupported)
-}
-
-func (a *Adapter) Start(context.Context, v1alpha1.Binding, map[string]string) (v1alpha1.Execution, error) {
-	return v1alpha1.Execution{}, fmt.Errorf("tpa %s: start: %w", a.Engine, adapter.ErrNotSupported)
 }

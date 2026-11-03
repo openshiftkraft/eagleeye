@@ -34,7 +34,7 @@ type Adapter struct {
 	Resolve func(context.Context) (*correlate.Resolver, error)
 }
 
-var _ adapter.Engine = (*Adapter)(nil)
+var _ adapter.Source = (*Adapter)(nil)
 
 // Approval is an AO approval node instance (GET /api/v1/approvals).
 type Approval struct {
@@ -181,39 +181,4 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		}
 	}
 	return out, nil
-}
-
-// DecideGate approves or rejects the AO approval behind the gate.
-func (a *Adapter) DecideGate(ctx context.Context, g *v1alpha1.Gate, d adapter.Decision) error {
-	id := g.Status.Identifiers["approvalId"]
-	if id == "" {
-		return fmt.Errorf("gate %s has no AO approval id: %w", g.Name, adapter.ErrNotFound)
-	}
-	if g.Status.State != v1alpha1.Waiting {
-		return fmt.Errorf("gate %s is %s: %w", g.Name, g.Status.State, adapter.ErrNotWaiting)
-	}
-	status := "rejected"
-	if d.Approve {
-		status = "approved"
-	}
-	notes := strings.TrimSpace(fmt.Sprintf("EagleEye: %s by %s. %s", status, d.By, d.Notes))
-	return a.call(ctx, http.MethodPatch, "/api/v1/approvals/"+url.PathEscape(id),
-		map[string]string{"status": status, "decision_notes": notes}, nil)
-}
-
-// Start posts params to the EDA webhook of the binding's workflow (start, merged, deploy).
-func (a *Adapter) Start(ctx context.Context, b v1alpha1.Binding, params map[string]string) (v1alpha1.Execution, error) {
-	flow := b.Ref["workflow"]
-	path := a.Webhooks[flow]
-	if path == "" {
-		return v1alpha1.Execution{}, fmt.Errorf("ao %s: no webhook for workflow %q", a.Engine, flow)
-	}
-	var out struct {
-		ExecutionID string `json:"execution_id"`
-	}
-	if err := a.call(ctx, http.MethodPost, "/api/v1/webhooks/eda/"+path, params, &out); err != nil {
-		return v1alpha1.Execution{}, err
-	}
-	return v1alpha1.Execution{Engine: a.Engine, Flow: flow, ID: out.ExecutionID,
-		URL: a.url("/executions/" + out.ExecutionID), State: v1alpha1.Running}, nil
 }

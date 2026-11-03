@@ -5,7 +5,6 @@ package tekton
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -41,7 +40,7 @@ type Adapter struct {
 	Resolve    func(context.Context) (*correlate.Resolver, error)
 }
 
-var _ adapter.Engine = (*Adapter)(nil)
+var _ adapter.Source = (*Adapter)(nil)
 
 func (a *Adapter) Name() string { return "eagleeye-" + a.Engine }
 
@@ -293,75 +292,4 @@ func (a *Adapter) gate(t correlate.Target, at *unstructured.Unstructured) *v1alp
 		}
 	}
 	return g
-}
-
-// DecideGate sets the person's input on the ApprovalTask (approve or reject).
-func (a *Adapter) DecideGate(ctx context.Context, g *v1alpha1.Gate, d adapter.Decision) error {
-	ns, name := g.Status.Identifiers["namespace"], g.Status.Identifiers["approvalTask"]
-	if name == "" {
-		return fmt.Errorf("gate %s has no approval task: %w", g.Name, adapter.ErrNotFound)
-	}
-	if g.Status.State != v1alpha1.Waiting {
-		return fmt.Errorf("gate %s is %s: %w", g.Name, g.Status.State, adapter.ErrNotWaiting)
-	}
-	at, err := kube.Get(ctx, a.C, ApprovalTask, ns, name)
-	if err != nil {
-		return err
-	}
-	input := "reject"
-	if d.Approve {
-		input = "approve"
-	}
-	approvers := kube.Slice(at.Object, "spec", "approvers")
-	i := slices.IndexFunc(approvers, func(x any) bool { m, _ := x.(map[string]any); return kube.Str(m, "name") == d.By })
-	if i < 0 {
-		approvers = append(approvers, map[string]any{"name": d.By, "type": "User", "input": input})
-	} else {
-		approvers[i].(map[string]any)["input"] = input
-	}
-	if err := unstructured.SetNestedSlice(at.Object, approvers, "spec", "approvers"); err != nil {
-		return err
-	}
-	return a.C.Update(ctx, at)
-}
-
-// Start creates a PipelineRun of the binding's pipeline; params become pipeline params, and the
-// EagleEye run key and app become labels so the run can be followed.
-func (a *Adapter) Start(ctx context.Context, b v1alpha1.Binding, params map[string]string) (v1alpha1.Execution, error) {
-	pipeline := b.Ref["pipeline"]
-	ns := b.Ref["namespace"]
-	if ns == "" && len(a.Namespaces) > 0 {
-		ns = a.Namespaces[0]
-	}
-	if pipeline == "" || ns == "" {
-		return v1alpha1.Execution{}, fmt.Errorf("tekton %s: binding needs a pipeline and a namespace", a.Engine)
-	}
-	pr := &unstructured.Unstructured{}
-	pr.SetGroupVersionKind(PipelineRun)
-	pr.SetNamespace(ns)
-	pr.SetGenerateName(pipeline + "-")
-	labels := map[string]string{}
-	var ps []any
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		switch k {
-		case LabelRun:
-			labels[LabelRun] = RunLabel(params[k])
-		case LabelApp:
-			labels[LabelApp] = params[k]
-		default:
-			ps = append(ps, map[string]any{"name": k, "value": params[k]})
-		}
-	}
-	pr.SetLabels(labels)
-	pr.Object["spec"] = map[string]any{"pipelineRef": map[string]any{"name": pipeline}, "params": ps}
-	if err := a.C.Create(ctx, pr); err != nil {
-		return v1alpha1.Execution{}, err
-	}
-	return v1alpha1.Execution{Engine: a.Engine, Flow: pipeline, ID: pr.GetName(),
-		URL: a.url(ns, "tekton.dev~v1~PipelineRun", pr.GetName()), State: v1alpha1.Pending}, nil
 }

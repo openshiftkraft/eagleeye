@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -34,7 +33,7 @@ type Adapter struct {
 	Resolve    func(context.Context) (*correlate.Resolver, error)
 }
 
-var _ adapter.Engine = (*Adapter)(nil)
+var _ adapter.Source = (*Adapter)(nil)
 
 func (a *Adapter) Name() string { return "eagleeye-" + a.Engine }
 
@@ -237,31 +236,4 @@ func (a *Adapter) events(ctx context.Context, ns, name string) ([]v1alpha1.Event
 		out = out[:20]
 	}
 	return out, nil
-}
-
-// DecideGate: Argo CD health is observed, not decided.
-func (a *Adapter) DecideGate(_ context.Context, g *v1alpha1.Gate, _ adapter.Decision) error {
-	return fmt.Errorf("gate %s: Argo CD health is not decided by a person: %w", g.Name, adapter.ErrNotSupported)
-}
-
-// Start syncs the Application, to params["revision"] when given.
-func (a *Adapter) Start(ctx context.Context, b v1alpha1.Binding, params map[string]string) (v1alpha1.Execution, error) {
-	name, ns := b.Ref["application"], a.appNamespace(b)
-	app, err := kube.Get(ctx, a.C, Application, ns, name)
-	if err != nil {
-		return v1alpha1.Execution{}, err
-	}
-	sync := map[string]any{}
-	if rev := params["revision"]; rev != "" {
-		sync["revision"] = rev
-	}
-	if err := unstructured.SetNestedField(app.Object, map[string]any{
-		"initiatedBy": map[string]any{"username": "eagleeye"}, "sync": sync}, "operation"); err != nil {
-		return v1alpha1.Execution{}, err
-	}
-	if err := a.C.Update(ctx, app); err != nil {
-		return v1alpha1.Execution{}, err
-	}
-	return v1alpha1.Execution{Engine: a.Engine, ID: name, State: v1alpha1.Running,
-		URL: fmt.Sprintf("%s/applications/%s/%s", strings.TrimRight(a.ArgoURL, "/"), ns, name)}, nil
 }

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -40,7 +39,7 @@ type Adapter struct {
 	Resolve  func(context.Context) (*correlate.Resolver, error)
 }
 
-var _ adapter.Engine = (*Adapter)(nil)
+var _ adapter.Source = (*Adapter)(nil)
 
 type Pipeline struct {
 	ID        int64     `json:"id"`
@@ -228,55 +227,6 @@ func (a *Adapter) gate(t correlate.Target, p string, pl Pipeline, j Job) *v1alph
 		g.Status.DecidedBy, g.Status.Decider = "person", j.User.Username
 	}
 	return g
-}
-
-// DecideGate plays the manual job (approve) or cancels its pipeline (reject).
-func (a *Adapter) DecideGate(ctx context.Context, g *v1alpha1.Gate, d adapter.Decision) error {
-	p, job, pl := g.Status.Identifiers["project"], g.Status.Identifiers["jobId"], g.Status.Identifiers["pipelineId"]
-	if p == "" || job == "" {
-		return fmt.Errorf("gate %s has no GitLab job: %w", g.Name, adapter.ErrNotFound)
-	}
-	if g.Status.State != v1alpha1.Waiting {
-		return fmt.Errorf("gate %s is %s: %w", g.Name, g.Status.State, adapter.ErrNotWaiting)
-	}
-	if d.Approve {
-		return a.call(ctx, http.MethodPost, project(p)+"/jobs/"+job+"/play", nil, nil)
-	}
-	return a.call(ctx, http.MethodPost, project(p)+"/pipelines/"+pl+"/cancel", nil, nil)
-}
-
-// Start runs a pipeline on the binding's project and ref, with params as variables; the EagleEye
-// run key and app go as EAGLEEYE_RUN and EAGLEEYE_APP.
-func (a *Adapter) Start(ctx context.Context, b v1alpha1.Binding, params map[string]string) (v1alpha1.Execution, error) {
-	p := b.Ref["project"]
-	if p == "" && len(a.Projects) > 0 {
-		p = a.Projects[0]
-	}
-	ref := b.Ref["ref"]
-	if ref == "" {
-		ref = "main"
-	}
-	keys := make([]string, 0, len(params))
-	for k := range params {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	var vars []map[string]string
-	for _, k := range keys {
-		name := k
-		switch k {
-		case "eagleeye.io/run":
-			name = VarRun
-		case "eagleeye.io/app":
-			name = VarApp
-		}
-		vars = append(vars, map[string]string{"key": name, "value": params[k]})
-	}
-	var pl Pipeline
-	if err := a.call(ctx, http.MethodPost, project(p)+"/pipeline", map[string]any{"ref": ref, "variables": vars}, &pl); err != nil {
-		return v1alpha1.Execution{}, err
-	}
-	return v1alpha1.Execution{Engine: a.Engine, Flow: ref, ID: fmt.Sprint(pl.ID), URL: pl.WebURL, State: State(pl.Status)}, nil
 }
 
 // A release run is named after its merge request: <app>-mr-<iid>.

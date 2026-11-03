@@ -46,8 +46,7 @@
       "ReleaseDashboardPage": "./components/dashboard/ReleaseDashboardPage",
       "CveImpactPage": "./components/dashboard/CveImpactPage",
       "TraceabilityChainPage": "./components/dashboard/TraceabilityChainPage",
-      "SbomPage": "./components/dashboard/SbomPage",
-      "WorkflowDesignerPage": "./components/designer/WorkflowDesignerPage"
+      "SbomPage": "./components/dashboard/SbomPage"
     },
     "dependencies": {
       "@console/pluginAPI": ">=5.0.0-0 || >=4.23.0-0"

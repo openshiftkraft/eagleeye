@@ -54,7 +54,7 @@ func list(s string) []string {
 
 // Build returns the adapter of engine name.
 func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.Client, secrets Secrets, trust Trust,
-	resolve func(context.Context) (*correlate.Resolver, error)) (adapter.Engine, error) {
+	resolve func(context.Context) (*correlate.Resolver, error)) (adapter.Source, error) {
 	// settings not in the workflow (cluster-wide ones like a GitLab URL) come from the engine's Secret
 	cfg := map[string]string{}
 	for k, v := range spec.Config {
@@ -162,7 +162,7 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 
 // Engines builds one adapter per engine the workflows and promotion flows declare (engines with the
 // same name must agree). Engines that cannot be built are reported, not fatal: the others still run.
-func Engines(ctx context.Context, c client.Client, secrets Secrets, trust Trust) (map[string]adapter.Engine, []error) {
+func Engines(ctx context.Context, c client.Client, secrets Secrets, trust Trust) (map[string]adapter.Source, []error) {
 	resolve := func(ctx context.Context) (*correlate.Resolver, error) { return correlate.Load(ctx, c) }
 	specs := map[string]v1alpha1.EngineSpec{}
 	var errs []error
@@ -194,7 +194,7 @@ func Engines(ctx context.Context, c client.Client, secrets Secrets, trust Trust)
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	out := map[string]adapter.Engine{}
+	out := map[string]adapter.Source{}
 	for _, n := range names {
 		e, err := Build(ctx, n, specs[n], c, secrets, trust, resolve)
 		if err != nil {

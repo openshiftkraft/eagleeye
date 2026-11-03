@@ -6,7 +6,6 @@ package promoter
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -32,7 +31,7 @@ type Adapter struct {
 	Resolve   func(context.Context) (*correlate.Resolver, error)
 }
 
-var _ adapter.Engine = (*Adapter)(nil)
+var _ adapter.Source = (*Adapter)(nil)
 
 func (a *Adapter) Name() string { return "eagleeye-" + a.Engine }
 
@@ -175,14 +174,4 @@ func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, rev
 		p.Status.Actor = &v1alpha1.Actor{Kind: "platform", Who: "GitOps Promoter"}
 	}
 	return out
-}
-
-// DecideGate: Promoter gates are commit statuses set by the tools that check them.
-func (a *Adapter) DecideGate(_ context.Context, g *v1alpha1.Gate, _ adapter.Decision) error {
-	return fmt.Errorf("gate %s: set by the tool reporting commit status %q: %w", g.Name, g.Spec.Ref["key"], adapter.ErrNotSupported)
-}
-
-// Start: GitOps Promoter promotes on its own once the gates pass.
-func (a *Adapter) Start(context.Context, v1alpha1.Binding, map[string]string) (v1alpha1.Execution, error) {
-	return v1alpha1.Execution{}, fmt.Errorf("gitops-promoter %s promotes on its own: %w", a.Engine, adapter.ErrNotSupported)
 }

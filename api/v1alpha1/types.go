@@ -25,20 +25,8 @@ type WorkflowSpec struct {
 	Description string `json:"description,omitempty"`
 	// Engines are the tools that run the steps, by the name steps refer to.
 	Engines map[string]EngineSpec `json:"engines"`
-	// Inputs are the values a run carries.
-	Inputs []InputDef `json:"inputs,omitempty"`
-	// Environments are where releases are deployed; steps repeat over them with
-	// forEach: environments.
-	Environments []EnvironmentDef `json:"environments,omitempty"`
-	// Start is the id of the first step (default: the first one).
-	Start string `json:"start,omitempty"`
-	// Steps are the workflow's graph (flow.go).
-	// +listType=map
-	// +listMapKey=id
-	Steps []FlowStep `json:"steps,omitempty"`
-
-	// Before the graph (still read by the adapters until they move to steps): a conductor, its
-	// flows, and two fixed step lists.
+	// A conductor, its flows, and two fixed step lists (until flows come from the conductor's
+	// own definitions).
 	Conductor   string   `json:"conductor,omitempty"`
 	Correlation []string `json:"correlation,omitempty"`
 	// Flows are the conductor's entry points (AO: start, merged, deploy workflows).
