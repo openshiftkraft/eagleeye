@@ -49,9 +49,10 @@ spec:
           spec:
             properties:
               change:
+                description: |-
+                  Change is the change that made the build, when the builder knows it; a build of a pushed commit
+                  joins its change by commit (status.identifiers.commitSha).
                 type: string
-            required:
-            - change
             type: object
           status:
             properties:
@@ -144,8 +145,6 @@ spec:
                 - Skipped
                 type: string
             type: object
-        required:
-        - spec
         type: object
     served: true
     storage: true

@@ -134,7 +134,9 @@ func findCycle(next map[string][]string) string {
 func Order(pf *v1alpha1.PromotionFlow) []string {
 	in := map[string]int{}
 	for _, p := range pf.Spec.Promotions {
-		in[p.To]++
+		if p.From != "" { // a hop from no environment (into the first one) does not order it
+			in[p.To]++
+		}
 	}
 	var out []string
 	done := map[string]bool{}

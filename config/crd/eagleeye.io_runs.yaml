@@ -54,10 +54,55 @@ spec:
             type: object
           spec:
             properties:
-              workflow:
+              actor:
+                description: Actor is who started it.
+                properties:
+                  kind:
+                    enum:
+                    - person
+                    - agent
+                    - platform
+                    type: string
+                  who:
+                    type: string
+                required:
+                - kind
+                type: object
+              app:
                 type: string
-            required:
-            - workflow
+              conductor:
+                description: Conductor is the execution that started it (the first
+                  stage's PipelineRun).
+                properties:
+                  kind:
+                    description: 'Kind of conductor: tekton, ao, aap, gitlab-ci...'
+                    type: string
+                  ref:
+                    description: Ref identifies the execution there (namespace/TaskRun,
+                      an AO execution id...).
+                    type: string
+                  url:
+                    type: string
+                required:
+                - kind
+                - ref
+                type: object
+              flow:
+                description: Flow the run executes.
+                type: string
+              inputs:
+                additionalProperties:
+                  type: string
+                description: Inputs the run started with.
+                type: object
+              parent:
+                description: 'Parent is the run (namespace/name) this one is part
+                  of: a campaign, for an app''s run.'
+                type: string
+              workflow:
+                description: Workflow is the old definition (until the dashboard reads
+                  Flows).
+                type: string
             type: object
           status:
             properties:
@@ -113,6 +158,12 @@ spec:
                 additionalProperties:
                   type: string
                 description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              ids:
+                additionalProperties:
+                  type: string
+                description: 'IDs gathered from the run''s steps: later stages and
+                  outside deliverables join by them.'
                 type: object
               impact:
                 properties:

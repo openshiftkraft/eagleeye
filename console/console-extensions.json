@@ -85,6 +85,17 @@
     }
   },
   {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "eagleeye-flows",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Flows%",
+      "href": "/eagleeye/flows",
+      "insertAfter": "eagleeye-tickets"
+    }
+  },
+  {
     "type": "console.page/route",
     "properties": {
       "exact": true,
@@ -214,6 +225,30 @@
       ],
       "component": {
         "$codeRef": "TicketsPage.TicketsPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/flows"
+      ],
+      "component": {
+        "$codeRef": "FlowsPage.FlowsPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/flows/:namespace/:name"
+      ],
+      "component": {
+        "$codeRef": "FlowPage.FlowPage"
       }
     }
   }

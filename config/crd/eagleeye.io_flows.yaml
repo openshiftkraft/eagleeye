@@ -1,0 +1,205 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: flows.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: Flow
+    listKind: FlowList
+    plural: flows
+    shortNames:
+    - eef
+    singular: flow
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.source
+      name: Source
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              phases:
+                description: 'Phases in order: the boxes the views draw around the
+                  steps.'
+                items:
+                  type: string
+                type: array
+              source:
+                description: Source is the conductor that defines and runs the flow
+                  (tekton).
+                type: string
+              stages:
+                description: |-
+                  Stages are the conductor definitions making up the flow, in order. Each starts on its own
+                  event and joins the run of the earlier stages by a shared id.
+                items:
+                  properties:
+                    joinsOn:
+                      description: JoinsOn is the id joining this stage to the run
+                        of the earlier ones.
+                      type: string
+                    params:
+                      items:
+                        properties:
+                          default:
+                            type: string
+                          description:
+                            type: string
+                          name:
+                            type: string
+                          required:
+                            type: boolean
+                        required:
+                        - name
+                        type: object
+                      type: array
+                    pipeline:
+                      description: Pipeline (or the source's equivalent) defining
+                        the stage.
+                      type: string
+                    stage:
+                      type: integer
+                    startable:
+                      description: 'Startable: EagleEye may start this stage on a
+                        user''s request.'
+                      type: boolean
+                    title:
+                      type: string
+                  required:
+                  - pipeline
+                  - stage
+                  type: object
+                type: array
+              steps:
+                items:
+                  properties:
+                    after:
+                      description: After are the steps it follows, with what the edge
+                        shows.
+                      items:
+                        properties:
+                          label:
+                            type: string
+                          step:
+                            type: string
+                        required:
+                        - step
+                        type: object
+                      type: array
+                    delegates:
+                      description: 'Delegates: the step is a run in another tool.'
+                      properties:
+                        ref:
+                          description: Ref is what runs there (an AO workflow, a job
+                            template).
+                          type: string
+                        tool:
+                          type: string
+                      required:
+                      - tool
+                      type: object
+                    description:
+                      type: string
+                    finally:
+                      description: 'Finally: runs at the end, whatever happened.'
+                      type: boolean
+                    gate:
+                      description: 'Gate: the step waits for a person (an approval).'
+                      type: boolean
+                    id:
+                      type: string
+                    matrix:
+                      description: Matrix lists the params the step fans out over
+                        (one execution per combination).
+                      items:
+                        type: string
+                      type: array
+                    name:
+                      type: string
+                    phase:
+                      type: string
+                    pipeline:
+                      description: Pipeline and Task locate the step in its conductor
+                        definition (pipeline task name).
+                      type: string
+                    role:
+                      description: Role of the record it leaves (ticket, branch, build,
+                        change, deployment...).
+                      type: string
+                    stage:
+                      type: integer
+                    task:
+                      type: string
+                    uses:
+                      description: Uses is what implements it (the Task's name).
+                      type: string
+                    wait:
+                      description: |-
+                        Wait: the step is the action a person takes between two stages (a push, a merge); the
+                        next stage starting is its end.
+                      properties:
+                        "on":
+                          description: 'On is the role of the record the action is
+                            about (branch, mr): the step links to it.'
+                          type: string
+                      type: object
+                    when:
+                      description: When are the step's conditions, in the conductor's
+                        words.
+                      items:
+                        type: string
+                      type: array
+                  required:
+                  - id
+                  - name
+                  - pipeline
+                  - stage
+                  - task
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
+              title:
+                type: string
+            required:
+            - source
+            - stages
+            - steps
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

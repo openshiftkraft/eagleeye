@@ -1,0 +1,232 @@
+// Package gitlab reads the changes of every app's GitLab project (read only): each merge request
+// into the default branch is a Change (commits, merge, the commit it made), and the issues it
+// closes are WorkItems of that change. A commit carrying an "Assisted-by:" trailer was made with an
+// agent. Configured cluster-wide (Secret eagleeye-engine-gitlab: type, url, token).
+package gitlab
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+	"github.com/openshiftkraft/eagleeye/internal/adapter"
+	"github.com/openshiftkraft/eagleeye/internal/correlate"
+)
+
+// LabelChange links a WorkItem to the Change that closes it.
+const LabelChange = "eagleeye.io/change"
+
+// Recent is how many merge requests per project are followed (most recently updated first).
+const Recent = 20
+
+type Adapter struct {
+	Engine  string
+	BaseURL string
+	Token   string
+	HTTP    *http.Client
+	Resolve func(context.Context) (*correlate.Resolver, error)
+}
+
+var _ adapter.Source = (*Adapter)(nil)
+
+func (a *Adapter) Name() string { return "eagleeye-" + a.Engine }
+
+func (a *Adapter) get(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(a.BaseURL, "/")+"/api/v4"+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("PRIVATE-TOKEN", a.Token)
+	hc := a.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("gitlab GET %s: %s", path, resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+type user struct {
+	Username string `json:"username"`
+	Name     string `json:"name"`
+}
+
+type project struct {
+	DefaultBranch string `json:"default_branch"`
+	WebURL        string `json:"web_url"`
+}
+
+type mergeRequest struct {
+	IID            int64      `json:"iid"`
+	Title          string     `json:"title"`
+	State          string     `json:"state"` // opened, merged, closed
+	SourceBranch   string     `json:"source_branch"`
+	TargetBranch   string     `json:"target_branch"`
+	WebURL         string     `json:"web_url"`
+	SHA            string     `json:"sha"`
+	MergeCommitSHA string     `json:"merge_commit_sha"`
+	SquashSHA      string     `json:"squash_commit_sha"`
+	CreatedAt      time.Time  `json:"created_at"`
+	MergedAt       *time.Time `json:"merged_at"`
+	Labels         []string   `json:"labels"`
+	Author         user       `json:"author"`
+	MergedBy       *user      `json:"merged_by"`
+}
+
+type commit struct {
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	Message    string    `json:"message"`
+	AuthorName string    `json:"author_name"`
+	CreatedAt  time.Time `json:"created_at"`
+	WebURL     string    `json:"web_url"`
+}
+
+type issue struct {
+	IID       int64     `json:"iid"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	WebURL    string    `json:"web_url"`
+	CreatedAt time.Time `json:"created_at"`
+	Author    user      `json:"author"`
+}
+
+var assisted = regexp.MustCompile(`(?mi)^Assisted-by:\s*(.+)$`)
+
+// Actor of a commit: its author, an agent when the commit says it was assisted.
+func commitActor(c commit) v1alpha1.Actor {
+	if m := assisted.FindStringSubmatch(c.Message); m != nil {
+		return v1alpha1.Actor{Kind: "agent", Who: strings.TrimSpace(m[1])}
+	}
+	return v1alpha1.Actor{Kind: "person", Who: c.AuthorName}
+}
+
+func mt(t *time.Time) *metav1.Time {
+	if t == nil {
+		return nil
+	}
+	m := metav1.NewTime(*t)
+	return &m
+}
+
+func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
+	res, err := a.Resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []client.Object
+	for _, app := range res.Apps() {
+		if app.GitlabPath == "" {
+			continue
+		}
+		p := "/projects/" + url.PathEscape(app.GitlabPath)
+		var prj project
+		if err := a.get(ctx, p, &prj); err != nil {
+			return nil, err
+		}
+		var mrs []mergeRequest
+		q := url.Values{"target_branch": {prj.DefaultBranch}, "state": {"all"}, "order_by": {"updated_at"},
+			"per_page": {fmt.Sprint(Recent)}}
+		if err := a.get(ctx, p+"/merge_requests?"+q.Encode(), &mrs); err != nil {
+			return nil, err
+		}
+		for _, mr := range mrs {
+			var commits []commit
+			if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/commits", p, mr.IID), &commits); err != nil {
+				return nil, err
+			}
+			var issues []issue
+			if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/closes_issues", p, mr.IID), &issues); err != nil {
+				return nil, err
+			}
+			out = append(out, Objects(app, prj.WebURL, mr, commits, issues)...)
+		}
+	}
+	return out, nil
+}
+
+// ChangeName is the name the views and the other readers share for an app's merge request.
+func ChangeName(app string, iid int64) string { return fmt.Sprintf("%s-mr-%d", app, iid) }
+
+// Objects are the Change of one merge request and the WorkItems of the issues it closes.
+func Objects(app correlate.AppRef, projectURL string, mr mergeRequest, commits []commit, issues []issue) []client.Object {
+	name := ChangeName(app.Name, mr.IID)
+	labels := map[string]string{v1alpha1.LabelApp: app.Name}
+	ch := &v1alpha1.Change{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Change"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace, Labels: labels},
+		Spec:       v1alpha1.ChangeSpec{Provider: "gitlab"}}
+	created := metav1.NewTime(mr.CreatedAt)
+	ch.Status.Title, ch.Status.SourceBranch, ch.Status.TargetBranch, ch.Status.MRState = mr.Title, mr.SourceBranch, mr.TargetBranch, mr.State
+	ch.Status.StartedAt, ch.Status.FinishedAt = &created, mt(mr.MergedAt)
+	ch.Status.Links = []v1alpha1.Link{{Kind: "mr", URL: mr.WebURL, Label: fmt.Sprintf("MR !%d", mr.IID)},
+		{Kind: "project", URL: projectURL, Label: "GitLab"}}
+	ch.Status.Identifiers = map[string]string{"iid": fmt.Sprint(mr.IID), "headSha": mr.SHA, "author": mr.Author.Username}
+	if len(mr.Labels) > 0 {
+		ch.Status.Identifiers["labels"] = strings.Join(mr.Labels, ",")
+	}
+	ch.Status.State = map[string]v1alpha1.State{"merged": v1alpha1.Succeeded, "closed": v1alpha1.Failed}[mr.State]
+	if ch.Status.State == "" {
+		ch.Status.State = v1alpha1.Waiting
+	}
+	for i := len(commits) - 1; i >= 0; i-- { // GitLab lists newest first
+		c := commits[i]
+		ch.Status.Commits = append(ch.Status.Commits, v1alpha1.Commit{SHA: c.ID, Title: c.Title, URL: c.WebURL,
+			At: metav1.NewTime(c.CreatedAt), Actor: commitActor(c)})
+	}
+	if mr.State == "merged" {
+		by := ""
+		if mr.MergedBy != nil {
+			by = mr.MergedBy.Username
+		}
+		ch.Status.Merge = &v1alpha1.Merge{By: "person", Actor: by, At: mt(mr.MergedAt)}
+		sha, title := mr.MergeCommitSHA, fmt.Sprintf("Merge branch '%s' into '%s'", mr.SourceBranch, mr.TargetBranch)
+		if sha == "" && mr.SquashSHA != "" {
+			sha, title = mr.SquashSHA, mr.Title
+		}
+		if sha == "" && len(commits) > 0 { // fast-forward: main is the branch's last commit
+			sha, title = commits[0].ID, commits[0].Title
+		}
+		if sha != "" {
+			at := created
+			if mr.MergedAt != nil {
+				at = metav1.NewTime(*mr.MergedAt)
+			}
+			ch.Status.MergeCommit = &v1alpha1.Commit{SHA: sha, URL: projectURL + "/-/commit/" + sha, Title: title,
+				Actor: v1alpha1.Actor{Kind: "person", Who: by}, At: at}
+			ch.Status.Identifiers["mergeCommitSha"] = sha
+		}
+	}
+	out := []client.Object{ch}
+	for _, is := range issues {
+		wi := &v1alpha1.WorkItem{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "WorkItem"},
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-issue-%d", app.Name, is.IID), Namespace: app.Namespace,
+				Labels: map[string]string{v1alpha1.LabelApp: app.Name, LabelChange: name}},
+			Spec: v1alpha1.WorkItemSpec{Provider: "gitlab"}}
+		at := metav1.NewTime(is.CreatedAt)
+		wi.Status.Number, wi.Status.Role, wi.Status.Title, wi.Status.TicketState = fmt.Sprintf("#%d", is.IID), "child", is.Title, is.State
+		wi.Status.StartedAt = &at
+		wi.Status.Links = []v1alpha1.Link{{Kind: "issue", URL: is.WebURL, Label: fmt.Sprintf("#%d", is.IID)}}
+		wi.Status.Identifiers = map[string]string{"author": is.Author.Username}
+		wi.Status.State = v1alpha1.Running
+		if is.State == "closed" {
+			wi.Status.State = v1alpha1.Succeeded
+		}
+		out = append(out, wi)
+	}
+	return out
+}

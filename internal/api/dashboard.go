@@ -468,7 +468,7 @@ func DashboardApp(ctx context.Context, c client.Reader, key string) (*dAppView, 
 	if err != nil {
 		return nil, err
 	}
-	gitlabURL := linkOf(a.Status.Links, "project")
+	gitlabURL := ix.projectURL(a)
 	v := &dAppView{
 		App: key, DisplayName: a.Name, GitlabProject: a.Spec.GitlabPath, GitlabURL: gitlabURL,
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339), Environments: []dEnvironment{}, Compare: []dCompare{},
@@ -612,6 +612,9 @@ type dChainView struct {
 	Traces      any             `json:"traces"`
 }
 
+// labelChange links a WorkItem to the Change that closes it (internal/adapter/gitlab).
+const labelChange = "eagleeye.io/change"
+
 // release is one thing that went (or is going) to main: a run's change, or a commit deployed
 // without one.
 type release struct {
@@ -638,14 +641,29 @@ func (ix *index) releases(a *v1alpha1.App) []release {
 	}
 	var out []release
 	seen := map[string]bool{}
+	// a release is a change: one a run made (AppRun), or a merge request read from the app's project
+	type made struct {
+		ch *v1alpha1.Change
+		ar *v1alpha1.AppRun
+	}
+	var changes []made
+	carried := map[string]bool{}
 	for _, ar := range all[*v1alpha1.AppRun](ix, "AppRun") {
 		if ar.Namespace != a.Namespace || ar.Spec.App != a.Name {
 			continue
 		}
-		ch, ok := get[*v1alpha1.Change](ix, a.Namespace, "Change/"+ar.Status.Change)
-		if !ok {
-			continue
+		if ch, ok := get[*v1alpha1.Change](ix, a.Namespace, "Change/"+ar.Status.Change); ok {
+			changes, carried[ch.Name] = append(changes, made{ch, ar}), true
 		}
+	}
+	for _, ch := range all[*v1alpha1.Change](ix, "Change") {
+		if ch.Namespace == a.Namespace && ch.Labels[v1alpha1.LabelApp] == a.Name && !carried[ch.Name] &&
+			ch.Status.MRState != "closed" {
+			changes = append(changes, made{ch, nil})
+		}
+	}
+	for _, m := range changes {
+		ch, ar := m.ch, m.ar
 		r := release{change: ch, appRun: ar}
 		r.Title, r.State, r.Envs = ch.Status.Title, "in progress", []string{}
 		if len(ch.Status.Commits) > 0 {
@@ -718,7 +736,7 @@ func DashboardChain(ctx context.Context, c client.Reader, key, sha string) (*dCh
 }
 
 func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
-	gitlabURL := linkOf(a.Status.Links, "project")
+	gitlabURL := ix.projectURL(a)
 	c := &dChain{
 		SHA: r.SHA, Short: r.Short, GitlabURL: gitlabURL, Promotions: []dPromotion{}, Deployments: []dChainDeployment{},
 		Change: "merge-request",
@@ -730,15 +748,31 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		c.Main = dMain{dCommit: dCommit{Short: r.Short, SHA: r.SHA, Title: r.Title, Author: "", At: r.At,
 			URL: gitlabURL + "/-/commit/" + r.SHA}, Actor: dActor{Kind: "user"}}
 		steps = append(steps, dStep{Key: "change", State: "done"}, dStep{Key: "main", State: "done"})
+		if b, ok := ix.buildOf(a.Namespace, r.SHA); ok {
+			c.Build = runOfBuild(b)
+			steps = append(steps, dStep{Key: "build", State: "done"})
+		}
 	} else {
 		ch, ar := r.change, r.appRun
-		session := ""
-		if ag, ok := get[*v1alpha1.AgentRun](ix, a.Namespace, stepRef(ar, "Fix")); ok {
-			session = short(ag.Status.Identifiers["sessionId"], 12)
+		session, conductor := "", ""
+		// who opened the change: the run's agent, else the merge request's author
+		agent := dActor{Kind: "user", Who: ch.Status.Identifiers["author"]}
+		if ar != nil {
+			if ag, ok := get[*v1alpha1.AgentRun](ix, a.Namespace, stepRef(ar, "Fix")); ok {
+				session = short(ag.Status.Identifiers["sessionId"], 12)
+			}
+			_, conductor = ix.conductor(a.Namespace, ar.Spec.Run)
+			agent = dActor{Kind: "agent", Who: conductor, Client: "impact-analyzer", Session: session}
 		}
-		_, conductor := ix.conductor(a.Namespace, ar.Spec.Run)
-		agent := dActor{Kind: "agent", Who: conductor, Client: "impact-analyzer", Session: session}
-		if wi := ix.ticketOfChange(a.Namespace, ch.Name); wi != nil {
+		for _, wi := range ix.issuesOf(ch) {
+			c.Issues = append(c.Issues, dChainIssue{
+				dIssue: dIssue{IID: wi.Status.Number, Title: wi.Status.Title, URL: linkOf(wi.Status.Links, "issue"),
+					State: strings.ToLower(wi.Status.TicketState)},
+				Author: wi.Status.Identifiers["author"], CreatedAt: ts(wi.Status.StartedAt),
+				Actor: dActor{Kind: "user", Who: wi.Status.Identifiers["author"]},
+			})
+		}
+		if wi := ix.ticketOfChange(a.Namespace, ch.Name); wi != nil && len(c.Issues) == 0 {
 			c.Issues = append(c.Issues, dChainIssue{
 				dIssue: dIssue{IID: wi.Status.Number, Title: wi.Status.Title, URL: linkOf(wi.Status.Links, "incident"),
 					State: strings.ToLower(wi.Status.TicketState)},
@@ -761,7 +795,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			case "prPipeline":
 				u := linkOf(chk.Status.Links, "pipelineRun")
 				c.Check = &dRun{Name: lastSegment(u), Status: string(chk.Status.State), Start: ts(chk.Status.StartedAt),
-					End: ts(chk.Status.FinishedAt), URL: u, Images: []dImage{}}
+					End: ts(chk.Status.FinishedAt), URL: u, Images: []dImage{}, Tests: chk.Status.Summary}
 			}
 		}
 		for _, chk := range all[*v1alpha1.Check](ix, "Check") {
@@ -778,9 +812,10 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		} else {
 			c.Main = dMain{dCommit: dCommit{Short: "—", Title: "Not merged yet", URL: mrURL}, Actor: dActor{Kind: "user"}}
 			change := dStep{Key: "change", State: "current"}
-			if g, ok := get[*v1alpha1.Gate](ix, a.Namespace, stepRef(ar, "Approval")); ok && g.Status.State == v1alpha1.Waiting {
+			if g, ok := get[*v1alpha1.Gate](ix, a.Namespace, stepRef(ar, "Approval")); (ok && g.Status.State == v1alpha1.Waiting) ||
+				(ar == nil && ch.Status.MRState == "opened") {
 				policy := ""
-				if ar.Status.Policy != nil {
+				if ar != nil && ar.Status.Policy != nil {
 					policy = " (" + ar.Status.Policy.Approval + ")"
 				}
 				change.Action = &dStepAction{Who: "a person", What: fmt.Sprintf("merge !%s in GitLab%s", mr.IID, policy), URL: mrURL}
@@ -789,13 +824,19 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			}
 			steps = append(steps, change, dStep{Key: "main", State: "next"})
 		}
-		if b, ok := get[*v1alpha1.Build](ix, a.Namespace, stepRef(ar, "Build")); ok {
+		b, ok := get[*v1alpha1.Build](ix, a.Namespace, stepRef(ar, "Build"))
+		if !ok && ch.Status.MergeCommit != nil {
+			b, ok = ix.buildOf(a.Namespace, ch.Status.MergeCommit.SHA)
+		}
+		if ok {
 			c.Build = runOfBuild(b)
 			steps = append(steps, dStep{Key: "build", State: "done"})
 		} else {
 			steps = append(steps, dStep{Key: "build", State: "next"})
 		}
-		c.Security = &dSecurity{CVEs: ix.cvesOf(ar), Campaign: ar.Spec.Run, Bot: true}
+		if ar != nil {
+			c.Security = &dSecurity{CVEs: ix.cvesOf(ar), Campaign: ar.Spec.Run, Bot: true}
+		}
 	}
 	var waitingStep *dStep
 	deps := ix.deploymentsOf(a.Namespace, a.Name)
@@ -867,7 +908,46 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 	return c
 }
 
+// projectURL is the app's GitLab project: from its onboarding, else from its changes.
+func (ix *index) projectURL(a *v1alpha1.App) string {
+	if u := linkOf(a.Status.Links, "project"); u != "" {
+		return u
+	}
+	for _, ch := range all[*v1alpha1.Change](ix, "Change") {
+		if ch.Namespace == a.Namespace && ch.Labels[v1alpha1.LabelApp] == a.Name {
+			if u := linkOf(ch.Status.Links, "project"); u != "" {
+				return u
+			}
+		}
+	}
+	return ""
+}
+
+// issuesOf are the issues the change closes.
+func (ix *index) issuesOf(ch *v1alpha1.Change) []*v1alpha1.WorkItem {
+	var out []*v1alpha1.WorkItem
+	for _, wi := range all[*v1alpha1.WorkItem](ix, "WorkItem") {
+		if wi.Namespace == ch.Namespace && wi.Labels[labelChange] == ch.Name {
+			out = append(out, wi)
+		}
+	}
+	return out
+}
+
+// buildOf is the build of a commit (its images).
+func (ix *index) buildOf(ns, sha string) (*v1alpha1.Build, bool) {
+	for _, b := range all[*v1alpha1.Build](ix, "Build") {
+		if c := b.Status.Identifiers["commitSha"]; b.Namespace == ns && c != "" && (strings.HasPrefix(sha, c) || strings.HasPrefix(c, sha)) {
+			return b, true
+		}
+	}
+	return nil, false
+}
+
 func stepRef(ar *v1alpha1.AppRun, step string) string {
+	if ar == nil {
+		return ""
+	}
 	for _, s := range ar.Status.Steps {
 		if s.Step == step {
 			return s.Ref
@@ -917,7 +997,7 @@ func DashboardSBOM(ctx context.Context, c client.Reader, digest string) (*dSbomV
 			Labels: map[string]string{"app": appKey(s.Namespace, s.Spec.App), "component": s.Spec.App, "digest": digest,
 				"source": s.Status.Origin}}
 		if a, ok := get[*v1alpha1.App](ix, s.Namespace, "App/"+s.Spec.App); ok {
-			v.GitlabURL = linkOf(a.Status.Links, "project")
+			v.GitlabURL = ix.projectURL(a)
 		}
 		for _, d := range all[*v1alpha1.Deployment](ix, "Deployment") {
 			for _, h := range d.Status.History {
@@ -1105,7 +1185,7 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 		}
 		v.Apps = append(v.Apps, ca)
 		if v.GitlabURL == "" {
-			if u := linkOf(a.Status.Links, "project"); u != "" {
+			if u := ix.projectURL(a); u != "" {
 				v.GitlabURL = u[:strings.Index(u, a.Spec.GitlabPath)-1]
 			}
 		}

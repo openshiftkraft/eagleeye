@@ -30,6 +30,10 @@ type Adapter struct {
 	ClientSecret string
 	HTTP         *http.Client
 	Resolve      func(context.Context) (*correlate.Resolver, error)
+	// AllApps reads SBOMs for every app (an engine configured cluster-wide), labelled Label=<app>
+	// (default "app"); otherwise only for apps whose workflow declares the engine.
+	AllApps bool
+	Label   string
 }
 
 var _ adapter.Source = (*Adapter)(nil)
@@ -105,19 +109,22 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 	var tok string
 	var out []client.Object
 	for _, app := range res.Apps() {
-		if app.Workflow == nil {
-			continue
-		}
-		spec, ok := app.Workflow.Spec.Engines[a.Engine]
-		if !ok || spec.Type != "tpa" {
-			continue
+		key := a.Label
+		if !a.AllApps {
+			if app.Workflow == nil {
+				continue
+			}
+			spec, ok := app.Workflow.Spec.Engines[a.Engine]
+			if !ok || spec.Type != "tpa" {
+				continue
+			}
+			key = spec.Config["label"]
 		}
 		if tok == "" {
 			if tok, err = a.token(ctx); err != nil {
 				return nil, err
 			}
 		}
-		key := spec.Config["label"]
 		if key == "" {
 			key = "app"
 		}
@@ -133,7 +140,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				Items []pkg `json:"items"`
 				Total int32 `json:"total"`
 			}
-			if err := a.get(ctx, tok, "/api/v3/sbom/"+url.PathEscape(s.ID)+"/packages?limit=2000", &pkgs); err != nil {
+			if err := a.get(ctx, tok, "/api/v3/sbom/"+url.PathEscape(s.ID)+"/packages?limit=1000", &pkgs); err != nil {
 				return nil, err
 			}
 			out = append(out, a.object(app, s, pkgs.Items, pkgs.Total))

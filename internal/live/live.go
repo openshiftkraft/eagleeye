@@ -16,6 +16,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/adapter"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/ao"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/argocd"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlab"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlabci"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/promoter"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/tekton"
@@ -60,7 +61,7 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 	for k, v := range spec.Config {
 		cfg[k] = v
 	}
-	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source", "issuerUrl"} {
+	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source", "issuerUrl", "label"} {
 		if cfg[k] == "" {
 			if v, err := secrets(ctx, name, k); err == nil {
 				cfg[k] = v
@@ -125,6 +126,19 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 			return nil, err
 		}
 		return &gitlabci.Adapter{Engine: name, BaseURL: cfg["url"], Token: token, Projects: list(cfg["projects"]), HTTP: hc, Resolve: resolve}, nil
+	case "gitlab":
+		if err := need("url"); err != nil {
+			return nil, err
+		}
+		token, err := secrets(ctx, name, "token")
+		if err != nil {
+			return nil, err
+		}
+		hc, err := httpClient()
+		if err != nil {
+			return nil, err
+		}
+		return &gitlab.Adapter{Engine: name, BaseURL: cfg["url"], Token: token, HTTP: hc, Resolve: resolve}, nil
 	case "argocd":
 		ns := cfg["namespace"]
 		if ns == "" {
@@ -150,7 +164,7 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 			id = "cli"
 		}
 		return &tpa.Adapter{Engine: name, BaseURL: cfg["url"], IssuerURL: cfg["issuerUrl"], ClientID: id, ClientSecret: secret,
-			HTTP: hc, Resolve: resolve}, nil
+			HTTP: hc, Resolve: resolve, AllApps: cfg["allApps"] == "true", Label: cfg["label"]}, nil
 	case "events":
 		if err := need("source"); err != nil {
 			return nil, err
@@ -161,8 +175,10 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 }
 
 // Engines builds one adapter per engine the workflows and promotion flows declare (engines with the
-// same name must agree). Engines that cannot be built are reported, not fatal: the others still run.
-func Engines(ctx context.Context, c client.Client, secrets Secrets, trust Trust) (map[string]adapter.Source, []error) {
+// same name must agree), plus the tools configured cluster-wide: a Secret eagleeye-engine-<name> in
+// secretsNS with a "type" key (they serve every app). Engines that cannot be built are reported,
+// not fatal: the others still run.
+func Engines(ctx context.Context, c client.Client, secretsNS string, secrets Secrets, trust Trust) (map[string]adapter.Source, []error) {
 	resolve := func(ctx context.Context) (*correlate.Resolver, error) { return correlate.Load(ctx, c) }
 	specs := map[string]v1alpha1.EngineSpec{}
 	var errs []error
@@ -188,6 +204,15 @@ func Engines(ctx context.Context, c client.Client, secrets Secrets, trust Trust)
 	}
 	for _, pf := range pfs.Items {
 		add("promotion flow "+pf.Name, pf.Spec.Engines)
+	}
+	var secs corev1.SecretList
+	if err := c.List(ctx, &secs, client.InNamespace(secretsNS)); err == nil {
+		for _, s := range secs.Items {
+			name, ok := strings.CutPrefix(s.Name, "eagleeye-engine-")
+			if t := string(s.Data["type"]); ok && t != "" {
+				add("secret "+s.Name, map[string]v1alpha1.EngineSpec{name: {Type: t, Config: map[string]string{"allApps": "true"}}})
+			}
+		}
 	}
 	names := make([]string, 0, len(specs))
 	for n := range specs {

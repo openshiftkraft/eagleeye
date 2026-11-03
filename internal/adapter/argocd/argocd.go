@@ -131,8 +131,13 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			if at == nil {
 				continue
 			}
-			r := v1alpha1.Rollout{At: *at, Revision: short(rev), Health: "", Change: links.change[short(rev)],
-				Build: links.build[short(rev)], Promotion: links.promotion[eb.env+"/"+short(rev)], Run: links.run[short(rev)]}
+			// an environment branch commit made by a promotion stands for the release it carries
+			src := short(rev)
+			if dry := links.dry[eb.env+"/"+src]; dry != "" {
+				src = dry
+			}
+			r := v1alpha1.Rollout{At: *at, Revision: src, Health: "", Change: links.change[src],
+				Build: links.build[src], Promotion: links.promotion[eb.env+"/"+src], Run: links.run[src]}
 			if i == len(hist)-1 {
 				r.Health, r.Image = health, d.Status.Image
 			}
@@ -149,12 +154,14 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 // links indexes, by short revision, the EagleEye change, build, run and promotion behind a rollout.
 type links struct {
 	change, build, run, promotion map[string]string
+	dry                           map[string]string // env/hydrated commit -> the release's revision
+	signed                        map[string]*bool  // digest -> signed, from the build that made it
 	sboms                         map[string]string // digest -> SBOM name
 }
 
 func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 	l := &links{change: map[string]string{}, build: map[string]string{}, run: map[string]string{},
-		promotion: map[string]string{}, sboms: map[string]string{}}
+		promotion: map[string]string{}, dry: map[string]string{}, signed: map[string]*bool{}, sboms: map[string]string{}}
 	var changes v1alpha1.ChangeList
 	var builds v1alpha1.BuildList
 	var promos v1alpha1.PromotionList
@@ -179,9 +186,17 @@ func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 		if sha := b.Status.Identifiers["commitSha"]; sha != "" {
 			l.build[short(sha)] = b.Name
 		}
+		for _, img := range b.Status.Images {
+			if img.Signed != nil {
+				l.signed[img.Digest] = img.Signed
+			}
+		}
 	}
 	for _, p := range promos.Items {
 		l.promotion[p.Spec.To+"/"+short(p.Spec.Release.Revision)] = p.Name
+		if h := p.Status.Identifiers["hydrated"]; h != "" {
+			l.dry[p.Spec.To+"/"+short(h)] = short(p.Spec.Release.Revision)
+		}
 	}
 	for _, s := range sboms.Items {
 		l.sboms[s.Spec.Subject] = s.Name
@@ -205,7 +220,7 @@ func (l *links) image(app map[string]any, name string) *v1alpha1.Image {
 		if !ok {
 			continue
 		}
-		return &v1alpha1.Image{Name: name, Ref: ref, Digest: digest, SBOM: l.sboms[digest]}
+		return &v1alpha1.Image{Name: name, Ref: ref, Digest: digest, SBOM: l.sboms[digest], Signed: l.signed[digest]}
 	}
 	return nil
 }

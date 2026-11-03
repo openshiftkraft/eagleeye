@@ -135,7 +135,7 @@ func (ix *index) gatesOf(p *v1alpha1.Promotion) []dGate {
 			continue
 		}
 		desc := g.Status.Notes
-		if t, ok := engine.TypeOf(g.Spec.Engine, flowEngines(pf)); ok {
+		if t, ok := engine.TypeOf(g.Spec.Engine, flowEngines(pf)); ok && desc == "" {
 			desc = strings.TrimSpace(engineDisplay(pf, g.Spec.Engine, t.Name) + " " + g.Spec.Kind + ". " + desc)
 		}
 		out = append(out, dGate{Key: gateTitle(g, p, pf, p.Spec.App), Phase: phaseOf(g.Status.State),
@@ -233,6 +233,9 @@ func (ix *index) compare(a *v1alpha1.App, envs []dEnvironment) []dCompare {
 		byName[e.Name] = e
 	}
 	for _, hop := range pf.Spec.Promotions {
+		if hop.From == "" { // into the first environment: nothing to compare with
+			continue
+		}
 		from, to := byName[hop.From], byName[hop.To]
 		c := dCompare{From: hop.From, To: hop.To, Ahead: []dCommit{}}
 		if from.Current != nil && to.Current != nil && from.Current.Revision != to.Current.Revision && len(from.Deployments) > 0 {
@@ -307,6 +310,11 @@ func (ix *index) chainPromotion(a *v1alpha1.App, r *release, env string, reached
 					step.Action = &dStepAction{Who: "a person",
 						What: "approve " + title + " in " + engineDisplay(pf, g.Spec.Engine, g.Spec.Engine), URL: firstURL(g.Status.Links)}
 				}
+			}
+			// gates hold and the tool does not merge by itself: a person merges the promotion
+			if e := pr.Status.Execution; step.Action == nil && pr.Status.State == v1alpha1.Waiting && e != nil {
+				step.Action = &dStepAction{Who: "a person", What: "merge " + e.ID + " in GitLab", URL: e.URL}
+				waiting = append(waiting, "a person to merge "+e.ID)
 			}
 			p.WaitingFor = strings.Join(waiting, ", ")
 			return p, step

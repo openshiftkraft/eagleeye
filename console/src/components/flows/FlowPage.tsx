@@ -1,0 +1,263 @@
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  Card,
+  CardBody,
+  CardTitle,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
+  Flex,
+  FlexItem,
+  FormSelect,
+  FormSelectOption,
+  Grid,
+  GridItem,
+  List,
+  ListItem,
+  PageSection,
+  Title,
+} from '@patternfly/react-core';
+import { DocumentTitle } from '@openshift-console/dynamic-plugin-sdk';
+import { useCallback, useMemo, useState } from 'react';
+import type { FC, ReactNode } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+
+import { usePolled } from '../api';
+import { Details, Loading, Muted, StateLabel, rowsOf, when } from '../common';
+import type { State } from '../types';
+import { fetchFlow, fetchFlowRun, flowPath } from './api';
+import type { FlowRunView, FlowStepDef, FlowView, StepView } from './api';
+import { FlowGraph } from './FlowGraph';
+import type { GraphStep } from './FlowGraph';
+
+// severity for a step run more than once (matrix, retries): the one that needs attention shows
+const SEVERITY: Record<State, number> = { Skipped: 0, Succeeded: 1, Pending: 2, Running: 3, Waiting: 4, Failed: 5 };
+const worst = (states: State[]): State | undefined =>
+  states.length ? states.reduce((a, b) => (SEVERITY[b] > SEVERITY[a] ? b : a)) : undefined;
+
+const who = (a?: { who?: string }) => a?.who ?? '';
+
+const subtitle = (s: FlowStepDef) => {
+  if (s.delegates) return [`${s.delegates.tool} run`, s.delegates.ref].filter(Boolean).join(' · ');
+  if (s.wait) return s.wait.on ? `A person · ${s.wait.on}` : 'A person';
+  if (s.gate) return 'Approval';
+  return s.uses ?? '';
+};
+
+const graphSteps = (flow: FlowView, run?: FlowRunView): GraphStep[] =>
+  flow.graph.map((s) => ({
+    id: s.id,
+    name: s.name,
+    subtitle: subtitle(s),
+    description: s.description,
+    phase: s.phase,
+    dashed: !!(s.gate || s.delegates),
+    tags: [s.when?.length ? 'if' : '', s.matrix?.length ? 'repeats' : '', s.finally ? 'at the end' : ''].filter(Boolean),
+    state: run ? worst(run.steps.filter((r) => r.step === s.id).map((r) => r.state)) : undefined,
+    after: (s.after ?? []).map((a) => ({ step: a.step, label: a.label, title: a.label === 'if' ? s.when?.join(' and ') : undefined })),
+  }));
+
+const Row: FC<{ term: string; children?: ReactNode }> = ({ term, children }) =>
+  children ? (
+    <DescriptionListGroup>
+      <DescriptionListTerm>{term}</DescriptionListTerm>
+      <DescriptionListDescription>{children}</DescriptionListDescription>
+    </DescriptionListGroup>
+  ) : null;
+
+const ext = (url: string | undefined, text: ReactNode) =>
+  url ? (
+    <a href={url} target="_blank" rel="noopener noreferrer">
+      {text}
+    </a>
+  ) : (
+    text
+  );
+
+/** One execution of a step: what it left, where it ran. */
+const Execution: FC<{ s: StepView; nested?: boolean }> = ({ s, nested }) => (
+  <>
+    <DescriptionList isCompact isHorizontal>
+      <Row term="State">
+        <StateLabel state={s.state} reason={s.reason} /> {s.reason && s.state === 'Failed' && <Muted>{s.reason}</Muted>}
+      </Row>
+      <Row term="Started">{when(s.startedAt)}</Row>
+      <Row term="Finished">{when(s.finishedAt)}</Row>
+      <Row term="Attempt">{s.attempt && s.attempt > 1 ? String(s.attempt) : undefined}</Row>
+      {(s.records ?? []).map((r, i) => (
+        <Row key={`${r.role}-${i}`} term={r.role === 'action' ? 'By' : r.role ? r.role[0].toUpperCase() + r.role.slice(1) : 'Record'}>
+          {ext(r.url, r.title || r.url)} {r.actor?.who && <Muted>by {r.actor.who}</Muted>}
+        </Row>
+      ))}
+      {(s.links ?? []).map((l) => (
+        <Row key={l.url} term={l.kind[0].toUpperCase() + l.kind.slice(1)}>
+          {ext(l.url, l.label || l.url)}
+        </Row>
+      ))}
+      <Row term="Ran in">{s.conductor && ext(s.conductor.url, s.conductor.kind === 'tekton' ? 'Tekton' : s.conductor.kind)}</Row>
+    </DescriptionList>
+    {(s.children?.length ?? 0) > 0 && (
+      <>
+        <Title headingLevel="h4" style={{ marginTop: 12 }}>
+          Inside
+        </Title>
+        <List isPlain>
+          {s.children!.map((c) => (
+            <ListItem key={c.name}>
+              <StateLabel state={c.state} reason={c.reason} /> {ext(c.conductor?.url, c.title)}
+            </ListItem>
+          ))}
+        </List>
+      </>
+    )}
+    {!nested && (
+      <Details
+        rows={[
+          ...rowsOf(s.ids, 'id'),
+          ...rowsOf(s.inputs, 'in'),
+          ...rowsOf(s.outputs, 'out'),
+          ...(s.archive ? ([['archive', s.archive.name]] as [string, string][]) : []),
+        ]}
+      />
+    )}
+  </>
+);
+
+const StepPanel: FC<{ def: FlowStepDef; runs?: StepView[] }> = ({ def, runs }) => (
+  <>
+    <DescriptionList isCompact isHorizontal>
+      <Row term="Uses">{subtitle(def)}</Row>
+      <Row term="Phase">{def.phase}</Row>
+      <Row term="Pipeline">{def.pipeline}</Row>
+      <Row term="Runs if">{def.when?.join(' and ')}</Row>
+      <Row term="Repeats for">{def.matrix?.join(', ')}</Row>
+      <Row term="Leaves">{def.role}</Row>
+    </DescriptionList>
+    {runs && runs.length === 0 && <Muted>Not started</Muted>}
+    {runs?.map((r) => (
+      <div key={r.name} style={{ marginTop: 12 }}>
+        <Execution s={r} />
+      </div>
+    ))}
+  </>
+);
+
+const RunPanel: FC<{ run: FlowRunView }> = ({ run }) => (
+  <>
+    <DescriptionList isCompact isHorizontal>
+      <Row term="State">
+        <StateLabel state={run.state} />
+      </Row>
+      <Row term="Started by">{who(run.actor)}</Row>
+      <Row term="Started">{when(run.startedAt)}</Row>
+      {run.executions.map((e) => (
+        <Row key={e.url ?? e.pipeline} term={e.pipeline}>
+          <StateLabel state={e.state} /> {ext(e.url, 'Pipeline run')}
+        </Row>
+      ))}
+    </DescriptionList>
+    <Details rows={[...rowsOf(run.ids, 'id'), ...rowsOf(run.inputs, 'in')]} />
+  </>
+);
+
+const StagesPanel: FC<{ flow: FlowView }> = ({ flow }) => (
+  <DescriptionList isCompact>
+    {flow.stages.map((s) => (
+      <DescriptionListGroup key={s.pipeline}>
+        <DescriptionListTerm>
+          {s.stage}. {s.title}
+        </DescriptionListTerm>
+        <DescriptionListDescription>
+          {s.pipeline}
+          {s.joinsOn && <Muted> · joins on {s.joinsOn}</Muted>}
+          {s.startable && <Muted> · can be started here</Muted>}
+        </DescriptionListDescription>
+      </DescriptionListGroup>
+    ))}
+  </DescriptionList>
+);
+
+export const FlowPage: FC = () => {
+  const { namespace = '', name = '' } = useParams();
+  const [search] = useSearchParams();
+  const navigate = useNavigate();
+  const [selected, setSelected] = useState<string>();
+  const loadFlow = useCallback(() => fetchFlow(namespace, name), [namespace, name]);
+  const { data: flow, error } = usePolled(loadFlow);
+  // the run shown: the one asked for, else the latest
+  const runName = search.get('run') ?? (search.has('def') ? '' : flow?.runs[0]?.name) ?? '';
+  const loadRun = useCallback(() => fetchFlowRun(namespace, runName), [namespace, runName]);
+  const { data: run, error: runError } = usePolled(runName ? loadRun : null, 5000);
+  const shown = run && run.name === runName ? run : undefined;
+
+  const steps = useMemo(() => (flow ? graphSteps(flow, shown) : []), [flow, shown]);
+  const def = flow?.graph.find((s) => s.id === selected);
+
+  return (
+    <>
+      <DocumentTitle>{name}</DocumentTitle>
+      <PageSection>
+        <Breadcrumb>
+          <BreadcrumbItem>
+            <Link to="/eagleeye/flows">Flows</Link>
+          </BreadcrumbItem>
+          <BreadcrumbItem isActive>{name}</BreadcrumbItem>
+        </Breadcrumb>
+        <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginTop: 12 }}>
+          <FlexItem>
+            <Title headingLevel="h1">{name}</Title>
+          </FlexItem>
+          {flow && (
+            <FlexItem>
+              <FormSelect
+                aria-label="Run"
+                value={runName}
+                onChange={(_e, v) => navigate(v ? flowPath(namespace, name, v) : `${flowPath(namespace, name)}?def`)}
+                style={{ minWidth: 320 }}
+              >
+                <FormSelectOption value="" label="Definition" />
+                {flow.runs.map((r) => (
+                  <FormSelectOption key={r.name} value={r.name} label={[when(r.startedAt), who(r.actor), r.state].filter(Boolean).join(' · ')} />
+                ))}
+              </FormSelect>
+            </FlexItem>
+          )}
+        </Flex>
+      </PageSection>
+      <PageSection>
+        <Loading error={error ?? runError} ready={!!flow} />
+        {flow && (
+          <>
+            <Card isCompact>
+              <CardBody style={{ overflow: 'auto', maxHeight: '45vh' }}>
+                <FlowGraph steps={steps} selected={selected} onSelect={setSelected} states={!!runName} />
+              </CardBody>
+            </Card>
+            <Grid hasGutter style={{ marginTop: 16 }}>
+              <GridItem lg={6}>
+                <Card isCompact>
+                  <CardTitle>{def ? def.name : 'Step'}</CardTitle>
+                  <CardBody>
+                    {def ? (
+                      <StepPanel def={def} runs={runName ? (shown?.steps.filter((r) => r.step === def.id) ?? []) : undefined} />
+                    ) : (
+                      <Muted>Select a step</Muted>
+                    )}
+                  </CardBody>
+                </Card>
+              </GridItem>
+              <GridItem lg={6}>
+                <Card isCompact>
+                  <CardTitle>{shown ? 'Run' : 'Stages'}</CardTitle>
+                  <CardBody>{shown ? <RunPanel run={shown} /> : <StagesPanel flow={flow} />}</CardBody>
+                </Card>
+              </GridItem>
+            </Grid>
+          </>
+        )}
+      </PageSection>
+    </>
+  );
+};

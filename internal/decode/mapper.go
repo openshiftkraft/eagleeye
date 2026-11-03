@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 )
@@ -22,6 +23,11 @@ func Mapper() meta.RESTMapper {
 		m.AddSpecific(gvk, v1alpha1.GroupVersion.WithResource(plural), v1alpha1.GroupVersion.WithResource(singular), meta.RESTScopeNamespace)
 		gvk.Kind += "List"
 		m.AddSpecific(gvk, v1alpha1.GroupVersion.WithResource(plural), v1alpha1.GroupVersion.WithResource(singular), meta.RESTScopeNamespace)
+	}
+	// OpenShift projects: the namespaces a viewer may see, when they cannot list cluster-wide.
+	project := schema.GroupVersion{Group: "project.openshift.io", Version: "v1"}
+	for _, k := range []string{"Project", "ProjectList"} {
+		m.AddSpecific(project.WithKind(k), project.WithResource("projects"), project.WithResource("project"), meta.RESTScopeRoot)
 	}
 	return m
 }

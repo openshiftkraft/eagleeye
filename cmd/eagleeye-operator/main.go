@@ -1,5 +1,6 @@
-// eagleeye-operator observes every engine the cluster's workflows declare and applies what each
-// one knows as EagleEye objects; it also onboards the Apps that have a source.
+// eagleeye-operator records the flows of opted-in namespaces (Tekton Pipelines and their runs, as
+// Flows, Runs and StepRuns), observes every engine the cluster's workflows declare and applies what
+// each one knows as EagleEye objects; it also onboards the Apps that have a source.
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -21,6 +23,10 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+	aobridge "github.com/openshiftkraft/eagleeye/internal/bridge/ao"
+	bridge "github.com/openshiftkraft/eagleeye/internal/bridge/tekton"
+	promoterflows "github.com/openshiftkraft/eagleeye/internal/flowsource/promoter"
+	flowsource "github.com/openshiftkraft/eagleeye/internal/flowsource/tekton"
 	"github.com/openshiftkraft/eagleeye/internal/gitlab"
 	"github.com/openshiftkraft/eagleeye/internal/live"
 	"github.com/openshiftkraft/eagleeye/internal/onboard"
@@ -61,9 +67,11 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 	}
 	secrets := live.SecretsIn(c, secretsNS)
 	trust := live.TrustIn(c, secretsNS, secrets)
+	console := consoleURL(ctx, c)
 	for {
+		observeFlows(ctx, c, console, secretsNS, trust)
 		onboardApps(ctx, c, secrets, trust)
-		engines, errs := live.Engines(ctx, c, secrets, trust)
+		engines, errs := live.Engines(ctx, c, secretsNS, secrets, trust)
 		for _, err := range errs {
 			slog.Error("engine", "err", err)
 		}
@@ -90,6 +98,145 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 		case <-time.After(interval):
 		}
 	}
+}
+
+// observeFlows records the flows of every namespace that opted in (label eagleeye.io/enabled):
+// their Pipelines become Flows, their PipelineRuns Runs and StepRuns.
+func observeFlows(ctx context.Context, c client.Client, console, secretsNS string, trust live.Trust) {
+	var nss corev1.NamespaceList
+	if err := c.List(ctx, &nss, client.MatchingLabels{v1alpha1.LabelEnabled: "true"}); err != nil {
+		slog.Error("flows", "err", err)
+		return
+	}
+	enabled := map[string]bool{}
+	defer func() { observeAO(ctx, c, secretsNS, trust, enabled) }()
+	var apps v1alpha1.AppList
+	if err := c.List(ctx, &apps); err != nil {
+		slog.Error("apps", "err", err)
+	}
+	for _, ns := range nss.Items {
+		enabled[ns.Name] = true
+		flows, err := flowsource.Flows(ctx, c, ns.Name)
+		if err == nil {
+			err = syncFlows(ctx, c, ns.Name, flows)
+		}
+		if err != nil {
+			slog.Error("flows", "namespace", ns.Name, "err", err)
+			continue
+		}
+		if err := syncPromotionFlows(ctx, c, ns.Name); err != nil {
+			slog.Error("promotion flows", "namespace", ns.Name, "err", err)
+		}
+		if outs, err := bridge.RecordOutcomes(ctx, c, ns.Name, apps.Items, console); err != nil {
+			slog.Error("outcomes", "namespace", ns.Name, "err", err)
+		} else if err := apply(ctx, c, bridge.Outcomes, outs); err != nil {
+			slog.Error("outcomes", "namespace", ns.Name, "err", err)
+		} else if len(outs) > 0 {
+			slog.Info("outcomes", "namespace", ns.Name, "objects", len(outs))
+		}
+		objs, err := bridge.Observe(ctx, c, ns.Name, flows, console)
+		if err == nil {
+			err = apply(ctx, c, bridge.Name, objs)
+		}
+		if err != nil {
+			slog.Error("bridge", "namespace", ns.Name, "err", err)
+			continue
+		}
+		slog.Info("flows", "namespace", ns.Name, "flows", len(flows), "objects", len(objs))
+	}
+}
+
+// observeAO records the AO runs that are delegated phases (Secret eagleeye-ao: url, client_id,
+// client_secret; no Secret, no AO).
+func observeAO(ctx context.Context, c client.Client, secretsNS string, trust live.Trust, enabled map[string]bool) {
+	var sec corev1.Secret
+	if err := c.Get(ctx, client.ObjectKey{Namespace: secretsNS, Name: "eagleeye-ao"}, &sec); err != nil {
+		return
+	}
+	hc, err := trust(ctx, "ao")
+	if err != nil {
+		slog.Error("ao", "err", err)
+		return
+	}
+	a := &aobridge.Client{BaseURL: string(sec.Data["url"]), ClientID: string(sec.Data["client_id"]),
+		ClientSecret: string(sec.Data["client_secret"]), HTTP: hc}
+	objs, err := a.Observe(ctx, enabled)
+	if err == nil {
+		err = apply(ctx, c, aobridge.Name, objs)
+	}
+	if err != nil {
+		slog.Error("ao", "err", err)
+		return
+	}
+	slog.Info("ao", "objects", len(objs))
+}
+
+// syncFlows applies the namespace's Flows and deletes those whose Pipelines are gone.
+func syncFlows(ctx context.Context, c client.Client, ns string, flows []*v1alpha1.Flow) error {
+	keep := map[string]bool{}
+	objs := make([]client.Object, 0, len(flows))
+	for _, f := range flows {
+		keep[f.Name] = true
+		objs = append(objs, f)
+	}
+	if err := apply(ctx, c, "tekton-flows", objs); err != nil {
+		return err
+	}
+	var old v1alpha1.FlowList
+	if err := c.List(ctx, &old, client.InNamespace(ns), client.MatchingLabels{v1alpha1.LabelSource: flowsource.Source}); err != nil {
+		return err
+	}
+	for i := range old.Items {
+		if !keep[old.Items[i].Name] {
+			if err := c.Delete(ctx, &old.Items[i]); client.IgnoreNotFound(err) != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// syncPromotionFlows writes the PromotionFlows projected from the namespace's GitOps Promoter
+// strategies, and deletes those whose strategy is gone.
+func syncPromotionFlows(ctx context.Context, c client.Client, ns string) error {
+	flows, err := promoterflows.Flows(ctx, c, ns)
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	objs := make([]client.Object, 0, len(flows))
+	for _, f := range flows {
+		keep[f.Name] = true
+		objs = append(objs, f)
+	}
+	if err := apply(ctx, c, promoterflows.Source, objs); err != nil {
+		return err
+	}
+	var old v1alpha1.PromotionFlowList
+	if err := c.List(ctx, &old, client.InNamespace(ns), client.MatchingLabels{v1alpha1.LabelSource: promoterflows.Source}); err != nil {
+		return err
+	}
+	for i := range old.Items {
+		if !keep[old.Items[i].Name] {
+			if err := c.Delete(ctx, &old.Items[i]); client.IgnoreNotFound(err) != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// consoleURL is the cluster's web console, for links to TaskRuns and PipelineRuns ("" when unknown).
+func consoleURL(ctx context.Context, c client.Reader) string {
+	u := &unstructured.Unstructured{}
+	u.SetAPIVersion("config.openshift.io/v1")
+	u.SetKind("Console")
+	if err := c.Get(ctx, client.ObjectKey{Name: "cluster"}, u); err != nil {
+		slog.Info("no console URL", "err", err)
+		return ""
+	}
+	url, _, _ := unstructured.NestedString(u.Object, "status", "consoleURL")
+	return url
 }
 
 // rollup sets each live AppRun's state from its steps and each Run's from its AppRuns: several

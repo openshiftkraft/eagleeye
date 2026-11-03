@@ -6,6 +6,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 var Kinds = []string{
 	"Workflow", "Run", "Advisory", "App", "AppRun", "WorkItem", "AgentRun",
 	"Change", "Check", "Gate", "Build", "Deployment", "SBOM", "PromotionFlow", "Promotion",
+	"Flow", "StepRun",
 }
 
 // ---------------------------------------------------------------- Workflow
@@ -81,7 +82,19 @@ type WorkflowList struct {
 // ---------------------------------------------------------------- Run
 
 type RunSpec struct {
-	Workflow string `json:"workflow"`
+	// Workflow is the old definition (until the dashboard reads Flows).
+	Workflow string `json:"workflow,omitempty"`
+	// Flow the run executes.
+	Flow string `json:"flow,omitempty"`
+	App  string `json:"app,omitempty"`
+	// Inputs the run started with.
+	Inputs map[string]string `json:"inputs,omitempty"`
+	// Actor is who started it.
+	Actor *Actor `json:"actor,omitempty"`
+	// Conductor is the execution that started it (the first stage's PipelineRun).
+	Conductor *ConductorRef `json:"conductor,omitempty"`
+	// Parent is the run (namespace/name) this one is part of: a campaign, for an app's run.
+	Parent string `json:"parent,omitempty"`
 }
 
 type Trigger struct {
@@ -117,6 +130,8 @@ type RunStatus struct {
 	// +listType=map
 	// +listMapKey=id
 	Executions []Execution `json:"executions,omitempty"`
+	// IDs gathered from the run's steps: later stages and outside deliverables join by them.
+	IDs map[string]string `json:"ids,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -531,7 +546,9 @@ type GateList struct {
 // ---------------------------------------------------------------- Build
 
 type BuildSpec struct {
-	Change string `json:"change"`
+	// Change is the change that made the build, when the builder knows it; a build of a pushed commit
+	// joins its change by commit (status.identifiers.commitSha).
+	Change string `json:"change,omitempty"`
 }
 
 // Image is a container image a build produced or an environment runs.
@@ -560,7 +577,7 @@ type BuildStatus struct {
 type Build struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              BuildSpec   `json:"spec"`
+	Spec              BuildSpec   `json:"spec,omitempty"`
 	Status            BuildStatus `json:"status,omitempty"`
 }
 

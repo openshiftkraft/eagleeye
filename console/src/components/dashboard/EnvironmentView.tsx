@@ -32,6 +32,7 @@ import {
   CheckCircleIcon,
   ExclamationCircleIcon,
   ExclamationTriangleIcon,
+  HandPaperIcon,
   InProgressIcon,
   ProjectDiagramIcon,
   ShieldAltIcon,
@@ -232,14 +233,14 @@ const PendingPromotionBox: FC<{ env: Environment }> = ({ env }) => {
   const p = env.pending;
   if (!p) return null;
   return (
-    <div style={{
-      marginTop: 'var(--pf-t--global--spacer--md)', padding: 'var(--pf-t--global--spacer--sm)',
-      border: '1px dashed var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)',
-    }}>
-      <Content component="p" style={{ marginBottom: 4 }}>
-        <strong>Promotion pending</strong>{' '}
-        {p.mr.url ? <Ext href={p.mr.url}>!{p.mr.iid}</Ext> : <Muted>(no MR yet)</Muted>}
-        <br />
+    <div style={{ marginTop: 'var(--pf-t--global--spacer--md)' }}>
+      {/* an orange button to the promotion MR: it stands out from the running release */}
+      <Button variant="warning" size="sm" icon={<HandPaperIcon />} isDisabled={!p.mr.url}
+        {...(p.mr.url ? { component: 'a', href: p.mr.url, target: '_blank', rel: 'noopener noreferrer' } : {})}>
+        Promotion pending{p.mr.iid ? ` !${p.mr.iid}` : ''}
+      </Button>
+      <Content component="p" style={{ marginTop: 4, marginBottom: 4 }}>
+        {!p.mr.url && <><Muted>(no MR yet)</Muted><br /></>}
         <code>{p.short}</code> {p.title}
         <br />
         <Muted>

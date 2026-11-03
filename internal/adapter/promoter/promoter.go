@@ -94,23 +94,47 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			if env == nil {
 				continue
 			}
-			pr := a.pullRequest(ctx, ns, ps.GetName(), kube.Str(env, "branch"))
+			// health gates hold on the previous environment: their phases are its active statuses
+			var from map[string]any
+			if hop.From != "" {
+				from = envStatus(ps.Object, hop.From)
+			}
+			ctp := a.policy(ctx, ns, ps.GetName(), kube.Str(env, "branch"))
+			pr := kube.Map(ctp, "status", "pullRequest")
 			active, proposed := kube.Str(env, "active", "dry", "sha"), kube.Str(env, "proposed", "dry", "sha")
+			// earlier promotions, as the policy remembers them (newest first), with their MR
+			merged := map[string]map[string]any{}
+			for _, h := range kube.Slice(ctp, "status", "history") {
+				m, _ := h.(map[string]any)
+				dry := kube.Str(m, "active", "dry", "sha")
+				if dry == "" || merged[dry] != nil {
+					continue
+				}
+				merged[dry] = kube.Map(m, "pullRequest")
+				if dry != active {
+					out = append(out, a.promotion(app, hop, dry, kube.Str(m, "active", "hydrated", "sha"),
+						phases(kube.Slice(m, "active", "commitStatuses"), nil), v1alpha1.Succeeded, merged[dry])...)
+				}
+			}
 			if active != "" {
-				out = append(out, a.promotion(app, hop, active, map[string]any{"commitStatuses": kube.Slice(env, "active", "commitStatuses")},
-					v1alpha1.Succeeded, nil)...)
+				out = append(out, a.promotion(app, hop, active, kube.Str(env, "active", "hydrated", "sha"),
+					phases(kube.Slice(env, "active", "commitStatuses"), from), v1alpha1.Succeeded, merged[active])...)
 			}
 			if proposed != "" && proposed != active {
-				out = append(out, a.promotion(app, hop, proposed, map[string]any{"commitStatuses": kube.Slice(env, "proposed", "commitStatuses")},
-					"", pr)...)
+				objs := a.promotion(app, hop, proposed, "", phases(kube.Slice(env, "proposed", "commitStatuses"), from), "", pr)
+				// a branch the promoter does not merge itself waits for a person once its gates hold
+				if !autoMerge(ps.Object, kube.Str(env, "branch")) && allPassed(objs) {
+					objs[0].(*v1alpha1.Promotion).Status.State = v1alpha1.Waiting
+				}
+				out = append(out, objs...)
 			}
 		}
 	}
 	return out, nil
 }
 
-// pullRequest is the promotion PR the ChangeTransferPolicy of the environment branch opened.
-func (a *Adapter) pullRequest(ctx context.Context, ns, strategy, branch string) map[string]any {
+// policy is the ChangeTransferPolicy of the environment branch: its open promotion PR and history.
+func (a *Adapter) policy(ctx context.Context, ns, strategy, branch string) map[string]any {
 	ctps, err := kube.List(ctx, a.C, ChangeTransferPolicy, ns)
 	if err != nil {
 		return nil
@@ -118,24 +142,57 @@ func (a *Adapter) pullRequest(ctx context.Context, ns, strategy, branch string) 
 	for _, c := range ctps {
 		if kube.Str(c.Object, "spec", "activeBranch") == branch &&
 			(c.GetLabels()["promoter.argoproj.io/promotion-strategy"] == strategy || c.GetLabels()["promoter.argoproj.io/promotion-strategy"] == "") {
-			return kube.Map(c.Object, "status", "pullRequest")
+			return c.Object
 		}
 	}
 	return nil
 }
 
+// autoMerge tells whether the strategy merges promotions into branch by itself.
+func autoMerge(ps map[string]any, branch string) bool {
+	for _, e := range kube.Slice(ps, "spec", "environments") {
+		m, _ := e.(map[string]any)
+		if kube.Str(m, "branch") == branch {
+			if v, ok := m["autoMerge"].(bool); ok {
+				return v
+			}
+			return true // the CRD's default
+		}
+	}
+	return true
+}
+
+func allPassed(objs []client.Object) bool {
+	for _, o := range objs {
+		if g, ok := o.(*v1alpha1.Gate); ok && g.Status.State != v1alpha1.Succeeded {
+			return false
+		}
+	}
+	return true
+}
+
+// phases maps commit status keys to their phase: the environment's statuses, then the previous
+// environment's active ones (health gates) for keys it does not carry.
+func phases(statuses []any, from map[string]any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, s := range append(kube.Slice(from, "active", "commitStatuses"), statuses...) {
+		m, _ := s.(map[string]any)
+		out[kube.Str(m, "key")] = m
+	}
+	return out
+}
+
 // promotion builds the Promotion of revision over hop and the gates this engine holds; state ""
-// means open (waiting while a gate is not green).
-func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, revision string, statuses map[string]any,
+// means open (waiting while a gate is not green). hydrated is the environment branch commit the
+// release became there (what Argo CD deploys), when known.
+func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, revision, hydrated string, phases map[string]map[string]any,
 	state v1alpha1.State, pr map[string]any) []client.Object {
 	name := PromotionName(app.Name, revision, hop.To)
 	p := kube.Promotion(app.Namespace, name)
 	p.Spec = v1alpha1.PromotionSpec{App: app.Name, Flow: app.Flow.Name, From: hop.From, To: hop.To,
 		Release: v1alpha1.ReleaseRef{Revision: kube.Short(revision)}}
-	phases := map[string]string{}
-	for _, s := range kube.Slice(statuses, "commitStatuses") {
-		m, _ := s.(map[string]any)
-		phases[kube.Str(m, "key")] = kube.Str(m, "phase")
+	if hydrated != "" {
+		p.Status.Identifiers = map[string]string{"hydrated": kube.Short(hydrated)}
 	}
 	out := []client.Object{p}
 	needsPerson := false // Waiting means a person is needed: only a pending approval makes it so
@@ -147,10 +204,18 @@ func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, rev
 		}
 		g := kube.Gate(app.Namespace, gname)
 		g.Spec = v1alpha1.GateSpec{Kind: gd.Kind, Promotion: name, Binding: v1alpha1.Binding{Engine: a.Engine, Ref: gd.Source.Ref}}
-		g.Status.State = phaseState(phases[gd.Source.Ref["key"]], gd.Kind == "approval")
+		cs, reported := phases[gd.Source.Ref["key"]]
+		g.Status.State = phaseState(kube.Str(cs, "phase"), gd.Kind == "approval")
+		g.Status.Notes = kube.Str(cs, "description") // what the check said, as the tool shows it
+		if u := kube.Str(cs, "url"); u != "" {
+			g.Status.Links = []v1alpha1.Link{{Kind: "check", URL: u, Label: gd.Name}}
+		}
+		if !reported && state == v1alpha1.Succeeded {
+			g.Status.State = v1alpha1.Succeeded // merged: its gates held (the tool keeps only the live ones)
+		}
 		switch g.Status.State {
 		case v1alpha1.Succeeded, v1alpha1.Failed:
-			g.Status.DecidedBy = "eda"
+			g.Status.DecidedBy = "policy" // a check the tool decides
 		case v1alpha1.Waiting:
 			needsPerson = true
 		}
@@ -165,6 +230,7 @@ func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, rev
 	}
 	if pr != nil {
 		id := kube.Str(pr, "id")
+		p.Status.StartedAt, p.Status.FinishedAt = kube.Time(pr, "prCreationTime"), kube.Time(pr, "prMergeTime")
 		p.Status.Execution = &v1alpha1.Execution{Engine: a.Engine, ID: "!" + id, URL: kube.Str(pr, "url"), State: p.Status.State}
 		if u := kube.Str(pr, "url"); u != "" {
 			p.Status.Links = []v1alpha1.Link{{Kind: "mr", URL: u, Label: "Promotion MR !" + id}}
