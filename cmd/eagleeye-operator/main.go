@@ -32,6 +32,7 @@ import (
 	aobridge "github.com/openshiftkraft/eagleeye/internal/bridge/ao"
 	bridge "github.com/openshiftkraft/eagleeye/internal/bridge/tekton"
 	promoterflows "github.com/openshiftkraft/eagleeye/internal/flowsource/promoter"
+	templateflows "github.com/openshiftkraft/eagleeye/internal/flowsource/templates"
 	flowsource "github.com/openshiftkraft/eagleeye/internal/flowsource/tekton"
 	"github.com/openshiftkraft/eagleeye/internal/gitlab"
 	"github.com/openshiftkraft/eagleeye/internal/live"
@@ -43,11 +44,12 @@ func main() {
 	interval := flag.Duration("interval", 30*time.Second, "time between observations")
 	once := flag.Bool("once", false, "observe and apply once, then exit")
 	secretsNS := flag.String("secrets-namespace", "eagleeye-system", "namespace of the eagleeye-engine-<name> Secrets")
+	templatesNS := flag.String("templates-namespace", "eagleeye-templates", "namespace of the onboarding template catalog (its end-to-end flow)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := runLive(ctx, *secretsNS, *interval, *once); err != nil {
+	if err := runLive(ctx, *secretsNS, *templatesNS, *interval, *once); err != nil {
 		slog.Error("eagleeye-operator", "err", err)
 		os.Exit(1)
 	}
@@ -59,7 +61,7 @@ func main() {
 // flowsInterval is how often runs are recorded (the other readers follow --interval).
 const flowsInterval = 5 * time.Second
 
-func runLive(ctx context.Context, secretsNS string, interval time.Duration, once bool) error {
+func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.Duration, once bool) error {
 	cfg, err := config.GetConfig()
 	if err != nil {
 		return err
@@ -97,6 +99,9 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 		}()
 	}
 	for {
+		if err := syncTemplateFlows(ctx, c, templatesNS); err != nil {
+			slog.Error("template flows", "err", err)
+		}
 		onboardApps(ctx, c, secrets, trust)
 		engines, errs := live.Engines(ctx, c, secretsNS, secrets, trust)
 		for _, err := range errs {
@@ -323,6 +328,19 @@ func kubeAccess(cfg *rest.Config) (mcp.Kube, error) {
 		return lines, nil
 	}
 	return mcp.Kube{Token: token, PodLogs: logs}, nil
+}
+
+// syncTemplateFlows writes the onboarding catalog's end-to-end flow (internal/flowsource/templates).
+func syncTemplateFlows(ctx context.Context, c client.Client, ns string) error {
+	flows, err := templateflows.Flows(ctx, c, ns)
+	if err != nil || len(flows) == 0 {
+		return err
+	}
+	objs := make([]client.Object, 0, len(flows))
+	for _, f := range flows {
+		objs = append(objs, f)
+	}
+	return apply(ctx, c, templateflows.Source, objs)
 }
 
 // syncPromotionFlows writes the PromotionFlows projected from the namespace's GitOps Promoter
