@@ -1034,12 +1034,12 @@ export const ReleaseIdentityView: FC<{ envs: EnvRelease[]; diffs: ManifestDiff[]
           {envs.map((e) => (
             <Tr key={e.name}>
               <Td dataLabel="Environment">{envTitle(e.name)}</Td>
-              <Td dataLabel="Source commit">{e.release ? <code>{e.release.drySha.slice(0, 8)}</code> : <Muted>no release yet</Muted>}</Td>
+              <Td dataLabel="Source commit">{e.release ? <Ext href={e.commitUrl}><code>{e.release.drySha.slice(0, 8)}</code></Ext> : <Muted>no release yet</Muted>}</Td>
               {names.map((n) => (
                 <Td key={n} dataLabel={n}><code>{digest(e.release?.images[n]?.split('@')[1])}</code></Td>
               ))}
               <Td dataLabel="Manifests"><code>{e.release ? e.release.manifestsHash.slice(0, 16) : '-'}</code></Td>
-              <Td dataLabel="Branch head"><code>{e.head?.slice(0, 8) || '-'}</code> <Muted>{e.branch}</Muted></Td>
+              <Td dataLabel="Branch head">{e.head ? <Ext href={e.headUrl}><code>{e.head.slice(0, 8)}</code></Ext> : <code>-</code>} <Muted>{e.branch}</Muted></Td>
             </Tr>
           ))}
         </Tbody>

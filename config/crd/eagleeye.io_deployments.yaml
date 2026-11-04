@@ -196,6 +196,36 @@ spec:
                 x-kubernetes-list-type: map
               reason:
                 type: string
+              release:
+                description: Release is what the environment's branch holds, for the
+                  release identity view.
+                properties:
+                  branch:
+                    type: string
+                  commitUrl:
+                    type: string
+                  drySha:
+                    description: DrySHA is the source commit the branch was rendered
+                      from.
+                    type: string
+                  head:
+                    type: string
+                  headUrl:
+                    type: string
+                  images:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  manifests:
+                    description: Manifests are left out when too large to keep on
+                      the object.
+                    type: string
+                  manifestsHash:
+                    type: string
+                required:
+                - branch
+                - head
+                type: object
               source:
                 description: Source records which adapter last wrote an object and
                   when.

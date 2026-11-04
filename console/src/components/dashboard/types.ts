@@ -74,6 +74,8 @@ export type EnvRelease = {
   name: string;
   branch: string;
   head?: string | null;
+  headUrl?: string;
+  commitUrl?: string;
   release?: { drySha: string; images: Record<string, string>; manifestsHash: string } | null;
 };
 export type DiffLine = { op: '+' | '-' | ' ' | '@' | 'h'; text: string; expected: boolean };

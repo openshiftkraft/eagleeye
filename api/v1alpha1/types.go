@@ -650,6 +650,22 @@ type DeploymentStatus struct {
 	History []Rollout `json:"history,omitempty"`
 	// Events holds the latest events, newest first.
 	Events []Event `json:"events,omitempty"`
+	// Release is what the environment's branch holds, for the release identity view.
+	Release *EnvironmentRelease `json:"release,omitempty"`
+}
+
+// EnvironmentRelease is the head of an environment branch: its release.json and rendered manifests.
+type EnvironmentRelease struct {
+	Branch  string `json:"branch"`
+	Head    string `json:"head"`
+	HeadURL string `json:"headUrl,omitempty"`
+	// DrySHA is the source commit the branch was rendered from.
+	DrySHA        string            `json:"drySha,omitempty"`
+	CommitURL     string            `json:"commitUrl,omitempty"`
+	Images        map[string]string `json:"images,omitempty"`
+	ManifestsHash string            `json:"manifestsHash,omitempty"`
+	// Manifests are left out when too large to keep on the object.
+	Manifests string `json:"manifests,omitempty"`
 }
 
 // +kubebuilder:object:root=true

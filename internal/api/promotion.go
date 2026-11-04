@@ -54,15 +54,17 @@ type dRelease struct {
 }
 
 type dEnvRelease struct {
-	Name    string    `json:"name"`
-	Branch  string    `json:"branch"`
-	Head    string    `json:"head,omitempty"`
-	Release *dRelease `json:"release"`
+	Name      string    `json:"name"`
+	Branch    string    `json:"branch"`
+	Head      string    `json:"head,omitempty"`
+	HeadURL   string    `json:"headUrl,omitempty"`
+	CommitURL string    `json:"commitUrl,omitempty"`
+	Release   *dRelease `json:"release"`
 }
 
 type dReleaseIdentity struct {
-	Environments []dEnvRelease `json:"environments"`
-	Diffs        []any         `json:"diffs"`
+	Environments []dEnvRelease   `json:"environments"`
+	Diffs        []dManifestDiff `json:"diffs"`
 }
 
 func (ix *index) flowOf(a *v1alpha1.App) *v1alpha1.PromotionFlow {
@@ -262,8 +264,8 @@ func (ix *index) compare(a *v1alpha1.App, envs []dEnvironment) []dCompare {
 	return out
 }
 
-// releaseIdentity is what each environment runs: source commit and image digests. Shown when a
-// GitOps Promoter hop keeps environment branches.
+// releaseIdentity is what each environment's branch holds, and the manifest diff between
+// neighbours. Shown when a GitOps Promoter hop keeps environment branches.
 func (ix *index) releaseIdentity(a *v1alpha1.App, deps []*v1alpha1.Deployment) *dReleaseIdentity {
 	pf := ix.flowOf(a)
 	if pf == nil || !slices.ContainsFunc(pf.Spec.Promotions, func(p v1alpha1.PromotionDef) bool {
@@ -272,14 +274,19 @@ func (ix *index) releaseIdentity(a *v1alpha1.App, deps []*v1alpha1.Deployment) *
 	}) {
 		return nil
 	}
-	ri := &dReleaseIdentity{Environments: []dEnvRelease{}, Diffs: []any{}}
-	for _, d := range deps {
-		er := dEnvRelease{Name: d.Spec.Environment, Branch: "environment/" + d.Spec.Environment, Head: d.Status.Identifiers["revision"]}
-		if img := d.Status.Image; img != nil {
-			er.Release = &dRelease{DrySha: d.Status.Identifiers["revision"],
-				Images: map[string]string{img.Name: img.Ref + "@" + img.Digest}}
+	ri := &dReleaseIdentity{Environments: []dEnvRelease{}, Diffs: []dManifestDiff{}}
+	for i, d := range deps {
+		er := dEnvRelease{Name: d.Spec.Environment, Branch: "environment/" + d.Spec.Environment}
+		if r := d.Status.Release; r != nil {
+			er.Branch, er.Head, er.HeadURL, er.CommitURL = r.Branch, r.Head, r.HeadURL, r.CommitURL
+			if r.DrySHA != "" {
+				er.Release = &dRelease{DrySha: r.DrySHA, Images: r.Images, ManifestsHash: r.ManifestsHash}
+			}
 		}
 		ri.Environments = append(ri.Environments, er)
+		if i > 0 {
+			ri.Diffs = append(ri.Diffs, manifestDiff(deps[i-1], d))
+		}
 	}
 	return ri
 }

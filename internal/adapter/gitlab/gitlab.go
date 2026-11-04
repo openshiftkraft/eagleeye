@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 	"github.com/openshiftkraft/eagleeye/internal/adapter"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/kube"
 	"github.com/openshiftkraft/eagleeye/internal/correlate"
 )
 
@@ -167,8 +170,116 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			}
 			out = append(out, Objects(app, prj.WebURL, prj.DefaultBranch, mr, commits, issues)...)
 		}
+		rel, err := a.releases(ctx, app, p, prj.WebURL)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rel...)
 	}
 	return out, nil
+}
+
+// raw reads a path as it is; nil when it does not exist.
+func (a *Adapter) raw(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(a.BaseURL, "/")+"/api/v4"+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("PRIVATE-TOKEN", a.Token)
+	hc := a.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("gitlab GET %s: %s", path, resp.Status)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+// maxManifests keeps a Deployment well under the API server's object size limit.
+const maxManifests = 256 * 1024
+
+// branchReleases keeps what a branch head held: a commit does not change, by project and head.
+var branchReleases sync.Map
+
+// releases reads release.json and manifests/all.yaml at the head of each environment's branch.
+func (a *Adapter) releases(ctx context.Context, app correlate.AppRef, p, webURL string) ([]client.Object, error) {
+	if app.Flow == nil {
+		return nil, nil
+	}
+	var out []client.Object
+	for _, env := range app.Flow.Spec.Environments {
+		branch := "environment/" + env.Name
+		body, err := a.raw(ctx, p+"/repository/branches/"+url.PathEscape(branch))
+		if err != nil {
+			return nil, err
+		}
+		if body == nil {
+			continue
+		}
+		var b struct {
+			Commit struct {
+				ID string `json:"id"`
+			} `json:"commit"`
+		}
+		if err := json.Unmarshal(body, &b); err != nil {
+			return nil, err
+		}
+		rel, err := a.release(ctx, p, webURL, branch, b.Commit.ID)
+		if err != nil {
+			return nil, err
+		}
+		d := kube.Deployment(app.Namespace, app.Name+"-"+env.Name)
+		d.Spec = v1alpha1.DeploymentSpec{App: app.Name, Environment: env.Name}
+		d.Status.Release = rel
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+func (a *Adapter) release(ctx context.Context, p, webURL, branch, head string) (*v1alpha1.EnvironmentRelease, error) {
+	key := p + "@" + branch + "@" + head
+	if r, ok := branchReleases.Load(key); ok {
+		return r.(*v1alpha1.EnvironmentRelease).DeepCopy(), nil
+	}
+	rel := &v1alpha1.EnvironmentRelease{Branch: branch, Head: head, HeadURL: webURL + "/-/commit/" + head}
+	file := func(name string) ([]byte, error) {
+		return a.raw(ctx, p+"/repository/files/"+url.PathEscape(name)+"/raw?ref="+head)
+	}
+	body, err := file("release.json")
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		var f struct {
+			DrySHA        string            `json:"drySha"`
+			Images        map[string]string `json:"images"`
+			ManifestsHash string            `json:"manifestsHash"`
+		}
+		if json.Unmarshal(body, &f) == nil {
+			rel.DrySHA, rel.Images, rel.ManifestsHash = f.DrySHA, f.Images, f.ManifestsHash
+			if f.DrySHA != "" {
+				rel.CommitURL = webURL + "/-/commit/" + f.DrySHA
+			}
+		}
+	}
+	man, err := file("manifests/all.yaml")
+	if err != nil {
+		return nil, err
+	}
+	if len(man) <= maxManifests {
+		rel.Manifests = string(man)
+	}
+	branchReleases.Store(key, rel.DeepCopy())
+	return rel, nil
 }
 
 // ChangeName is the name the views and the other readers share for an app's merge request.
