@@ -11,6 +11,7 @@ import {
   EmptyStateBody,
   Flex,
   FlexItem,
+  Icon,
   Label,
   LabelGroup,
   Modal,
@@ -18,8 +19,6 @@ import {
   ModalFooter,
   ModalHeader,
   PageSection,
-  ProgressStep,
-  ProgressStepper,
   SearchInput,
   Spinner,
   Switch,
@@ -27,11 +26,12 @@ import {
   Tooltip,
 } from '@patternfly/react-core';
 import {
-  CheckCircleIcon, ExclamationCircleIcon, EyeIcon, OutlinedQuestionCircleIcon, ShieldAltIcon, SyncAltIcon,
+  CheckCircleIcon, ExclamationCircleIcon, ExclamationTriangleIcon, EyeIcon, HandPaperIcon, InProgressIcon, LongArrowAltRightIcon,
+  OutlinedCircleIcon, OutlinedQuestionCircleIcon, ShieldAltIcon, SyncAltIcon,
 } from '@patternfly/react-icons';
 import { ExpandableRowContent, Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { FC, ReactNode } from 'react';
 import { Link } from 'react-router';
 
@@ -170,7 +170,7 @@ const TARGET_PHASE: Record<string, ['blue' | 'green' | 'orange' | 'red' | 'grey'
 };
 
 type Variant = 'default' | 'success' | 'info' | 'pending' | 'warning' | 'danger';
-type Step = { title: string; href?: string; variant: Variant; current?: boolean; description?: ReactNode; descHref?: string };
+type Step = { title: string; href?: string; variant: Variant; current?: boolean; description?: ReactNode; descHref?: string; manual?: boolean };
 
 /** An internal console path opens in place, anything else (GitLab) in a new tab. */
 const To: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
@@ -202,7 +202,7 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
     },
     {
       // approved on the plan issue, or in the tool the flow delegates the approval to (AO)
-      title: 'Approval', href: t.approval?.url || issueUrl,
+      title: 'Approval', manual: true, href: t.approval?.url || issueUrl,
       variant: t.approval && !t.approval.waiting ? 'success' : ph === 'plan-review' ? 'warning' : 'pending',
       current: ph === 'plan-review',
       description: ph === 'plan-review' ? (t.approval?.where ? `approve the plan in ${t.approval.where}` : 'comment "Approved" on the plan issue')
@@ -253,22 +253,62 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
   ];
 };
 
+/** A step's state: green tick when done, the status colours otherwise. */
+const StepState: FC<{ variant: Variant; word: string }> = ({ variant, word }) => {
+  switch (variant) {
+    case 'success':
+      return <Icon isInline status="success" title={word}><CheckCircleIcon /></Icon>;
+    case 'info':
+      return <Icon isInline status="info" title={word}><InProgressIcon /></Icon>;
+    case 'warning':
+      return <Icon isInline status="warning" title={word}><ExclamationTriangleIcon /></Icon>;
+    case 'danger':
+      return <Icon isInline status="danger" title={word}><ExclamationCircleIcon /></Icon>;
+    default:
+      return <Icon isInline title={word} style={{ color: 'var(--pf-t--global--icon--color--subtle)' }}><OutlinedCircleIcon /></Icon>;
+  }
+};
+
 const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) => {
   const word: Record<Variant, string> = {
     success: 'done', info: 'in progress', warning: 'waiting', danger: 'failed', pending: 'not started', default: 'not started',
   };
   return (
-    <ProgressStepper isCenterAligned aria-label={`remediation steps of ${t.app}`}>
+    // the steps as a workflow: a box per step with its state inside, arrows between them
+    <div role="list" aria-label={`remediation steps of ${t.app}`}
+      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', gap: 'var(--pf-t--global--spacer--sm)' }}>
       {stepsOf(t, app).map((st, i) => (
-        <ProgressStep key={st.title} id={`${t.app}-step-${i}`} titleId={`${t.app}-step-${i}-title`}
-          variant={st.variant} isCurrent={st.current}
-          description={['info', 'warning', 'danger'].includes(st.variant)
-            ? <><div>{word[st.variant]}</div>{st.description && <div><To href={st.descHref}>{st.description}</To></div>}</>
-            : undefined}>
-          <To href={st.href}>{st.title}</To>
-        </ProgressStep>
+        <Fragment key={st.title}>
+          {i > 0 && (
+            <Icon size="lg" aria-hidden="true" style={{ alignSelf: 'center', flex: 'none', color: 'var(--pf-t--global--icon--color--subtle)' }}><LongArrowAltRightIcon /></Icon>
+          )}
+          <div role="listitem" aria-current={st.current ? 'step' : undefined} style={{
+            border: `${st.current ? 2 : 1}px solid var(--pf-t--global--border--color--${st.current ? 'hover' : 'default'})`,
+            borderRadius: 'var(--pf-t--global--border--radius--small)',
+            padding: 'var(--pf-t--global--spacer--md)',
+            flex: '1 1 0', minWidth: 110, textAlign: 'center', position: 'relative',
+            background: 'var(--pf-t--global--background--color--secondary--default)',
+            fontSize: 'var(--pf-t--global--font--size--body--lg)',
+          }}>
+            {st.manual && (
+              <HandPaperIcon aria-label="manual step" style={{
+                position: 'absolute', top: 'var(--pf-t--global--spacer--xs)', right: 'var(--pf-t--global--spacer--xs)',
+              }} />
+            )}
+            <span style={{ whiteSpace: 'nowrap' }}>
+              <StepState variant={st.variant} word={word[st.variant]} />{' '}
+              <To href={st.href}>{st.title}</To>
+            </span>
+            {['info', 'warning', 'danger'].includes(st.variant) && (
+              <div style={{ fontSize: 'var(--pf-t--global--font--size--body--sm)' }}>
+                <div>{word[st.variant]}</div>
+                {st.description && <div><To href={st.descHref}>{st.description}</To></div>}
+              </div>
+            )}
+          </div>
+        </Fragment>
       ))}
-    </ProgressStepper>
+    </div>
   );
 };
 
