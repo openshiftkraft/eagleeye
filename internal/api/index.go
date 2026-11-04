@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"strings"
+	"sync"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -24,12 +25,27 @@ func load(ctx context.Context, c client.Reader, ns string) (*index, error) {
 		"Change": &v1alpha1.ChangeList{}, "Check": &v1alpha1.CheckList{}, "Gate": &v1alpha1.GateList{},
 		"Build": &v1alpha1.BuildList{}, "Deployment": &v1alpha1.DeploymentList{}, "SBOM": &v1alpha1.SBOMList{},
 		"Workflow": &v1alpha1.WorkflowList{}, "PromotionFlow": &v1alpha1.PromotionFlowList{},
-		"Promotion": &v1alpha1.PromotionList{},
+		"Promotion": &v1alpha1.PromotionList{}, "Flow": &v1alpha1.FlowList{}, "StepRun": &v1alpha1.StepRunList{},
+		"TestRun": &v1alpha1.TestRunList{},
+	}
+	// the kinds are listed in parallel: a view waits for the slowest list, not for their sum
+	var wg sync.WaitGroup
+	errs := make(chan error, len(lists))
+	for _, l := range lists {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := c.List(ctx, l, client.InNamespace(ns)); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	if err := <-errs; err != nil {
+		return nil, err
 	}
 	for kind, l := range lists {
-		if err := c.List(ctx, l, client.InNamespace(ns)); err != nil {
-			return nil, err
-		}
 		for _, o := range items(l) {
 			ix.objs[o.GetNamespace()+"/"+kind+"/"+o.GetName()] = o
 			ix.byKind[kind] = append(ix.byKind[kind], o)
@@ -99,6 +115,18 @@ func items(l client.ObjectList) []client.Object {
 			add(&l.Items[i])
 		}
 	case *v1alpha1.PromotionList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.FlowList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.StepRunList:
+		for i := range l.Items {
+			add(&l.Items[i])
+		}
+	case *v1alpha1.TestRunList:
 		for i := range l.Items {
 			add(&l.Items[i])
 		}

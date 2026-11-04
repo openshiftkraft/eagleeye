@@ -170,14 +170,15 @@ const TARGET_PHASE: Record<string, ['blue' | 'green' | 'orange' | 'red' | 'grey'
 };
 
 type Variant = 'default' | 'success' | 'info' | 'pending' | 'warning' | 'danger';
-type Step = { title: string; href?: string; variant: Variant; current?: boolean; description?: string; descHref?: string };
+type Step = { title: string; href?: string; variant: Variant; current?: boolean; description?: ReactNode; descHref?: string };
 
 /** An internal console path opens in place, anything else (GitLab) in a new tab. */
 const To: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
   !href ? <>{children}</> : href.startsWith('/') ? <Link to={href}>{children}</Link>
     : <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
 
-const jobPath = (name?: string) => (name ? `/k8s/ns/cve-response/jobs/${name}/pods` : undefined);
+// an agent run: a Job of the prototype's controller, or a console path given by the API (a TaskRun)
+const jobPath = (name?: string) => (!name ? undefined : name.startsWith('/') ? name : `/k8s/ns/cve-response/jobs/${name}/pods`);
 
 /** The steps of one app's remediation, each one real action with a link to its evidence:
  *  plan (issue) -> approval (comment) -> change (MR) -> checks -> merge -> build -> each environment. */
@@ -200,10 +201,13 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
       current: ph === 'planning', description: ph === 'planning' ? 'the agent is writing the plan' : undefined, descHref: job('plan'),
     },
     {
-      title: 'Approval', href: issueUrl,
-      variant: t.approval ? 'success' : ph === 'plan-review' ? 'warning' : 'pending',
-      current: ph === 'plan-review', description: ph === 'plan-review' ? 'comment "Approved" on the plan issue' : undefined,
-      descHref: issueUrl,
+      // approved on the plan issue, or in the tool the flow delegates the approval to (AO)
+      title: 'Approval', href: t.approval?.url || issueUrl,
+      variant: t.approval && !t.approval.waiting ? 'success' : ph === 'plan-review' ? 'warning' : 'pending',
+      current: ph === 'plan-review',
+      description: ph === 'plan-review' ? (t.approval?.where ? `approve the plan in ${t.approval.where}` : 'comment "Approved" on the plan issue')
+        : undefined,
+      descHref: t.approval?.url || issueUrl,
     },
     {
       title: 'Change', href: mr?.url || job('code'),
@@ -227,7 +231,9 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
     {
       title: 'Build', href: t.build?.url,
       variant: built ? 'success' : merged ? 'info' : 'pending',
-      current: merged && !built, description: merged && !built ? 'the app\'s pipeline is building' : undefined,
+      // a spinner, linking to the build's PipelineRun
+      current: merged && !built,
+      description: merged && !built ? <Spinner size="md" aria-label="the app's pipeline is building" /> : undefined,
       descHref: t.build?.url,
     },
     ...envs.map((e): Step => {
@@ -509,7 +515,8 @@ const PatchModal: FC<{
 /** CVE Remediation: which apps and environments run a vulnerable version, patch them, follow the fix. */
 export const CveImpactPage: FC = () => {
   const [live, setLive] = useState(false);
-  const view = usePolled<CveView>(fetchCve, live ? 10000 : 30000);
+  // while a campaign moves, every few seconds: its steps show as they happen
+  const view = usePolled<CveView>(fetchCve, live ? 5000 : 30000);
   const v = view.data;
   const [picked, setPicked] = useState<string[] | null>(null);
   const [targets, setTargets] = useState<string[]>([]);
@@ -524,8 +531,10 @@ export const CveImpactPage: FC = () => {
   const shown = advisories.filter((a) => !q || JSON.stringify([a.id, a.summary, a.packages, a.severity, a.source]).toLowerCase().includes(q.toLowerCase()));
   const selAdvs = advisories.filter((a) => sel.includes(a.name));
   const rows = selAdvs.flatMap((a) => a.impact.map((r) => ({ ...r, cve: a.id })));
-  const affectedApps = (v?.apps || []).filter((app) => rows.some((r) => r.app === app.name));
-  const campaigns = (v?.campaigns || []).filter((c) => c.spec.advisories.some((a) => sel.includes(a)));
+  // impacted = still runs a vulnerable version somewhere; an app fixed everywhere is no longer listed
+  const affectedApps = (v?.apps || []).filter((app) => rows.some((r) => r.app === app.name && r.state === 'vulnerable'));
+  // every campaign until CVEs are selected, then only theirs
+  const campaigns = (v?.campaigns || []).filter((c) => !sel.length || c.spec.advisories.some((a) => sel.includes(a)));
   const toggleAdv = (name: string, on: boolean) => setPicked(on ? [...sel, name] : sel.filter((n) => n !== name));
 
   return (
@@ -613,6 +622,7 @@ export const CveImpactPage: FC = () => {
               </FlexItem>
             </Flex>
             {!selAdvs.length && <Muted>Select one or more advisories to see their impact.</Muted>}
+            {selAdvs.length > 0 && !affectedApps.length && <Muted>No application runs a vulnerable version.</Muted>}
             {selAdvs.length > 0 && affectedApps.map((app) => (
               <AppImpact key={app.name} app={app} rows={rows.filter((r) => r.app === app.name)} canPatch={v.canPatch}
                 selected={targets.includes(app.name)}
@@ -622,7 +632,7 @@ export const CveImpactPage: FC = () => {
             <Title headingLevel="h2" size="lg" style={{ marginTop: 'var(--pf-t--global--spacer--xl)' }}>
               Remediation campaigns<Help text="Each campaign patches the selected applications for the selected CVEs. Per application: the issue, the bot's patch and tests, the merge request and who merged it, then each environment turning patched once its running image carries the fixed version." />
             </Title>
-            {campaigns.length === 0 && <Muted>No campaign for the selected CVEs.</Muted>}
+            {campaigns.length === 0 && <Muted>{sel.length ? 'No campaign for the selected CVEs.' : 'No campaign yet.'}</Muted>}
             {campaigns.map((c) => <CampaignCard key={c.name} c={c} apps={v.apps} canPatch={v.canPatch} onChange={view.reload} />)}
           </>
         )}

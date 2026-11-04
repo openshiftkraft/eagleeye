@@ -29,5 +29,12 @@ func Mapper() meta.RESTMapper {
 	for _, k := range []string{"Project", "ProjectList"} {
 		m.AddSpecific(project.WithKind(k), project.WithResource("projects"), project.WithResource("project"), meta.RESTScopeRoot)
 	}
+	// what the API creates as the caller: a conductor's start object, and who the caller is
+	tekton := schema.GroupVersion{Group: "tekton.dev", Version: "v1"}
+	for _, k := range []string{"PipelineRun", "PipelineRunList"} {
+		m.AddSpecific(tekton.WithKind(k), tekton.WithResource("pipelineruns"), tekton.WithResource("pipelinerun"), meta.RESTScopeNamespace)
+	}
+	authn := schema.GroupVersion{Group: "authentication.k8s.io", Version: "v1"}
+	m.AddSpecific(authn.WithKind("SelfSubjectReview"), authn.WithResource("selfsubjectreviews"), authn.WithResource("selfsubjectreview"), meta.RESTScopeRoot)
 	return m
 }

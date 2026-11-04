@@ -148,12 +148,16 @@ const Node: FC<{
   );
 };
 
-/** A lane: nodes left to right with arrows between them, wrapping on narrow screens. */
-const Lane: FC<{ title: string; subtitle: string; tail?: ReactNode; children: ReactNode[] }> = ({ title, subtitle, tail, children }) => (
-  <div style={{ marginBottom: 'var(--pf-t--global--spacer--xl)' }}>
+/** A lane: nodes left to right with arrows between them, wrapping on narrow screens (or on one
+ *  line, scrolling sideways, when oneLine). */
+const Lane: FC<{ title: string; subtitle: string; tail?: ReactNode; oneLine?: boolean; children: ReactNode[] }> = ({
+  title, subtitle, tail, oneLine, children,
+}) => (
+  <div style={{ marginBottom: 'var(--pf-t--global--spacer--xl)', ...(oneLine ? { overflowX: 'auto' } : {}) }}>
     <Title headingLevel="h2" size="lg">{title}</Title>
     <Content component="p"><Muted>{subtitle}</Muted></Content>
-    <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsStretch' }}>
+    <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsStretch' }}
+      flexWrap={oneLine ? { default: 'nowrap' } : undefined}>
       {children.flatMap((c, i) => [
         ...(i ? [<FlexItem key={`a${i}`} alignSelf={{ default: 'alignSelfCenter' }}><ArrowRightIcon /></FlexItem>] : []),
         <FlexItem key={`n${i}`}>{c}</FlexItem>,
@@ -288,19 +292,20 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null }> = ({ c, traces 
             <LabelGroup>{mr.labels.map((l) => <Label key={l} isCompact color={l === 'ai-assisted' ? 'purple' : 'grey'}>{l}</Label>)}</LabelGroup>
           )}
           <div><Muted>checks:</Muted> <RunLine run={c.check} /></div>
-          {c.check?.tests && <div><Muted>{c.check.tests}</Muted></div>}
+          {c.check?.tests && <div><Muted>{c.check.testsUrl ? <Ext href={c.check.testsUrl}>{c.check.tests}</Ext> : c.check.tests}</Muted></div>}
         </>
       )}
     </Node>,
   ];
 
   const mainN = ++n;
-  const delivery: ReactNode[] = [];
+  // Build and sign ends the change: Delivery holds only the environments, on one line
+  const built: ReactNode[] = [];
   if (shown('build')) {
-    delivery.push(
+    built.push(
       <Node key="build" n={++n} title="Build and sign" help={HELP.build} now={now('build')} actor={{ kind: 'platform', who: 'main pipeline, Tekton Chains' }}>
         <RunLine run={c.build} />
-        {c.build?.tests && <div><Muted>tests: {c.build.tests}</Muted></div>}
+        {c.build?.tests && <div><Muted>tests: {c.build.testsUrl ? <Ext href={c.build.testsUrl}>{c.build.tests}</Ext> : c.build.tests}</Muted></div>}
         <List isPlain>
           {(c.build?.images || []).map((i) => (
             <ListItem key={i.component}>
@@ -317,6 +322,7 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null }> = ({ c, traces 
       </Node>,
     );
   }
+  const delivery: ReactNode[] = [];
   for (const p of c.promotions) {
     if (!shown(`promotion:${p.env}`)) continue;
     const d = c.deployments.find((x) => x.env === p.env);
@@ -332,18 +338,20 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null }> = ({ c, traces 
 
   return (
     <>
-      <Lane title="The change" subtitle="Who asked, what the agent and the developer did, who approved the merge into main.">
+      <Lane title="The change"
+        subtitle="Who asked, what the agent and the developer did, who approved the merge into main, what the platform built from it.">
         {[
           ...change,
           <Node key="main" n={mainN} title="Merged into main" help={HELP.main} actor={c.main.actor}>
             <Ext href={c.main.url}>{c.main.short}</Ext> {c.main.title}
             <div><Muted>{mr?.mergedAt ? <>merged <When at={mr.mergedAt} /></> : <When at={c.main.at} />}</Muted></div>
           </Node>,
+          ...built,
         ]}
       </Lane>
 
-      <Lane title="Delivery" tail={!stopped && <NextHint steps={c.steps} />}
-        subtitle="What the platform built from that commit (signed images, the same release.json for every environment), then its promotion through each environment.">
+      <Lane title="Delivery" oneLine tail={!stopped && <NextHint steps={c.steps} />}
+        subtitle="The release's promotion through each environment.">
         {delivery}
       </Lane>
     </>

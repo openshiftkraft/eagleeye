@@ -20,10 +20,13 @@ import (
 // takes effect without a rebuild or restart:
 //   - ConfigMap eagleeye-cluster-ca: the cluster's trust bundle, injected by OpenShift
 //     (label config.openshift.io/inject-trusted-cabundle);
+//   - ConfigMap eagleeye-service-ca: the CA of in-cluster services' certificates, injected by
+//     OpenShift (annotation service.beta.openshift.io/inject-cabundle);
 //   - ConfigMap eagleeye-trusted-ca: CAs added for EagleEye, any keys, PEM;
 //   - key ca.crt of Secret eagleeye-engine-<name>: a CA for that engine only.
 const (
 	ClusterCA = "eagleeye-cluster-ca"
+	ServiceCA = "eagleeye-service-ca"
 	TrustedCA = "eagleeye-trusted-ca"
 	EngineCA  = "ca.crt"
 )
@@ -39,7 +42,7 @@ func TrustIn(c client.Reader, ns string, secrets Secrets) Trust {
 	return func(ctx context.Context, engine string) (*http.Client, error) {
 		type pem struct{ from, data string }
 		var pems []pem
-		for _, name := range []string{ClusterCA, TrustedCA} {
+		for _, name := range []string{ClusterCA, ServiceCA, TrustedCA} {
 			var cm corev1.ConfigMap
 			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &cm); apierrors.IsNotFound(err) {
 				continue

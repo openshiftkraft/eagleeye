@@ -75,6 +75,13 @@ spec:
                             type: string
                           description:
                             type: string
+                          from:
+                            description: |-
+                              From is what EagleEye fills the param with when it starts the flow from a context
+                              (annotation eagleeye.io/params): advisory (CVE ids), advisory.package, advisory.fixed,
+                              app.project (GitLab path), app.name, campaign (its name), campaign.inputs (JSON files:
+                              advisories, impact, app).
+                            type: string
                           name:
                             type: string
                           required:

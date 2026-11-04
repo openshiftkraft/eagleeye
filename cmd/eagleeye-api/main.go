@@ -31,7 +31,8 @@ func main() {
 	addr := flag.String("addr", ":8443", "listen address")
 	tlsDir := flag.String("tls-dir", "", "directory with tls.crt and tls.key (serving certificate); plain HTTP when empty")
 	kubeconfig := flag.String("kubeconfig", "", "development: read as this kubeconfig's user instead of the caller")
-	eventTokens := flag.String("events-tokens", "", "file of 'source token' lines: enables POST /events for those sources")
+	eventTokens := flag.String("events-tokens", "", "file of 'source token' lines: enables POST /events and POST /advisories for those sources")
+	advisoriesNS := flag.String("advisories-namespace", "eagleeye-security", "namespace of the Advisories received on POST /advisories")
 	flag.Parse()
 
 	var readerFor api.ReaderFor
@@ -43,6 +44,7 @@ func main() {
 	if *kubeconfig != "" {
 		cfg, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
 		must(err)
+		fast(cfg)
 		c, err := client.New(cfg, client.Options{Scheme: decode.Scheme, Mapper: decode.Mapper()})
 		must(err)
 		readerFor, own = api.Fixed(c), cfg
@@ -50,6 +52,7 @@ func main() {
 	} else {
 		cfg, err := rest.InClusterConfig()
 		must(err)
+		fast(cfg)
 		readerFor, own = api.UserToken(cfg), cfg
 		onb.WriterFor = api.UserTokenWriter(cfg)
 	}
@@ -65,6 +68,7 @@ func main() {
 		must(err)
 		in := events.New(c, tokens)
 		mux.Handle("POST /events", in)
+		mux.Handle("POST /advisories", &events.Advisories{C: c, Tokens: tokens, Namespace: *advisoriesNS})
 		go func() {
 			for range time.Tick(30 * time.Second) {
 				in.Retry(context.Background())
@@ -82,6 +86,12 @@ func main() {
 		err = srv.ListenAndServe()
 	}
 	must(err)
+}
+
+// fast lifts client-go's default rate limit (5 requests/s, bursts of 10): a view lists its
+// kinds in parallel, about twenty requests at once.
+func fast(cfg *rest.Config) {
+	cfg.QPS, cfg.Burst = 50, 100
 }
 
 // readTokens reads "source token" lines; blank lines and # comments are skipped.

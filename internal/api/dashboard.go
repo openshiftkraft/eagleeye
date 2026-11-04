@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -120,13 +121,15 @@ type dImage struct {
 }
 
 type dRun struct {
-	Name     string   `json:"name"`
-	Pipeline string   `json:"pipeline,omitempty"`
-	Status   string   `json:"status,omitempty"`
-	Start    string   `json:"start,omitempty"`
-	End      string   `json:"end,omitempty"`
-	URL      string   `json:"url"`
-	Tests    string   `json:"tests,omitempty"`
+	Name     string `json:"name"`
+	Pipeline string `json:"pipeline,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Start    string `json:"start,omitempty"`
+	End      string `json:"end,omitempty"`
+	URL      string `json:"url"`
+	Tests    string `json:"tests,omitempty"`
+	// TestsURL is where the tests ran (the step's logs), when they reported TEST_OUTPUT.
+	TestsURL string   `json:"testsUrl,omitempty"`
 	Images   []dImage `json:"images"`
 }
 
@@ -196,6 +199,18 @@ type dCallResult struct {
 	Title  string `json:"title,omitempty"`
 }
 
+type dCallTrace struct {
+	Kind    string `json:"kind"`
+	TraceID string `json:"traceId"`
+	SpanID  string `json:"spanId,omitempty"`
+}
+
+type dTraces struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Tenant    string `json:"tenant"`
+}
+
 type dAgentCall struct {
 	At         string            `json:"at"`
 	User       string            `json:"user,omitempty"`
@@ -210,6 +225,8 @@ type dAgentCall struct {
 	Outcome    string            `json:"outcome,omitempty"`
 	Result     *dCallResult      `json:"result,omitempty"`
 	Arguments  map[string]string `json:"arguments,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	Traces     []dCallTrace      `json:"traces,omitempty"`
 }
 
 type dCompare struct {
@@ -227,6 +244,7 @@ type dAppView struct {
 	Environments    []dEnvironment    `json:"environments"`
 	Compare         []dCompare        `json:"compare"`
 	AgentActivity   []dAgentCall      `json:"agentActivity"`
+	Traces          *dTraces          `json:"traces,omitempty"`
 	Promotion       *dPromotionMeta   `json:"promotion,omitempty"`
 	ReleaseIdentity *dReleaseIdentity `json:"releaseIdentity,omitempty"`
 	Errors          []string          `json:"errors"`
@@ -320,7 +338,12 @@ func (ix *index) mrOf(ch *v1alpha1.Change) dMR {
 	if mg := ch.Status.Merge; mg != nil {
 		m.MergedAt, m.MergedBy = ts(mg.At), mg.Actor
 	}
-	if wi := ix.ticketOfChange(ch.Namespace, ch.Name); wi != nil {
+	// the issues it closes (GitLab reader), else the ticket of the run that made it
+	for _, wi := range ix.issuesOf(ch) {
+		m.Issues = append(m.Issues, dIssue{IID: strings.TrimPrefix(wi.Status.Number, "#"), Title: wi.Status.Title,
+			URL: linkOf(wi.Status.Links, "issue"), State: strings.ToLower(wi.Status.TicketState)})
+	}
+	if wi := ix.ticketOfChange(ch.Namespace, ch.Name); wi != nil && len(m.Issues) == 0 {
 		m.Issues = append(m.Issues, dIssue{IID: wi.Status.Number, Title: wi.Status.Title,
 			URL: linkOf(wi.Status.Links, "incident"), State: strings.ToLower(wi.Status.TicketState)})
 	}
@@ -331,7 +354,7 @@ func runOfBuild(b *v1alpha1.Build) *dRun {
 	r := &dRun{
 		Name: lastSegment(linkOf(b.Status.Links, "pipelineRun")), Pipeline: b.Status.Identifiers["statusName"],
 		Status: b.Status.BuildState, Start: ts(b.Status.StartedAt), End: ts(b.Status.FinishedAt),
-		URL: linkOf(b.Status.Links, "pipelineRun"), Images: []dImage{},
+		URL: linkOf(b.Status.Links, "pipelineRun"), Images: []dImage{}, Tests: b.Status.Identifiers["tests"],
 	}
 	for _, img := range b.Status.Images {
 		r.Images = append(r.Images, dImage{Component: img.Name, Digest: img.Digest, Signed: img.Signed != nil && *img.Signed})
@@ -383,10 +406,11 @@ func (ix *index) environment(d *v1alpha1.Deployment, gitlabURL string) dEnvironm
 			dep.Commits = append(dep.Commits, c)
 		}
 		if b, ok := get[*v1alpha1.Build](ix, d.Namespace, "Build/"+h.Build); ok {
-			dep.Build = runOfBuild(b)
+			dep.Build = ix.withTests(runOfBuild(b), d.Namespace, "build", b.Status.Identifiers["commitSha"], "", "")
 		}
 		if h.Promotion != "" {
 			if pv := ix.promoView(d.Namespace, h.Promotion); pv != nil {
+				dep.Deploy = ix.withTests(ix.verifyOf(d.Namespace, pv.Hydrated), d.Namespace, "environment", pv.Hydrated, d.Spec.Environment, "") // the verification of what Argo CD deployed
 				dep.Promotion = pv
 				dep.By = pv.MergedBy
 				if i == 0 { // the gates the running release went through
@@ -416,6 +440,12 @@ func (ix *index) agentActivity(ns, app string) []dAgentCall {
 		}
 		_, conductor := ix.conductor(ns, run)
 		session := a.Status.Identifiers["sessionId"]
+		if run == "" { // calls through an MCP gateway: as its audit log and traces tell them
+			for _, c := range a.Status.Calls {
+				out = append(out, gatewayCall(a, c))
+			}
+			continue
+		}
 		for i, c := range a.Status.Calls {
 			call := dAgentCall{
 				At: tsv(c.At), User: conductor, Client: "OpenCode " + a.Spec.Agent, Session: short(session, 12),
@@ -442,8 +472,62 @@ func (ix *index) agentActivity(ns, app string) []dAgentCall {
 	return out
 }
 
+// gatewayCall is one call of an agent read from an MCP gateway (internal/adapter/mcp).
+func gatewayCall(a *v1alpha1.AgentRun, c v1alpha1.ToolCall) dAgentCall {
+	call := dAgentCall{At: tsv(c.At), User: a.Status.Identifiers["user"], Client: a.Spec.Agent,
+		Session: a.Status.Identifiers["sessionId"], Allowed: c.Outcome != "refused" && c.Outcome != "rate-limited",
+		Status: int(c.Status), Tool: c.Tool, Server: c.Server, DurationMs: c.DurationMs, RequestID: c.RequestID,
+		Outcome: c.Outcome, Arguments: c.Arguments, Error: c.Error}
+	if c.URL != "" || c.ResultTitle != "" {
+		call.Result = &dCallResult{WebURL: c.URL, Title: c.ResultTitle}
+	}
+	for _, t := range c.Traces {
+		call.Traces = append(call.Traces, dCallTrace{Kind: t.Kind, TraceID: t.TraceID, SpanID: t.SpanID})
+	}
+	return call
+}
+
+// tracesOf is the tracing instance the app's agent calls were read from (console Observe -> Traces).
+func (ix *index) tracesOf(ns, app string) *dTraces {
+	for _, a := range all[*v1alpha1.AgentRun](ix, "AgentRun") {
+		if a.Namespace == ns && a.Labels[v1alpha1.LabelApp] == app && a.Status.Identifiers["traces.name"] != "" {
+			return &dTraces{Namespace: a.Status.Identifiers["traces.namespace"], Name: a.Status.Identifiers["traces.name"],
+				Tenant: a.Status.Identifiers["traces.tenant"]}
+		}
+	}
+	return nil
+}
+
+// createdBy is the agent call that created url (an issue, a merge request), if an agent did.
+func (ix *index) createdBy(ns, url string) (dActor, bool) {
+	if url == "" {
+		return dActor{}, false
+	}
+	for _, a := range all[*v1alpha1.AgentRun](ix, "AgentRun") {
+		if a.Namespace != ns {
+			continue
+		}
+		for _, c := range a.Status.Calls {
+			// GitLab answers new issues as work items: the same issue under another path
+			if strings.Replace(c.URL, "/-/work_items/", "/-/issues/", 1) == strings.Replace(url, "/-/work_items/", "/-/issues/", 1) &&
+				c.Outcome == "ok" && strings.Contains(c.Tool, "create") {
+				act := dActor{Kind: "agent", Who: a.Status.Identifiers["user"], Client: a.Spec.Agent,
+					Session: a.Status.Identifiers["sessionId"]}
+				for _, t := range c.Traces {
+					act.Traces = append(act.Traces, dCallTrace{Kind: t.Kind, TraceID: t.TraceID, SpanID: t.SpanID})
+				}
+				return act, true
+			}
+		}
+	}
+	return dActor{}, false
+}
+
 // agentApp returns the app and the run an agent run worked for.
 func (ix *index) agentApp(a *v1alpha1.AgentRun) (app, run string) {
+	if app := a.Labels[v1alpha1.LabelApp]; app != "" { // read from the agent's gateway, by project
+		return app, ""
+	}
 	ref := "AgentRun/" + a.Name
 	for _, ar := range all[*v1alpha1.AppRun](ix, "AppRun") {
 		if ar.Namespace != a.Namespace {
@@ -472,7 +556,7 @@ func DashboardApp(ctx context.Context, c client.Reader, key string) (*dAppView, 
 	v := &dAppView{
 		App: key, DisplayName: a.Name, GitlabProject: a.Spec.GitlabPath, GitlabURL: gitlabURL,
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339), Environments: []dEnvironment{}, Compare: []dCompare{},
-		AgentActivity: ix.agentActivity(a.Namespace, a.Name), Errors: []string{},
+		AgentActivity: ix.agentActivity(a.Namespace, a.Name), Traces: ix.tracesOf(a.Namespace, a.Name), Errors: []string{},
 	}
 	deps := ix.deploymentsOf(a.Namespace, a.Name)
 	for _, d := range deps {
@@ -487,10 +571,11 @@ func DashboardApp(ctx context.Context, c client.Reader, key string) (*dAppView, 
 // ---------------------------------------------------------------- traceability chain
 
 type dActor struct {
-	Kind    string `json:"kind"`
-	Who     string `json:"who,omitempty"`
-	Client  string `json:"client,omitempty"`
-	Session string `json:"session,omitempty"`
+	Kind    string       `json:"kind"`
+	Who     string       `json:"who,omitempty"`
+	Client  string       `json:"client,omitempty"`
+	Session string       `json:"session,omitempty"`
+	Traces  []dCallTrace `json:"traces,omitempty"`
 }
 
 type dChainIssue struct {
@@ -612,6 +697,70 @@ type dChainView struct {
 	Traces      any             `json:"traces"`
 }
 
+// intoDefault: the change goes to the project's default branch (a release), not to an
+// environment branch (a promotion).
+func intoDefault(ch *v1alpha1.Change) bool {
+	d := ch.Status.Identifiers["defaultBranch"]
+	return d == "" || ch.Status.TargetBranch == d
+}
+
+// withTests fills a run's test line from the TestRuns of its scope (the build of a commit, an
+// environment's verification, a change's checks): counts, and a link to where they ran.
+func (ix *index) withTests(r *dRun, ns, scope, sha, env, change string) *dRun {
+	if r == nil {
+		return nil
+	}
+	var runs []*v1alpha1.TestRun
+	for _, t := range all[*v1alpha1.TestRun](ix, "TestRun") {
+		s := t.Spec
+		if t.Namespace == ns && s.Scope == scope && (env == "" || s.Environment == env) && (change == "" || s.Change == change) &&
+			(sha == "" || strings.HasPrefix(s.Commit, sha) || strings.HasPrefix(sha, s.Commit)) {
+			runs = append(runs, t)
+		}
+	}
+	if len(runs) == 0 {
+		return r
+	}
+	// a change is tested again at each commit: its latest commit's tests are the ones that count
+	latest := runs[0]
+	for _, t := range runs {
+		if t.Status.FinishedAt != nil && (latest.Status.FinishedAt == nil || latest.Status.FinishedAt.Before(t.Status.FinishedAt)) {
+			latest = t
+		}
+	}
+	var passed, failed, warned int32
+	for _, t := range runs {
+		if t.Spec.Commit != latest.Spec.Commit {
+			continue
+		}
+		passed, failed, warned = passed+t.Status.Successes, failed+t.Status.Failures, warned+t.Status.Warnings
+		if r.TestsURL == "" {
+			r.TestsURL = firstURL(t.Status.Links)
+		}
+	}
+	r.Tests = fmt.Sprintf("%d passed, %d failed", passed, failed)
+	if warned > 0 {
+		r.Tests += fmt.Sprintf(", %d warnings", warned)
+	}
+	return r
+}
+
+// verifyOf is the verification run of the commit an environment deployed (a check on that commit).
+func (ix *index) verifyOf(ns, sha string) *dRun {
+	if sha == "" {
+		return nil
+	}
+	for _, chk := range all[*v1alpha1.Check](ix, "Check") {
+		if c := chk.Status.Identifiers["sha"]; chk.Namespace == ns && chk.Spec.Kind == "verify" && chk.Spec.Change == "" &&
+			c != "" && (strings.HasPrefix(c, sha) || strings.HasPrefix(sha, c)) {
+			u := linkOf(chk.Status.Links, "pipelineRun")
+			return &dRun{Name: lastSegment(u), Status: string(chk.Status.State), Start: ts(chk.Status.StartedAt),
+				End: ts(chk.Status.FinishedAt), URL: u, Images: []dImage{}, Tests: chk.Status.Summary}
+		}
+	}
+	return nil
+}
+
 // labelChange links a WorkItem to the Change that closes it (internal/adapter/gitlab).
 const labelChange = "eagleeye.io/change"
 
@@ -658,7 +807,7 @@ func (ix *index) releases(a *v1alpha1.App) []release {
 	}
 	for _, ch := range all[*v1alpha1.Change](ix, "Change") {
 		if ch.Namespace == a.Namespace && ch.Labels[v1alpha1.LabelApp] == a.Name && !carried[ch.Name] &&
-			ch.Status.MRState != "closed" {
+			ch.Status.MRState != "closed" && intoDefault(ch) {
 			changes = append(changes, made{ch, nil})
 		}
 	}
@@ -722,6 +871,9 @@ func DashboardChain(ctx context.Context, c client.Reader, key, sha string) (*dCh
 	}
 	rels := ix.releases(a)
 	v := &dChainView{App: key, DisplayName: a.Name, Releases: []dChainRelease{}}
+	if t := ix.tracesOf(a.Namespace, a.Name); t != nil {
+		v.Traces = t
+	}
 	var pick *release
 	for i := range rels {
 		v.Releases = append(v.Releases, rels[i].dChainRelease)
@@ -749,7 +901,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			URL: gitlabURL + "/-/commit/" + r.SHA}, Actor: dActor{Kind: "user"}}
 		steps = append(steps, dStep{Key: "change", State: "done"}, dStep{Key: "main", State: "done"})
 		if b, ok := ix.buildOf(a.Namespace, r.SHA); ok {
-			c.Build = runOfBuild(b)
+			c.Build = ix.withTests(runOfBuild(b), a.Namespace, "build", b.Status.Identifiers["commitSha"], "", "")
 			steps = append(steps, dStep{Key: "build", State: "done"})
 		}
 	} else {
@@ -764,12 +916,19 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			_, conductor = ix.conductor(a.Namespace, ar.Spec.Run)
 			agent = dActor{Kind: "agent", Who: conductor, Client: "impact-analyzer", Session: session}
 		}
+		// an issue or merge request an agent created (through the MCP gateway) is the agent's
+		if act, ok := ix.createdBy(a.Namespace, linkOf(ch.Status.Links, "mr")); ok && ar == nil {
+			agent = act
+		}
 		for _, wi := range ix.issuesOf(ch) {
+			actor := dActor{Kind: "user", Who: wi.Status.Identifiers["author"]}
+			if act, ok := ix.createdBy(a.Namespace, linkOf(wi.Status.Links, "issue")); ok {
+				actor = act
+			}
 			c.Issues = append(c.Issues, dChainIssue{
-				dIssue: dIssue{IID: wi.Status.Number, Title: wi.Status.Title, URL: linkOf(wi.Status.Links, "issue"),
+				dIssue: dIssue{IID: strings.TrimPrefix(wi.Status.Number, "#"), Title: wi.Status.Title, URL: linkOf(wi.Status.Links, "issue"),
 					State: strings.ToLower(wi.Status.TicketState)},
-				Author: wi.Status.Identifiers["author"], CreatedAt: ts(wi.Status.StartedAt),
-				Actor: dActor{Kind: "user", Who: wi.Status.Identifiers["author"]},
+				Author: wi.Status.Identifiers["author"], CreatedAt: ts(wi.Status.StartedAt), Actor: actor,
 			})
 		}
 		if wi := ix.ticketOfChange(a.Namespace, ch.Name); wi != nil && len(c.Issues) == 0 {
@@ -796,6 +955,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 				u := linkOf(chk.Status.Links, "pipelineRun")
 				c.Check = &dRun{Name: lastSegment(u), Status: string(chk.Status.State), Start: ts(chk.Status.StartedAt),
 					End: ts(chk.Status.FinishedAt), URL: u, Images: []dImage{}, Tests: chk.Status.Summary}
+				c.Check = ix.withTests(c.Check, a.Namespace, "change", "", "", ch.Name)
 			}
 		}
 		for _, chk := range all[*v1alpha1.Check](ix, "Check") {
@@ -829,7 +989,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			b, ok = ix.buildOf(a.Namespace, ch.Status.MergeCommit.SHA)
 		}
 		if ok {
-			c.Build = runOfBuild(b)
+			c.Build = ix.withTests(runOfBuild(b), a.Namespace, "build", b.Status.Identifiers["commitSha"], "", "")
 			steps = append(steps, dStep{Key: "build", State: "done"})
 		} else {
 			steps = append(steps, dStep{Key: "build", State: "next"})
@@ -878,6 +1038,13 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			for _, h := range d.Status.History {
 				if strings.HasPrefix(r.SHA, h.Revision) {
 					cd.At = tsv(h.At)
+				}
+			}
+			// the environment-branch commit this release became there, and its verification run
+			for _, pr := range all[*v1alpha1.Promotion](ix, "Promotion") {
+				if pr.Namespace == a.Namespace && pr.Spec.App == a.Name && pr.Spec.To == env && strings.HasPrefix(r.SHA, pr.Spec.Release.Revision) {
+					cd.Verify = ix.withTests(ix.verifyOf(a.Namespace, pr.Status.Identifiers["hydrated"]), a.Namespace, "environment",
+						pr.Status.Identifiers["hydrated"], env, "")
 				}
 			}
 			c.Deployments = append(c.Deployments, cd)
@@ -1149,6 +1316,8 @@ type dTarget struct {
 	Approval     map[string]any `json:"approval,omitempty"`
 	Build        map[string]any `json:"build,omitempty"`
 	Next         any            `json:"next"`
+	// Jobs are the agent's runs, by phase (a console path to each).
+	Jobs []map[string]string `json:"jobs,omitempty"`
 }
 
 type dCampaign struct {
@@ -1197,13 +1366,14 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 	var order []string
 	for _, adv := range all[*v1alpha1.Advisory](ix, "Advisory") {
 		da, ok := byName[adv.Name]
+		first := !ok // the same advisory in several namespaces: its impact is counted once
 		if !ok {
 			_, ga, _ := parsePurl(adv.Status.Package + "@")
 			da = &dAdvisory{
 				Name: adv.Name, ID: adv.Status.CVE, Severity: severity(adv.Status.Severity), Source: "lightwell",
 				Summary: adv.Status.Summary, Published: ts(adv.Status.Published),
 				References: []dReference{}, Impact: []dImpactRow{}, Unscanned: []dUnscanned{}, LastAnalyzed: now,
-				Packages: []dAdvPackage{{Ecosystem: "Maven", Name: ga, Fixed: adv.Status.UpstreamFixed,
+				Packages: []dAdvPackage{{Ecosystem: ecosystem(adv.Status.Package), Name: ga, Fixed: adv.Status.UpstreamFixed,
 					Backports: []dBackport{{Line: line(adv.Status.FixedVersion), Version: adv.Status.FixedVersion}}}},
 				SummaryCounts: dCounts{AffectedApps: []string{}},
 			}
@@ -1227,9 +1397,10 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 			}
 		}
 		_, ga, _ := parsePurl(adv.Status.Package + "@")
+		// an advisory concerns every app the viewer can see, wherever it is received
 		for _, d := range all[*v1alpha1.Deployment](ix, "Deployment") {
-			if d.Namespace != adv.Namespace {
-				continue
+			if !first {
+				break
 			}
 			key := appKey(d.Namespace, d.Spec.App)
 			img := d.Status.Image
@@ -1244,11 +1415,11 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 			}
 			row := dImpactRow{
 				App: key, Component: d.Spec.App, Environment: d.Spec.Environment, Namespace: envNamespace(d),
-				Image: img.Ref, Digest: img.Digest, Package: ga, Ecosystem: "Maven", Version: ver, State: "vulnerable",
+				Image: img.Ref, Digest: img.Digest, Package: ga, Ecosystem: ecosystem(adv.Status.Package), Version: ver, State: "vulnerable",
 				FixVersion: adv.Status.FixedVersion, FixKind: "lightwell-backport",
 				Evidence: dEvidence{Source: "sbom", SBOM: s.Name, Revision: d.Status.Identifiers["revision"]},
 			}
-			if ver == adv.Status.FixedVersion {
+			if !versionBelow(ver, adv.Status.FixedVersion) {
 				row.State = "fixed"
 				da.SummaryCounts.Fixed++
 			} else {
@@ -1269,6 +1440,10 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 			continue
 		}
 		v.Campaigns = append(v.Campaigns, ix.campaign(r))
+	}
+	v.Campaigns = append(v.Campaigns, ix.flowCampaigns()...)
+	if f, _ := ix.campaignFlow(); f != nil {
+		v.CanPatch = true // a campaign flow is defined: the view offers to start one
 	}
 	slices.SortFunc(v.Campaigns, func(a, b dCampaign) int { return -strings.Compare(a.Created, b.Created) })
 	return v, nil
@@ -1299,6 +1474,16 @@ var campaignPhase = map[v1alpha1.State]string{
 var targetPhase = map[v1alpha1.State]string{
 	v1alpha1.Pending: "pending", v1alpha1.Running: "delivering", v1alpha1.Waiting: "review",
 	v1alpha1.Succeeded: "patched", v1alpha1.Failed: "failed", v1alpha1.Skipped: "skipped",
+}
+
+// ecosystem is the OSV ecosystem name of a package URL (pkg:npm/... -> npm, pkg:maven/... -> Maven).
+func ecosystem(purl string) string {
+	eco, _, _ := parsePurl(purl + "@")
+	if name, ok := map[string]string{"maven": "Maven", "pypi": "PyPI", "golang": "Go", "cargo": "crates.io", "nuget": "NuGet",
+		"gem": "RubyGems", "composer": "Packagist"}[eco]; ok {
+		return name
+	}
+	return eco
 }
 
 func (ix *index) campaign(r *v1alpha1.Run) dCampaign {
@@ -1413,7 +1598,7 @@ func firstURL(links []v1alpha1.Link) string {
 
 // ---------------------------------------------------------------- routes
 
-func dashboardRoutes(mux *http.ServeMux, readerFor ReaderFor) {
+func dashboardRoutes(mux *http.ServeMux, readerFor ReaderFor, writerFor WriterFor) {
 	mux.HandleFunc("GET /api/dashboard/apps", list(readerFor, DashboardApps))
 	mux.HandleFunc("GET /api/dashboard/apps/{app}", func(w http.ResponseWriter, r *http.Request) {
 		c, err := readerFor(r)
@@ -1451,10 +1636,34 @@ func dashboardRoutes(mux *http.ServeMux, readerFor ReaderFor) {
 		v, err := DashboardCVE(r.Context(), c)
 		reply(w, v, err)
 	})
-	// Starting or advancing a remediation goes to the orchestrator (AO): not connected yet.
+	// Advancing a campaign step by step: not offered by the campaign flow (its waits are decided in
+	// the tools: the plan in AO, the merge in GitLab).
 	notYet := func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "starting a remediation goes to the flow's conductor engine, not connected yet", http.StatusNotImplemented)
 	}
-	mux.HandleFunc("POST /api/dashboard/cve/campaigns", notYet)
+	// a campaign starts the campaign flow, as the caller
+	mux.HandleFunc("POST /api/dashboard/cve/campaigns", func(w http.ResponseWriter, r *http.Request) {
+		rd, err := readerFor(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if writerFor == nil {
+			notYet(w, r)
+			return
+		}
+		wc, err := writerFor(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		var req startCampaignRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			fail(w, badRequest("body: %v", err))
+			return
+		}
+		v, err := StartCampaign(r.Context(), rd, wc, req)
+		reply(w, v, err)
+	})
 	mux.HandleFunc("POST /api/dashboard/cve/campaigns/{name}/advance", notYet)
 }

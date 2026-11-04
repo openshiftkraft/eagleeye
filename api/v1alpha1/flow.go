@@ -48,6 +48,11 @@ type FlowParam struct {
 	Description string `json:"description,omitempty"`
 	Default     string `json:"default,omitempty"`
 	Required    bool   `json:"required,omitempty"`
+	// From is what EagleEye fills the param with when it starts the flow from a context
+	// (annotation eagleeye.io/params): advisory (CVE ids), advisory.package, advisory.fixed,
+	// app.project (GitLab path), app.name, campaign (its name), campaign.inputs (JSON files:
+	// advisories, impact, app).
+	From string `json:"from,omitempty"`
 }
 
 type FlowStepDef struct {

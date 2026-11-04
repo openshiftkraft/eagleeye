@@ -5,9 +5,12 @@ package live
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -18,12 +21,46 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/adapter/argocd"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlab"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlabci"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/mcp"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/promoter"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/tekton"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/tpa"
 	"github.com/openshiftkraft/eagleeye/internal/correlate"
 	"github.com/openshiftkraft/eagleeye/internal/events"
 )
+
+// KubeAccess is the cluster access readers need beyond objects (a token, pod logs); set by the
+// operator at start.
+var KubeAccess mcp.Kube
+
+// connectTo lets a reader running outside the cluster reach in-cluster services through
+// port-forwards: EAGLEEYE_CONNECT_TO="host:port=127.0.0.1:port,..." dials the local address while
+// keeping the service's name for TLS (development only).
+func connectTo(hc *http.Client) *http.Client {
+	spec := os.Getenv("EAGLEEYE_CONNECT_TO")
+	if spec == "" {
+		return hc
+	}
+	m := map[string]string{}
+	for _, pair := range strings.Split(spec, ",") {
+		if from, to, ok := strings.Cut(strings.TrimSpace(pair), "="); ok {
+			m[from] = to
+		}
+	}
+	base, _ := hc.Transport.(*http.Transport)
+	if base == nil {
+		base = http.DefaultTransport.(*http.Transport)
+	}
+	t := base.Clone()
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if to, ok := m[addr]; ok {
+			addr = to
+		}
+		return d.DialContext(ctx, network, addr)
+	}
+	return &http.Client{Transport: t, Timeout: hc.Timeout}
+}
 
 // Secrets reads an engine's secret value (key of Secret eagleeye-engine-<engine>).
 type Secrets func(ctx context.Context, engine, key string) (string, error)
@@ -61,7 +98,8 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 	for k, v := range spec.Config {
 		cfg[k] = v
 	}
-	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source", "issuerUrl", "label"} {
+	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source", "issuerUrl", "label",
+		"tempoUrl", "gatewayNamespace", "gatewaySelector", "tracesNamespace", "tracesName", "tracesTenant"} {
 		if cfg[k] == "" {
 			if v, err := secrets(ctx, name, k); err == nil {
 				cfg[k] = v
@@ -139,6 +177,17 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 			return nil, err
 		}
 		return &gitlab.Adapter{Engine: name, BaseURL: cfg["url"], Token: token, HTTP: hc, Resolve: resolve}, nil
+	case "mcp":
+		if err := need("tempoUrl"); err != nil {
+			return nil, err
+		}
+		hc, err := httpClient()
+		if err != nil {
+			return nil, err
+		}
+		return &mcp.Adapter{Engine: name, TempoURL: cfg["tempoUrl"], GatewayNamespace: cfg["gatewayNamespace"],
+			GatewaySelector: cfg["gatewaySelector"], HTTP: connectTo(hc), Kube: KubeAccess, Resolve: resolve,
+			Traces: map[string]string{"namespace": cfg["tracesNamespace"], "name": cfg["tracesName"], "tenant": cfg["tracesTenant"]}}, nil
 	case "argocd":
 		ns := cfg["namespace"]
 		if ns == "" {

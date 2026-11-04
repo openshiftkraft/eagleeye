@@ -34,6 +34,7 @@ const (
 	AnnPhases      = "eagleeye.io/phases"
 	AnnRoles       = "eagleeye.io/roles"
 	AnnStartable   = "eagleeye.io/startable"
+	AnnParams      = "eagleeye.io/params"
 	LabelPhase     = "eagleeye.io/phase"
 	AnnDelegates   = "eagleeye.io/delegates"
 	AnnDelegateRef = "eagleeye.io/delegate-ref"
@@ -199,11 +200,15 @@ func project(name string, pls []*unstructured.Unstructured, tasks Tasks) *v1alph
 		if st.Title == "" {
 			st.Title = Words(p.GetName())
 		}
+		_, fills := ParseList(ann[AnnParams])
 		for _, x := range kube.Slice(p.Object, "spec", "params") {
 			m, _ := x.(map[string]any)
 			d, has := m["default"]
-			st.Params = append(st.Params, v1alpha1.FlowParam{Name: kube.Str(m, "name"),
-				Description: kube.Str(m, "description"), Default: text(d), Required: !has})
+			fp := v1alpha1.FlowParam{Name: kube.Str(m, "name"), Description: kube.Str(m, "description"), Default: text(d), Required: !has}
+			if v := fills[fp.Name]; len(v) > 0 {
+				fp.From = v[0]
+			}
+			st.Params = append(st.Params, fp)
 		}
 		f.Spec.Stages = append(f.Spec.Stages, st)
 		// $(params.X) shown as X's default

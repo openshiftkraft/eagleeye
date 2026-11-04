@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,6 +21,9 @@ import (
 )
 
 const Name = "ao-bridge"
+
+// ended keeps the steps of executions that ended, by execution id.
+var ended sync.Map
 
 type Client struct {
 	BaseURL, ClientID, ClientSecret string
@@ -118,6 +122,13 @@ func (c *Client) Observe(ctx context.Context, enabled map[string]bool) ([]client
 		if !ok || !enabled[ns] {
 			continue
 		}
+		// an execution that ended does not change: its steps are kept, not read again
+		if steps, ok := ended.Load(ex.ID); ok {
+			for _, st := range steps.([]*v1alpha1.StepRun) {
+				out = append(out, st.DeepCopy())
+			}
+			continue
+		}
 		var full Execution
 		if err := c.do(ctx, http.MethodGet, "/api/v1/executions/"+ex.ID, nil, tok.AccessToken, &full); err != nil {
 			return nil, err
@@ -142,8 +153,13 @@ func (c *Client) Observe(ctx context.Context, enabled map[string]bool) ([]client
 		if err := c.do(ctx, http.MethodGet, "/api/v1/executions/"+ex.ID+"/activities", nil, tok.AccessToken, &acts); err != nil {
 			return nil, err
 		}
-		for _, s := range StepRuns(c.BaseURL, ns, v1alpha1.ParentRef{Conductor: conductor, Ref: ref}, &full, acts.Resources) {
+		steps := StepRuns(c.BaseURL, ns, v1alpha1.ParentRef{Conductor: conductor, Ref: ref}, &full, acts.Resources)
+		for _, s := range steps {
 			out = append(out, s)
+		}
+		switch full.Status {
+		case "completed", "completed_with_errors", "failed", "cancelled":
+			ended.Store(ex.ID, steps)
 		}
 	}
 	return out, nil

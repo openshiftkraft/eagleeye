@@ -145,6 +145,17 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		if err := a.get(ctx, p+"/merge_requests?"+q.Encode(), &mrs); err != nil {
 			return nil, err
 		}
+		// merged MRs into other branches (promotions): who merged them
+		var others []mergeRequest
+		if err := a.get(ctx, p+"/merge_requests?"+url.Values{"state": {"merged"}, "order_by": {"updated_at"},
+			"per_page": {fmt.Sprint(Recent)}}.Encode(), &others); err != nil {
+			return nil, err
+		}
+		for _, mr := range others {
+			if mr.TargetBranch != prj.DefaultBranch {
+				out = append(out, Objects(app, prj.WebURL, prj.DefaultBranch, mr, nil, nil)...)
+			}
+		}
 		for _, mr := range mrs {
 			var commits []commit
 			if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/commits", p, mr.IID), &commits); err != nil {
@@ -154,7 +165,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/closes_issues", p, mr.IID), &issues); err != nil {
 				return nil, err
 			}
-			out = append(out, Objects(app, prj.WebURL, mr, commits, issues)...)
+			out = append(out, Objects(app, prj.WebURL, prj.DefaultBranch, mr, commits, issues)...)
 		}
 	}
 	return out, nil
@@ -164,7 +175,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 func ChangeName(app string, iid int64) string { return fmt.Sprintf("%s-mr-%d", app, iid) }
 
 // Objects are the Change of one merge request and the WorkItems of the issues it closes.
-func Objects(app correlate.AppRef, projectURL string, mr mergeRequest, commits []commit, issues []issue) []client.Object {
+func Objects(app correlate.AppRef, projectURL, defaultBranch string, mr mergeRequest, commits []commit, issues []issue) []client.Object {
 	name := ChangeName(app.Name, mr.IID)
 	labels := map[string]string{v1alpha1.LabelApp: app.Name}
 	ch := &v1alpha1.Change{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Change"},
@@ -175,7 +186,8 @@ func Objects(app correlate.AppRef, projectURL string, mr mergeRequest, commits [
 	ch.Status.StartedAt, ch.Status.FinishedAt = &created, mt(mr.MergedAt)
 	ch.Status.Links = []v1alpha1.Link{{Kind: "mr", URL: mr.WebURL, Label: fmt.Sprintf("MR !%d", mr.IID)},
 		{Kind: "project", URL: projectURL, Label: "GitLab"}}
-	ch.Status.Identifiers = map[string]string{"iid": fmt.Sprint(mr.IID), "headSha": mr.SHA, "author": mr.Author.Username}
+	ch.Status.Identifiers = map[string]string{"iid": fmt.Sprint(mr.IID), "headSha": mr.SHA, "author": mr.Author.Username,
+		"defaultBranch": defaultBranch}
 	if len(mr.Labels) > 0 {
 		ch.Status.Identifiers["labels"] = strings.Join(mr.Labels, ",")
 	}

@@ -167,16 +167,32 @@ func (ix *index) promoView(ns, name string) *dPromoView {
 	}
 	v := &dPromoView{Title: p.Spec.Release.Title, OpenedAt: ts(p.Status.StartedAt), MergedAt: ts(p.Status.FinishedAt),
 		Hydrated: p.Spec.Release.Revision, Gates: ix.gatesOf(p)}
+	if h := p.Status.Identifiers["hydrated"]; h != "" { // the environment-branch commit it made
+		v.Hydrated = h
+	}
 	if e := p.Status.Execution; e != nil {
 		v.IID, v.URL = strings.TrimPrefix(e.ID, "!"), e.URL
 	}
 	if a := p.Status.Actor; a != nil {
 		v.MergedBy = a.Who
+		if a.Kind == "person" && a.Who == "" { // merged in the SCM: who, from its merge request
+			v.MergedBy = ix.mergerOf(p.Namespace, v.URL)
+		}
 	}
 	return v
 }
 
 // pending is the open promotion into env: what it carries and what it waits for.
+// mergerOf is who merged the merge request at url, as the GitLab reader recorded it.
+func (ix *index) mergerOf(ns, url string) string {
+	for _, ch := range all[*v1alpha1.Change](ix, "Change") {
+		if ch.Namespace == ns && url != "" && linkOf(ch.Status.Links, "mr") == url && ch.Status.Merge != nil {
+			return ch.Status.Merge.Actor
+		}
+	}
+	return ""
+}
+
 func (ix *index) pending(ns, app, env string) *dPending {
 	for _, p := range all[*v1alpha1.Promotion](ix, "Promotion") {
 		if p.Namespace != ns || p.Spec.App != app || p.Spec.To != env {
@@ -290,7 +306,14 @@ func (ix *index) chainPromotion(a *v1alpha1.App, r *release, env string, reached
 			p.Actor = dActor{Kind: "platform", Who: engineDisplay(pf, e.Engine, e.Engine)}
 		}
 		if pr.Status.Actor != nil {
-			p.Actor = actorOf(*pr.Status.Actor, "", conductor)
+			act := *pr.Status.Actor
+			if act.Kind == "person" && act.Who == "" && pr.Status.Execution != nil { // merged in the SCM
+				act.Who = ix.mergerOf(pr.Namespace, pr.Status.Execution.URL)
+				if p.MR != nil {
+					p.MR.(map[string]any)["mergedBy"] = act.Who
+				}
+			}
+			p.Actor = actorOf(act, "", conductor)
 		}
 		switch pr.Status.State {
 		case v1alpha1.Succeeded:

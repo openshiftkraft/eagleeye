@@ -35,6 +35,8 @@ export type PipelineRunSummary = {
   end?: string;
   url: string;
   tests?: string;
+  /** where the tests ran (the step's logs), when they reported TEST_OUTPUT */
+  testsUrl?: string;
   images: ImageBuild[];
   forbidden?: boolean;
 };
@@ -282,7 +284,8 @@ export type CampaignTarget = {
   /** what a merged fix waits for: the next environment and its promotion MR */
   /** agent flow (controller): the plan issue, who approved, the change, retries, the agent's Jobs */
   plan?: { legacy?: boolean; issue?: { iid: number; url: string }; fix?: string; summary?: string; job?: string; at?: string };
-  approval?: { legacy?: boolean; by?: string; at?: string; comment?: string };
+  /** where: the tool the approval is given in (Ansible Orchestrator), url: its page there */
+  approval?: { legacy?: boolean; by?: string; at?: string; comment?: string; where?: string; url?: string; waiting?: boolean };
   code?: { legacy?: boolean; branch?: string; commit?: string; mr?: number; localChecks?: string; job?: string };
   retries?: { name: string; sha?: string; status?: string; summary?: string; checks?: string[] }[];
   jobs?: { phase: string; name: string }[];

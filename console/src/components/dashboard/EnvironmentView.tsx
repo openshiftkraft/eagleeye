@@ -159,7 +159,12 @@ const envIssues = (env: Environment) => {
 const IssuesSection: FC<{ env: Environment }> = ({ env }) => {
   const [open, setOpen] = useState(false);
   const issues = envIssues(env);
+  // a bounding box, collapsed or not: the features read as one block under the environment
   return (
+    <div style={{
+      border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)',
+      padding: 'var(--pf-t--global--spacer--sm)',
+    }}>
     <ExpandableSection isIndented toggleText={`Features in ${envTitle(env.name)} (${issues.length})`}
       isExpanded={open} onToggle={(_e, v) => setOpen(v)}>
       {issues.length === 0 ? (
@@ -178,6 +183,7 @@ const IssuesSection: FC<{ env: Environment }> = ({ env }) => {
         </List>
       )}
     </ExpandableSection>
+    </div>
   );
 };
 
@@ -380,7 +386,7 @@ const BuildSection: FC<{ run: PipelineRunSummary | null }> = ({ run }) => (
         <>
           <DescriptionListGroup>
             <DescriptionListTerm>Tests</DescriptionListTerm>
-            <DescriptionListDescription>{run.tests || '-'}</DescriptionListDescription>
+            <DescriptionListDescription>{run.tests ? (run.testsUrl ? <Ext href={run.testsUrl}>{run.tests}</Ext> : run.tests) : '-'}</DescriptionListDescription>
           </DescriptionListGroup>
         </>
       )}
@@ -653,7 +659,7 @@ export const EnvironmentDeployments: FC<{ env: Environment }> = ({ env }) => {
                     <Td dataLabel="Changes">
                       {d.commits.length} commit(s) · {d.mergeRequests.length} MR(s) · {issues} issue(s)
                     </Td>
-                    <Td dataLabel="Tests">{d.build?.tests || '-'}</Td>
+                    <Td dataLabel="Tests">{d.build?.tests ? (d.build.testsUrl ? <Ext href={d.build.testsUrl}>{d.build.tests}</Ext> : d.build.tests) : '-'}</Td>
                     <Td dataLabel={promoted ? 'Promotion / release' : 'Pipeline run'}>
                       {promoted ? (
                         <>

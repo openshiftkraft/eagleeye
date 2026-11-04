@@ -2,7 +2,9 @@ package tekton
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -83,10 +85,46 @@ func RecordOutcomes(ctx context.Context, c client.Reader, ns string, apps []v1al
 		link := []v1alpha1.Link{{Kind: "pipelineRun", URL: runURL(consoleURL, ns, pr.GetName()), Label: pr.GetName()}}
 		state := tadapter.State(pr.Object)
 		start, end := kube.Time(pr.Object, "status", "startTime"), kube.Time(pr.Object, "status", "completionTime")
-		if b := build(app, pr, byRun[pr.GetName()], l[pacSHA]); b != nil {
+		b := build(app, pr, byRun[pr.GetName()], l[pacSHA])
+		// a push on a branch that builds is the build of that commit from its start, before its image
+		if b == nil && l[pacEvent] == "push" && builds[strings.TrimPrefix(pr.GetAnnotations()[pacBranch], "refs/heads/")] &&
+			tadapter.State(pr.Object) != v1alpha1.Succeeded {
+			b = newBuild(app, pr, l[pacSHA])
+		}
+		if b != nil {
 			b.Status.State, b.Status.StartedAt, b.Status.FinishedAt, b.Status.Links = state, start, end, link
 			b.Status.BuildState = map[v1alpha1.State]string{v1alpha1.Succeeded: "Succeeded", v1alpha1.Failed: "Failed"}[state]
 			out["Build/"+b.Name] = b
+		}
+		// a push on a branch that does not build (an environment branch): the verification of
+		// that commit, the one the environment deploys
+		branch := strings.TrimPrefix(pr.GetAnnotations()[pacBranch], "refs/heads/")
+		if l[pacEvent] == "push" && b == nil && !builds[branch] && l[pacSHA] != "" {
+			v := &v1alpha1.Check{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Check"},
+				ObjectMeta: metav1.ObjectMeta{Name: app.Name + "-verify-" + kube.Short(l[pacSHA]), Namespace: app.Namespace,
+					Labels: map[string]string{v1alpha1.LabelApp: app.Name}},
+				Spec: v1alpha1.CheckSpec{Kind: "verify"}}
+			v.Status.State, v.Status.StartedAt, v.Status.FinishedAt, v.Status.Links = state, start, end, link
+			v.Status.Summary = result(byRun[pr.GetName()], resultSummary)
+			v.Status.Identifiers = map[string]string{"sha": l[pacSHA], "branch": branch}
+			out["Check/"+v.Name] = v
+		}
+		// tests, as the steps report them (TEST_OUTPUT), scoped by what the run was
+		scope, env, change := "", "", ""
+		switch {
+		case l[pacEvent] == "push" && builds[branch]:
+			scope = "build"
+		case l[pacEvent] == "push":
+			scope, env = "environment", path.Base(branch) // environment/qa: qa (as the promotion flows name it)
+		case isMergeRequest(l[pacEvent]) && l[pacPR] != "" && builds[pr.GetAnnotations()[pacBranch]]:
+			scope, change = "change", changeName(app.Name, l[pacPR])
+		}
+		if scope != "" {
+			for _, tr := range byRun[pr.GetName()] {
+				if t := testRun(app, tr, scope, env, change, l[pacSHA], consoleURL); t != nil {
+					out["TestRun/"+t.Name] = t
+				}
+			}
 		}
 		if iid := l[pacPR]; iid != "" && isMergeRequest(l[pacEvent]) && builds[pr.GetAnnotations()[pacBranch]] {
 			ch := &v1alpha1.Check{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Check"},
@@ -104,6 +142,51 @@ func RecordOutcomes(ctx context.Context, c client.Reader, ns string, apps []v1al
 		objs = append(objs, o)
 	}
 	return objs, nil
+}
+
+// resultTests is the Konflux convention for a step's test outcome: a result with JSON
+// {result, timestamp, successes, failures, warnings, note}.
+const resultTests = "TEST_OUTPUT"
+
+// testRun is the TestRun of a TaskRun that reported TEST_OUTPUT (nil otherwise).
+func testRun(app *v1alpha1.App, tr unstructured.Unstructured, scope, env, change, sha, consoleURL string) *v1alpha1.TestRun {
+	raw := results(tr)[resultTests]
+	if raw == "" {
+		return nil
+	}
+	var o struct {
+		Result    string `json:"result"`
+		Timestamp string `json:"timestamp"`
+		Successes int32  `json:"successes"`
+		Failures  int32  `json:"failures"`
+		Warnings  int32  `json:"warnings"`
+		Note      string `json:"note"`
+	}
+	if json.Unmarshal([]byte(raw), &o) != nil {
+		return nil
+	}
+	task := tr.GetLabels()["tekton.dev/pipelineTask"]
+	name := app.Name + "-" + kube.Slug(task) + "-" + kube.Short(sha)
+	if env != "" {
+		name += "-" + kube.Slug(env)
+	}
+	if scope == "change" {
+		name = change + "-" + kube.Slug(task) + "-" + kube.Short(sha)
+	}
+	t := &v1alpha1.TestRun{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "TestRun"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace, Labels: map[string]string{v1alpha1.LabelApp: app.Name}},
+		Spec:       v1alpha1.TestRunSpec{App: app.Name, Scope: scope, Commit: sha, Environment: env, Change: change, Task: task}}
+	s := &t.Status
+	s.Result, s.Successes, s.Failures, s.Warnings, s.Note = strings.ToUpper(o.Result), o.Successes, o.Failures, o.Warnings, o.Note
+	s.State = map[string]v1alpha1.State{"SUCCESS": v1alpha1.Succeeded, "WARNING": v1alpha1.Succeeded, "SKIPPED": v1alpha1.Skipped,
+		"FAILURE": v1alpha1.Failed, "ERROR": v1alpha1.Failed}[s.Result]
+	s.StartedAt, s.FinishedAt = kube.Time(tr.Object, "status", "startTime"), kube.Time(tr.Object, "status", "completionTime")
+	if consoleURL != "" {
+		s.Links = []v1alpha1.Link{{Kind: "taskRun", URL: fmt.Sprintf("%s/k8s/ns/%s/tekton.dev~v1~TaskRun/%s/logs",
+			strings.TrimRight(consoleURL, "/"), tr.GetNamespace(), tr.GetName()), Label: task}}
+	}
+	s.Identifiers = map[string]string{"pipelineRun": tr.GetLabels()["tekton.dev/pipelineRun"]}
+	return t
 }
 
 func isMergeRequest(event string) bool {
@@ -168,10 +251,18 @@ func build(app *v1alpha1.App, pr unstructured.Unstructured, trs []unstructured.U
 	if len(images) == 0 {
 		return nil
 	}
+	b := newBuild(app, pr, sha)
+	b.Status.Images = images
+	if t := result(trs, resultSummary); t != "" {
+		b.Status.Identifiers["tests"] = t // the run's tests, as its "summary" result says
+	}
+	return b
+}
+
+func newBuild(app *v1alpha1.App, pr unstructured.Unstructured, sha string) *v1alpha1.Build {
 	b := &v1alpha1.Build{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Build"},
 		ObjectMeta: metav1.ObjectMeta{Name: app.Name + "-" + kube.Short(sha), Namespace: app.Namespace,
 			Labels: map[string]string{v1alpha1.LabelApp: app.Name}}}
-	b.Status.Images = images
 	b.Status.Identifiers = map[string]string{"commitSha": sha, "statusName": pr.GetLabels()["tekton.dev/pipeline"]}
 	return b
 }

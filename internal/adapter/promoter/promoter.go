@@ -117,8 +117,17 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				}
 			}
 			if active != "" {
-				out = append(out, a.promotion(app, hop, active, kube.Str(env, "active", "hydrated", "sha"),
-					phases(kube.Slice(env, "active", "commitStatuses"), from), v1alpha1.Succeeded, merged[active])...)
+				pr := merged[active]
+				// merged by a person in the SCM: the promoter keeps that PR in its status, not its history
+				if cur := kube.Map(ctp, "status", "pullRequest"); len(pr) == 0 && kube.Str(cur, "id") != "" && proposed == active {
+					pr = cur
+				}
+				objs := a.promotion(app, hop, active, kube.Str(env, "active", "hydrated", "sha"),
+					phases(kube.Slice(env, "active", "commitStatuses"), from), v1alpha1.Succeeded, pr)
+				if ext, _ := kube.Map(ctp, "status", "pullRequest")["externallyMergedOrClosed"].(bool); ext && !autoMerge(ps.Object, kube.Str(env, "branch")) {
+					objs[0].(*v1alpha1.Promotion).Status.Actor = &v1alpha1.Actor{Kind: "person"} // who: from the SCM (the GitLab reader)
+				}
+				out = append(out, objs...)
 			}
 			if proposed != "" && proposed != active {
 				objs := a.promotion(app, hop, proposed, "", phases(kube.Slice(env, "proposed", "commitStatuses"), from), "", pr)
@@ -175,9 +184,15 @@ func allPassed(objs []client.Object) bool {
 // environment's active ones (health gates) for keys it does not carry.
 func phases(statuses []any, from map[string]any) map[string]map[string]any {
 	out := map[string]map[string]any{}
-	for _, s := range append(kube.Slice(from, "active", "commitStatuses"), statuses...) {
+	for _, s := range statuses {
 		m, _ := s.(map[string]any)
 		out[kube.Str(m, "key")] = m
+	}
+	// the previous environment's, under "<key>@from": a hop's health gates hold there, and the
+	// environment's own statuses of the same key are about itself
+	for _, s := range kube.Slice(from, "active", "commitStatuses") {
+		m, _ := s.(map[string]any)
+		out[kube.Str(m, "key")+"@from"] = m
 	}
 	return out
 }
@@ -204,7 +219,11 @@ func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, rev
 		}
 		g := kube.Gate(app.Namespace, gname)
 		g.Spec = v1alpha1.GateSpec{Kind: gd.Kind, Promotion: name, Binding: v1alpha1.Binding{Engine: a.Engine, Ref: gd.Source.Ref}}
-		cs, reported := phases[gd.Source.Ref["key"]]
+		key := gd.Source.Ref["key"]
+		if gd.Source.Ref["environment"] != "" { // a health gate: the previous environment's status
+			key += "@from"
+		}
+		cs, reported := phases[key]
 		g.Status.State = phaseState(kube.Str(cs, "phase"), gd.Kind == "approval")
 		g.Status.Notes = kube.Str(cs, "description") // what the check said, as the tool shows it
 		if u := kube.Str(cs, "url"); u != "" {

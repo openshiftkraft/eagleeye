@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -17,12 +19,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/mcp"
 	aobridge "github.com/openshiftkraft/eagleeye/internal/bridge/ao"
 	bridge "github.com/openshiftkraft/eagleeye/internal/bridge/tekton"
 	promoterflows "github.com/openshiftkraft/eagleeye/internal/flowsource/promoter"
@@ -50,6 +56,9 @@ func main() {
 // runLive observes every engine the cluster's workflows and promotion flows declare, and applies
 // what each one knows under its own field manager. Engines are rebuilt every round, so a new or
 // changed workflow is picked up; an engine that fails is logged and the others still run.
+// flowsInterval is how often runs are recorded (the other readers follow --interval).
+const flowsInterval = 5 * time.Second
+
 func runLive(ctx context.Context, secretsNS string, interval time.Duration, once bool) error {
 	cfg, err := config.GetConfig()
 	if err != nil {
@@ -68,8 +77,26 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 	secrets := live.SecretsIn(c, secretsNS)
 	trust := live.TrustIn(c, secretsNS, secrets)
 	console := consoleURL(ctx, c)
-	for {
+	if live.KubeAccess, err = kubeAccess(cfg); err != nil {
+		return err
+	}
+	// Flows (runs, steps, delegated runs, builds and checks) on their own loop: what people watch
+	// as it happens is not held back by the slower readers (GitLab, TPA, Tempo).
+	if once {
 		observeFlows(ctx, c, console, secretsNS, trust)
+	} else {
+		go func() {
+			for {
+				observeFlows(ctx, c, console, secretsNS, trust)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(flowsInterval):
+				}
+			}
+		}()
+	}
+	for {
 		onboardApps(ctx, c, secrets, trust)
 		engines, errs := live.Engines(ctx, c, secretsNS, secrets, trust)
 		for _, err := range errs {
@@ -78,7 +105,10 @@ func runLive(ctx context.Context, secretsNS string, interval time.Duration, once
 		for name, e := range engines {
 			objs, err := e.Observe(ctx)
 			if err == nil {
-				err = apply(ctx, c, name, objs)
+				err = apply(ctx, c, name, labelled(objs, "engine-"+name))
+			}
+			if err == nil {
+				err = prune(ctx, c, "engine-"+name, objs)
 			}
 			if err != nil {
 				slog.Error("engine", "name", name, "err", err)
@@ -109,40 +139,52 @@ func observeFlows(ctx context.Context, c client.Client, console, secretsNS strin
 		return
 	}
 	enabled := map[string]bool{}
-	defer func() { observeAO(ctx, c, secretsNS, trust, enabled) }()
+	for _, ns := range nss.Items {
+		enabled[ns.Name] = true
+	}
 	var apps v1alpha1.AppList
 	if err := c.List(ctx, &apps); err != nil {
 		slog.Error("apps", "err", err)
 	}
+	// namespaces in parallel, AO beside them: a cycle takes as long as the slowest, not their sum
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); observeAO(ctx, c, secretsNS, trust, enabled) }()
 	for _, ns := range nss.Items {
-		enabled[ns.Name] = true
-		flows, err := flowsource.Flows(ctx, c, ns.Name)
+		wg.Add(1)
+		go func() { defer wg.Done(); observeNamespace(ctx, c, ns.Name, apps.Items, console) }()
+	}
+	wg.Wait()
+}
+
+// observeNamespace records one namespace's flows, runs, builds and checks.
+func observeNamespace(ctx context.Context, c client.Client, ns string, apps []v1alpha1.App, console string) {
+	{
+		flows, err := flowsource.Flows(ctx, c, ns)
 		if err == nil {
-			err = syncFlows(ctx, c, ns.Name, flows)
+			err = syncFlows(ctx, c, ns, flows)
 		}
 		if err != nil {
-			slog.Error("flows", "namespace", ns.Name, "err", err)
-			continue
+			slog.Error("flows", "namespace", ns, "err", err)
+			return
 		}
-		if err := syncPromotionFlows(ctx, c, ns.Name); err != nil {
-			slog.Error("promotion flows", "namespace", ns.Name, "err", err)
+		if err := syncPromotionFlows(ctx, c, ns); err != nil {
+			slog.Error("promotion flows", "namespace", ns, "err", err)
 		}
-		if outs, err := bridge.RecordOutcomes(ctx, c, ns.Name, apps.Items, console); err != nil {
-			slog.Error("outcomes", "namespace", ns.Name, "err", err)
+		if outs, err := bridge.RecordOutcomes(ctx, c, ns, apps, console); err != nil {
+			slog.Error("outcomes", "namespace", ns, "err", err)
 		} else if err := apply(ctx, c, bridge.Outcomes, outs); err != nil {
-			slog.Error("outcomes", "namespace", ns.Name, "err", err)
-		} else if len(outs) > 0 {
-			slog.Info("outcomes", "namespace", ns.Name, "objects", len(outs))
+			slog.Error("outcomes", "namespace", ns, "err", err)
 		}
-		objs, err := bridge.Observe(ctx, c, ns.Name, flows, console)
+		objs, err := bridge.Observe(ctx, c, ns, flows, console)
 		if err == nil {
 			err = apply(ctx, c, bridge.Name, objs)
 		}
 		if err != nil {
-			slog.Error("bridge", "namespace", ns.Name, "err", err)
-			continue
+			slog.Error("bridge", "namespace", ns, "err", err)
+			return
 		}
-		slog.Info("flows", "namespace", ns.Name, "flows", len(flows), "objects", len(objs))
+		slog.Debug("flows", "namespace", ns, "flows", len(flows), "objects", len(objs))
 	}
 }
 
@@ -194,6 +236,93 @@ func syncFlows(ctx context.Context, c client.Client, ns string, flows []*v1alpha
 		}
 	}
 	return nil
+}
+
+// labelled marks objects with the reader that wrote them (eagleeye.io/source).
+func labelled(objs []client.Object, source string) []client.Object {
+	for _, o := range objs {
+		l := o.GetLabels()
+		if l == nil {
+			l = map[string]string{}
+		}
+		l[v1alpha1.LabelSource] = source
+		o.SetLabels(l)
+	}
+	return objs
+}
+
+// prune deletes what a reader wrote earlier and no longer reports while it was still open
+// (Pending, Running, Waiting): the tool moved on (a promotion replaced by a newer one). Finished
+// objects stay: they are history. Only the kinds and namespaces of this round are looked at.
+func prune(ctx context.Context, c client.Client, source string, objs []client.Object) error {
+	kept := map[string]bool{}
+	scopes := map[schema.GroupVersionKind]map[string]bool{}
+	for _, o := range objs {
+		gvk := o.GetObjectKind().GroupVersionKind()
+		kept[gvk.Kind+"/"+o.GetNamespace()+"/"+o.GetName()] = true
+		if scopes[gvk] == nil {
+			scopes[gvk] = map[string]bool{}
+		}
+		scopes[gvk][o.GetNamespace()] = true
+	}
+	for gvk, nss := range scopes {
+		for ns := range nss {
+			list := &unstructured.UnstructuredList{}
+			list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+			if err := c.List(ctx, list, client.InNamespace(ns), client.MatchingLabels{v1alpha1.LabelSource: source}); err != nil {
+				return err
+			}
+			for i := range list.Items {
+				o := &list.Items[i]
+				state, _, _ := unstructured.NestedString(o.Object, "status", "state")
+				open := state == "" || state == string(v1alpha1.Pending) || state == string(v1alpha1.Running) || state == string(v1alpha1.Waiting)
+				if kept[gvk.Kind+"/"+ns+"/"+o.GetName()] || !open {
+					continue
+				}
+				if err := c.Delete(ctx, o); client.IgnoreNotFound(err) != nil {
+					return err
+				}
+				slog.Info("pruned", "source", source, "kind", gvk.Kind, "namespace", ns, "name", o.GetName())
+			}
+		}
+	}
+	return nil
+}
+
+// kubeAccess gives readers the operator's own bearer token (for services behind the cluster's
+// auth, like Tempo's gateway) and pod logs.
+func kubeAccess(cfg *rest.Config) (mcp.Kube, error) {
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return mcp.Kube{}, err
+	}
+	token := func() (string, error) {
+		if cfg.BearerToken != "" {
+			return cfg.BearerToken, nil
+		}
+		if cfg.BearerTokenFile != "" {
+			b, err := os.ReadFile(cfg.BearerTokenFile) // re-read: the projected token rotates
+			return strings.TrimSpace(string(b)), err
+		}
+		return "", fmt.Errorf("no bearer token in the client configuration")
+	}
+	logs := func(ctx context.Context, ns, selector string, since time.Duration) ([]string, error) {
+		pods, err := cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
+		if err != nil {
+			return nil, err
+		}
+		secs := int64(since.Seconds())
+		var lines []string
+		for _, p := range pods.Items {
+			b, err := cs.CoreV1().Pods(ns).GetLogs(p.Name, &corev1.PodLogOptions{SinceSeconds: &secs}).DoRaw(ctx)
+			if err != nil {
+				return nil, err
+			}
+			lines = append(lines, strings.Split(string(b), "\n")...)
+		}
+		return lines, nil
+	}
+	return mcp.Kube{Token: token, PodLogs: logs}, nil
 }
 
 // syncPromotionFlows writes the PromotionFlows projected from the namespace's GitOps Promoter

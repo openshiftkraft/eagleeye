@@ -6,7 +6,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 var Kinds = []string{
 	"Workflow", "Run", "Advisory", "App", "AppRun", "WorkItem", "AgentRun",
 	"Change", "Check", "Gate", "Build", "Deployment", "SBOM", "PromotionFlow", "Promotion",
-	"Flow", "StepRun",
+	"Flow", "StepRun", "TestRun",
 }
 
 // ---------------------------------------------------------------- Workflow
@@ -352,10 +352,11 @@ type WorkItemList struct {
 // ---------------------------------------------------------------- AgentRun
 
 type AgentRunSpec struct {
-	// +kubebuilder:validation:Enum=opencode;claude-code
-	Runtime string `json:"runtime"`
-	Agent   string `json:"agent"`
-	Skill   string `json:"skill,omitempty"`
+	// Runtime is the agent's runtime when known (opencode, claude-code...).
+	Runtime string `json:"runtime,omitempty"`
+	// Agent is the agent's name, as it identifies itself (MCP client, gen_ai.agent.name).
+	Agent string `json:"agent"`
+	Skill string `json:"skill,omitempty"`
 }
 
 // ToolCall is one tool the agent used (GitLab MCP, oc, TPA, a skill).
@@ -365,10 +366,29 @@ type ToolCall struct {
 	Tool   string      `json:"tool"`
 	// Target is what the call acted on, in a few words (branch, file, job, route).
 	Target string `json:"target,omitempty"`
-	// +kubebuilder:validation:Enum=ok;error;refused
+	// Outcome: ok, tool-error (the tool failed), refused (not allowed), rate-limited, error.
+	// +kubebuilder:validation:Enum=ok;error;refused;tool-error;rate-limited
 	Outcome    string `json:"outcome"`
 	DurationMs int64  `json:"durationMs,omitempty"`
-	URL        string `json:"url,omitempty"`
+	// URL and ResultTitle are what the call made or returned (an issue, a merge request).
+	URL         string `json:"url,omitempty"`
+	ResultTitle string `json:"resultTitle,omitempty"`
+	// RequestID joins the call across the gateway's audit log and its traces; Status is the
+	// gateway's HTTP status; Arguments are the call's arguments as traced.
+	RequestID string            `json:"requestId,omitempty"`
+	Status    int32             `json:"status,omitempty"`
+	Arguments map[string]string `json:"arguments,omitempty"`
+	// Error is the tool's error type; Traces the call's traces (tool server, gateway).
+	Error  string      `json:"error,omitempty"`
+	Traces []CallTrace `json:"traces,omitempty"`
+}
+
+// CallTrace is one trace of a tool call in the tracing backend.
+type CallTrace struct {
+	// +kubebuilder:validation:Enum=tool;gateway
+	Kind    string `json:"kind"`
+	TraceID string `json:"traceId"`
+	SpanID  string `json:"spanId,omitempty"`
 }
 
 type AgentRunStatus struct {
