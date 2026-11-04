@@ -199,7 +199,7 @@ func (o *Onboarding) routes(mux *http.ServeMux, readerFor ReaderFor) {
 			files[path.Join(".eagleeye", name)] = content
 		}
 		mr, err := o.GitLab.Propose(r.Context(), req.Project, target, "eagleeye-onboarding-"+appName(req.Project, req.Name),
-			"Onboard "+appName(req.Project, req.Name)+" to EagleEye", files)
+			"Onboard "+appName(req.Project, req.Name)+" to EagleEye", "Proposed by EagleEye onboarding.", files)
 		reply(w, mr, err)
 	})
 }
