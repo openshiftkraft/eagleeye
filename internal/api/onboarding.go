@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -50,7 +51,10 @@ type Onboarding struct {
 	PlatformNamespace  string
 }
 
-const botSecret = "eagleeye-engine-gitlab-onboarding"
+const (
+	botSecret      = "eagleeye-engine-gitlab-onboarding"
+	deliverySecret = "eagleeye-engine-gitlab-delivery" // the token onboarded apps get (shared)
+)
 
 func (o *Onboarding) secret(ctx context.Context, name string) (*unstructured.Unstructured, error) {
 	s := &unstructured.Unstructured{}
@@ -211,6 +215,17 @@ func (o *Onboarding) routes(mux *http.ServeMux) {
 			return
 		}
 		env := onboarding.Env{Apply: user.Apply, Get: user.Get, Bot: bot, HookURL: o.hookURL(r.Context()), By: user.Name(r.Context()),
+			DeliveryToken: func(ctx context.Context) (string, bool, error) {
+				s, err := o.secret(ctx, deliverySecret)
+				if apierrors.IsNotFound(err) {
+					return "", false, nil
+				}
+				if err != nil {
+					return "", false, err
+				}
+				t := string(secretData(s)["token"])
+				return t, t != "", nil
+			},
 			PlatformSecret: func(ctx context.Context, name string) (map[string][]byte, bool, error) {
 				s, err := o.secret(ctx, name)
 				if err != nil {

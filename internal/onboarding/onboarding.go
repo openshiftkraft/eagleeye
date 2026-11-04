@@ -309,6 +309,9 @@ type Env struct {
 	// labelled eagleeye.io/shareable may be given to apps.
 	PlatformSecret func(ctx context.Context, name string) (map[string][]byte, bool, error)
 	Bot            Bot
+	// DeliveryToken, when set and found, is the GitLab token the apps' Secrets get (a shared
+	// group token: GitLab lets no bot create project tokens); else a project token is made.
+	DeliveryToken func(ctx context.Context) (string, bool, error)
 	// HookURL is where the project webhook goes (Pipelines as Code's controller).
 	HookURL string
 	// By names who asked (in the MR's description).
@@ -360,6 +363,15 @@ func Apply(ctx context.Context, env Env, p *Plan) (*Result, error) {
 		o := &p.Objects[i]
 		ann := o.GetAnnotations()
 		if k := ann[AnnToken]; k != "" && o.GetKind() == "Secret" {
+			if token == "" && env.DeliveryToken != nil {
+				t, ok, err := env.DeliveryToken(ctx)
+				if err != nil {
+					return res, fmt.Errorf("delivery token: %w", err)
+				}
+				if ok {
+					token = t
+				}
+			}
 			if token == "" {
 				if token, err = env.Bot.ProjectAccessToken(ctx, p.Project, "eagleeye-"+p.App); err != nil {
 					return res, fmt.Errorf("project access token: %w", err)
