@@ -59,7 +59,7 @@ func Handler(readerFor ReaderFor) http.Handler { return HandlerWith(readerFor, &
 // HandlerWith serves the read API and onboarding (writes enabled when o has a writer and GitLab).
 func HandlerWith(readerFor ReaderFor, o *Onboarding) http.Handler {
 	mux := http.NewServeMux()
-	o.routes(mux, readerFor)
+	o.routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /api/runs", list(readerFor, ListRuns))
 	mux.HandleFunc("GET /api/runs/{namespace}/{name}", one(readerFor, GetRun))

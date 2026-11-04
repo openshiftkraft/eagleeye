@@ -96,6 +96,17 @@
     }
   },
   {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "eagleeye-onboarding",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Add application%",
+      "href": "/eagleeye/onboarding",
+      "insertAfter": "eagleeye-flows"
+    }
+  },
+  {
     "type": "console.page/route",
     "properties": {
       "exact": true,
@@ -249,6 +260,18 @@
       ],
       "component": {
         "$codeRef": "FlowPage.FlowPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/onboarding"
+      ],
+      "component": {
+        "$codeRef": "OnboardingPage.OnboardingPage"
       }
     }
   }

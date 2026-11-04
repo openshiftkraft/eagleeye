@@ -48,7 +48,8 @@
       "TraceabilityChainPage": "./components/dashboard/TraceabilityChainPage",
       "SbomPage": "./components/dashboard/SbomPage",
       "FlowsPage": "./components/flows/FlowsPage",
-      "FlowPage": "./components/flows/FlowPage"
+      "FlowPage": "./components/flows/FlowPage",
+      "OnboardingPage": "./components/onboarding/OnboardingPage"
     },
     "dependencies": {
       "@console/pluginAPI": ">=5.0.0-0 || >=4.23.0-0"

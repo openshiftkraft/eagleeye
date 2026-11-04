@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,7 +24,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/api"
 	"github.com/openshiftkraft/eagleeye/internal/decode"
 	"github.com/openshiftkraft/eagleeye/internal/events"
-	"github.com/openshiftkraft/eagleeye/internal/gitlab"
+	"github.com/openshiftkraft/eagleeye/internal/onboarding"
 )
 
 func main() {
@@ -32,14 +33,13 @@ func main() {
 	tlsDir := flag.String("tls-dir", "", "directory with tls.crt and tls.key (serving certificate); plain HTTP when empty")
 	kubeconfig := flag.String("kubeconfig", "", "development: read as this kubeconfig's user instead of the caller")
 	eventTokens := flag.String("events-tokens", "", "file of 'source token' lines: enables POST /events and POST /advisories for those sources")
+	templatesNS := flag.String("templates-namespace", "eagleeye-templates", "namespace of the onboarding template catalog")
+	platformNS := flag.String("platform-namespace", "eagleeye-system", "namespace of the platform's Secrets (onboarding bot, shareable settings)")
 	advisoriesNS := flag.String("advisories-namespace", "eagleeye-security", "namespace of the Advisories received on POST /advisories")
 	flag.Parse()
 
 	var readerFor api.ReaderFor
-	onb := &api.Onboarding{}
-	if u, t := os.Getenv("EAGLEEYE_GITLAB_URL"), os.Getenv("EAGLEEYE_GITLAB_TOKEN"); u != "" && t != "" {
-		onb.GitLab = &gitlab.Client{BaseURL: u, Token: t}
-	}
+	onb := &api.Onboarding{TemplatesNamespace: *templatesNS, PlatformNamespace: *platformNS}
 	var own *rest.Config // EagleEye's own identity, for the event intake's writes
 	if *kubeconfig != "" {
 		cfg, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
@@ -49,13 +49,22 @@ func main() {
 		must(err)
 		readerFor, own = api.Fixed(c), cfg
 		onb.WriterFor = func(*http.Request) (client.Client, error) { return c, nil }
+		onb.ConfigFor = func(*http.Request) (*rest.Config, error) { return cfg, nil }
 	} else {
 		cfg, err := rest.InClusterConfig()
 		must(err)
 		fast(cfg)
 		readerFor, own = api.UserToken(cfg), cfg
 		onb.WriterFor = api.UserTokenWriter(cfg)
+		onb.ConfigFor = api.UserConfig(cfg)
 	}
+	// onboarding reads its catalog and the platform's Secrets, and processes templates, as EagleEye
+	// (a discovery-based client: templates, routes, secrets)
+	ownClient, cerr := client.New(own, client.Options{})
+	must(cerr)
+	dyn, derr := dynamic.NewForConfig(own)
+	must(derr)
+	onb.Own, onb.Processor = ownClient, onboarding.APIProcessor{Client: dyn}
 
 	mux := http.NewServeMux()
 	mux.Handle("/", api.HandlerWith(readerFor, onb))

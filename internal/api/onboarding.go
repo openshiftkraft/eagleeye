@@ -1,205 +1,230 @@
 package api
 
-// Onboarding: the calls the `eagleeye onboard` command, the console wizard and MCP share.
-
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path"
+	"sort"
 	"strings"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 	"github.com/openshiftkraft/eagleeye/internal/gitlab"
-	"github.com/openshiftkraft/eagleeye/internal/onboard"
+	"github.com/openshiftkraft/eagleeye/internal/onboarding"
 )
 
-// WriterFor returns a client acting as the caller, able to write (create an App).
+// WriterFor returns a client acting as the caller, able to write.
 type WriterFor func(r *http.Request) (client.Client, error)
 
-// Onboarding holds what the onboarding calls need besides the caller's identity.
+// ConfigFor returns the client configuration acting as the caller (onboarding creates any kind).
+type ConfigFor func(r *http.Request) (*rest.Config, error)
+
+// UserConfig acts as the caller with the token the console proxy forwards.
+func UserConfig(base *rest.Config) ConfigFor {
+	return func(r *http.Request) (*rest.Config, error) {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || tok == "" {
+			return nil, errNoToken
+		}
+		cfg := rest.AnonymousClientConfig(base)
+		cfg.BearerToken = tok
+		return cfg, nil
+	}
+}
+
+// Onboarding serves the "Add application" page (internal/onboarding): the template catalog, a
+// plan to review, and its application. The catalog, the processing and the platform's Secrets
+// are read with EagleEye's own identity (Own, Processor); everything created is created as the
+// caller (ConfigFor); GitLab is written by the onboarding bot (Secret
+// <PlatformNamespace>/eagleeye-engine-gitlab-onboarding: url, token).
 type Onboarding struct {
 	WriterFor WriterFor
-	// GitLab proposes .eagleeye/ files as merge requests with EagleEye's own account.
-	GitLab *gitlab.Client
+	ConfigFor ConfigFor
+	Own       client.Reader
+	Processor onboarding.Processor
+	// TemplatesNamespace holds the catalog; PlatformNamespace the platform's Secrets.
+	TemplatesNamespace string
+	PlatformNamespace  string
 }
 
-type TemplateView struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-	Spec any    `json:"spec"`
+const botSecret = "eagleeye-engine-gitlab-onboarding"
+
+func (o *Onboarding) secret(ctx context.Context, name string) (*unstructured.Unstructured, error) {
+	s := &unstructured.Unstructured{}
+	s.SetAPIVersion("v1")
+	s.SetKind("Secret")
+	err := o.Own.Get(ctx, client.ObjectKey{Namespace: o.PlatformNamespace, Name: name}, s)
+	return s, err
 }
 
-// Draft is a proposed .eagleeye/ folder for a project.
-type Draft struct {
-	Project string `json:"project"`
-	// Name of the app; default: the project's last path segment.
-	Name string `json:"name,omitempty"`
-	// Files of the .eagleeye/ folder by file name (app.yaml, workflow.yaml, promotion.yaml).
-	Files map[string]string `json:"files"`
-}
-
-type Validation struct {
-	Valid     bool                        `json:"valid"`
-	Errors    []string                    `json:"errors"`
-	Workflow  *v1alpha1.WorkflowSpec      `json:"workflow,omitempty"`
-	Promotion *v1alpha1.PromotionFlowSpec `json:"promotion,omitempty"`
-}
-
-func appName(project, name string) string {
-	if name != "" {
-		return name
+func secretData(s *unstructured.Unstructured) map[string][]byte {
+	data, _, _ := unstructured.NestedStringMap(s.Object, "data")
+	out := map[string][]byte{}
+	for k, v := range data {
+		var b []byte
+		if json.Unmarshal([]byte(`"`+v+`"`), &b) == nil {
+			out[k] = b
+		}
 	}
-	return path.Base(project)
+	return out
 }
 
-// Templates lists the workflow and promotion flow templates.
-func Templates(ctx context.Context, c client.Reader) ([]TemplateView, error) {
-	t, err := onboard.ClusterTemplates(ctx, c)
+func (o *Onboarding) bot(ctx context.Context) (*gitlab.Client, error) {
+	s, err := o.secret(ctx, botSecret)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("onboarding bot (Secret %s/%s): %w", o.PlatformNamespace, botSecret, err)
 	}
-	out := []TemplateView{}
-	for n, w := range t.Workflows {
-		out = append(out, TemplateView{Kind: "Workflow", Name: n, Spec: w.Spec})
-	}
-	for n, f := range t.Flows {
-		out = append(out, TemplateView{Kind: "PromotionFlow", Name: n, Spec: f.Spec})
-	}
-	return out, nil
+	d := secretData(s)
+	return &gitlab.Client{BaseURL: string(d["url"]), Token: string(d["token"])}, nil
 }
 
-// Validate resolves a draft as the onboarder would, without writing anything.
-func Validate(ctx context.Context, c client.Reader, d Draft) (*Validation, error) {
-	t, err := onboard.ClusterTemplates(ctx, c)
+// hookURL is Pipelines as Code's controller, where project webhooks go.
+func (o *Onboarding) hookURL(ctx context.Context) string {
+	r := &unstructured.Unstructured{}
+	r.SetAPIVersion("route.openshift.io/v1")
+	r.SetKind("Route")
+	if err := o.Own.Get(ctx, client.ObjectKey{Namespace: "openshift-pipelines", Name: "pipelines-as-code-controller"}, r); err != nil {
+		return ""
+	}
+	host, _, _ := unstructured.NestedString(r.Object, "spec", "host")
+	return "https://" + host
+}
+
+// planView is a plan as the review shows it: the repo files by path only.
+type planView struct {
+	*onboarding.Plan
+	FileList []string `json:"fileList"`
+}
+
+func view(p *onboarding.Plan) planView {
+	v := planView{Plan: p, FileList: []string{}}
+	for f := range p.Files {
+		v.FileList = append(v.FileList, f)
+	}
+	sort.Strings(v.FileList)
+	return v
+}
+
+// plan builds and checks the plan of a request, as the caller.
+func (o *Onboarding) plan(r *http.Request, req onboarding.Request) (*onboarding.Plan, *onboarding.User, error) {
+	cfg, err := o.ConfigFor(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	files := onboard.Files{}
-	for name, content := range d.Files {
-		files[path.Join(".eagleeye", name)] = content
+	user, err := onboarding.NewUser(cfg)
+	if err != nil {
+		return nil, nil, err
 	}
-	app := &v1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: appName(d.Project, d.Name)},
-		Spec: v1alpha1.AppSpec{GitlabPath: d.Project, Source: &v1alpha1.AppSource{GitlabProject: d.Project}}}
-	res := onboard.Sync(ctx, files, t, app)
-	v := &Validation{Valid: len(res.Errors) == 0, Errors: []string{}}
-	for _, e := range res.Errors {
-		v.Errors = append(v.Errors, strings.Split(e.Error(), "\n")...)
+	p, err := onboarding.NewPlan(r.Context(), o.Own, o.Processor, o.TemplatesNamespace, req)
+	if err != nil {
+		return nil, nil, err
 	}
-	if res.Workflow != nil {
-		v.Workflow = &res.Workflow.Spec
+	if len(p.Errors) == 0 {
+		if err := p.Check(r.Context(), user.May); err != nil {
+			return nil, nil, err
+		}
 	}
-	if res.Flow != nil {
-		v.Promotion = &res.Flow.Spec
-	}
-	return v, nil
+	return p, user, nil
 }
 
-// OnboardRequest registers a project's .eagleeye/ folder as an App.
-type OnboardRequest struct {
-	Project   string `json:"project"`
-	Name      string `json:"name,omitempty"`
-	Ref       string `json:"ref,omitempty"`
-	Namespace string `json:"namespace"`
-}
-
-// Onboard creates the App; the onboarder syncs it and reports on its conditions.
-func Onboard(ctx context.Context, c client.Client, req OnboardRequest) (*v1alpha1.App, error) {
-	if req.Project == "" || req.Namespace == "" {
-		return nil, apierrors.NewBadRequest("project and namespace are required")
+func (o *Onboarding) routes(mux *http.ServeMux) {
+	ready := func(w http.ResponseWriter) bool {
+		if o.Own == nil || o.ConfigFor == nil || o.Processor == nil {
+			http.Error(w, "onboarding is not configured", http.StatusNotImplemented)
+			return false
+		}
+		return true
 	}
-	app := &v1alpha1.App{
-		ObjectMeta: metav1.ObjectMeta{Name: appName(req.Project, req.Name), Namespace: req.Namespace},
-		Spec: v1alpha1.AppSpec{GitlabPath: req.Project,
-			Source: &v1alpha1.AppSource{GitlabProject: req.Project, Ref: req.Ref, Path: ".eagleeye"}},
-	}
-	if err := c.Create(ctx, app); err != nil {
-		return nil, err
-	}
-	return app, nil
-}
-
-// ProposeRequest proposes a draft's files on a branch of the project, as a merge request.
-type ProposeRequest struct {
-	Draft
-	Target string `json:"target,omitempty"`
-}
-
-func (o *Onboarding) routes(mux *http.ServeMux, readerFor ReaderFor) {
-	mux.HandleFunc("GET /api/templates", list(readerFor, Templates))
-	mux.HandleFunc("POST /api/workflows/validate", func(w http.ResponseWriter, r *http.Request) {
-		var d Draft
-		if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
-			fail(w, apierrors.NewBadRequest(err.Error()))
+	mux.HandleFunc("GET /api/onboarding/templates", func(w http.ResponseWriter, r *http.Request) {
+		if !ready(w) {
 			return
 		}
-		c, err := readerFor(r)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		v, err := Validate(r.Context(), c, d)
-		reply(w, v, err)
+		ts, err := onboarding.Templates(r.Context(), o.Own, o.TemplatesNamespace)
+		reply(w, ts, err)
 	})
-	mux.HandleFunc("POST /api/onboard", func(w http.ResponseWriter, r *http.Request) {
-		var req OnboardRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			fail(w, apierrors.NewBadRequest(err.Error()))
+	// the GitLab project's facts the templates ask for (id, group, name), to prefill the form
+	mux.HandleFunc("GET /api/onboarding/project", func(w http.ResponseWriter, r *http.Request) {
+		if !ready(w) {
 			return
 		}
-		if o.WriterFor == nil {
-			fail(w, fmt.Errorf("onboarding is not enabled"))
-			return
-		}
-		c, err := o.WriterFor(r)
+		bot, err := o.bot(r.Context())
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		app, err := Onboard(r.Context(), c, req)
-		reply(w, app, err)
+		prj, err := bot.Project(r.Context(), r.URL.Query().Get("path"))
+		if err != nil {
+			fail(w, badRequest("project %s: %v", r.URL.Query().Get("path"), err))
+			return
+		}
+		reply(w, map[string]any{"GITLAB_PROJECT": prj.PathWithNamespace, "GITLAB_PROJECT_ID": fmt.Sprint(prj.ID),
+			"GITLAB_GROUP": prj.Namespace.FullPath, "GITLAB_REPO_NAME": prj.Path, "GITLAB_URL": strings.TrimRight(bot.BaseURL, "/"),
+			"defaultBranch": prj.DefaultBranch, "webUrl": prj.WebURL}, nil)
 	})
-	mux.HandleFunc("POST /api/onboard/mr", func(w http.ResponseWriter, r *http.Request) {
-		var req ProposeRequest
+	decodeReq := func(w http.ResponseWriter, r *http.Request) (onboarding.Request, bool) {
+		var req onboarding.Request
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			fail(w, apierrors.NewBadRequest(err.Error()))
+			fail(w, badRequest("body: %v", err))
+			return req, false
+		}
+		return req, true
+	}
+	mux.HandleFunc("POST /api/onboarding/plan", func(w http.ResponseWriter, r *http.Request) {
+		if !ready(w) {
 			return
 		}
-		c, err := readerFor(r)
+		req, ok := decodeReq(w, r)
+		if !ok {
+			return
+		}
+		p, _, err := o.plan(r, req)
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		v, err := Validate(r.Context(), c, req.Draft)
+		reply(w, view(p), nil)
+	})
+	mux.HandleFunc("POST /api/onboarding", func(w http.ResponseWriter, r *http.Request) {
+		if !ready(w) {
+			return
+		}
+		req, ok := decodeReq(w, r)
+		if !ok {
+			return
+		}
+		p, user, err := o.plan(r, req)
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		if !v.Valid { // never propose a definition that does not validate
-			w.Header().Set("Content-Type", "application/json")
+		if !p.OK() {
 			w.WriteHeader(http.StatusUnprocessableEntity)
-			json.NewEncoder(w).Encode(v)
+			reply(w, view(p), nil)
 			return
 		}
-		if o.GitLab == nil {
-			fail(w, fmt.Errorf("proposing merge requests is not enabled (no GitLab account)"))
+		bot, err := o.bot(r.Context())
+		if err != nil {
+			fail(w, err)
 			return
 		}
-		target := req.Target
-		if target == "" {
-			target = "main"
+		env := onboarding.Env{Apply: user.Apply, Get: user.Get, Bot: bot, HookURL: o.hookURL(r.Context()), By: user.Name(r.Context()),
+			PlatformSecret: func(ctx context.Context, name string) (map[string][]byte, bool, error) {
+				s, err := o.secret(ctx, name)
+				if err != nil {
+					return nil, false, err
+				}
+				return secretData(s), s.GetLabels()[onboarding.LabelShareable] == "true", nil
+			}}
+		res, err := onboarding.Apply(r.Context(), env, p)
+		if err != nil && res != nil {
+			// partly done: say what was done and what failed (re-running continues where it stopped)
+			w.WriteHeader(http.StatusBadGateway)
+			reply(w, map[string]any{"result": res, "error": err.Error()}, nil)
+			return
 		}
-		files := map[string]string{}
-		for name, content := range req.Files {
-			files[path.Join(".eagleeye", name)] = content
-		}
-		mr, err := o.GitLab.Propose(r.Context(), req.Project, target, "eagleeye-onboarding-"+appName(req.Project, req.Name),
-			"Onboard "+appName(req.Project, req.Name)+" to EagleEye", "Proposed by EagleEye onboarding.", files)
-		reply(w, mr, err)
+		reply(w, res, err)
 	})
 }
