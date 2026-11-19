@@ -281,6 +281,20 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 		u := linkOf(s.Status.Links, "pipeline")
 		t.Build = map[string]any{"name": lastSegment(u), "status": s.Status.Outputs["status"], "url": u, "start": ts(s.Status.StartedAt)}
 	}
+	// the build of the merge commit (the app's push pipeline), as it happens: running until it ends
+	if app != nil && t.MergeRequest != nil && t.MergeRequest.MergeCommit != "" {
+		next := map[string]any{"env": "", "kind": "build"}
+		if b, ok := ix.buildOf(app.Namespace, t.MergeRequest.MergeCommit); ok {
+			u := linkOf(b.Status.Links, "pipelineRun")
+			t.Build = map[string]any{"name": lastSegment(u), "status": b.Status.BuildState, "url": u, "start": ts(b.Status.StartedAt)}
+			next["url"] = u
+			if b.Status.State != v1alpha1.Succeeded {
+				t.Next = next
+			}
+		} else {
+			t.Next = next
+		}
+	}
 	t.Phase, t.Message = aoPhase(f, steps, t, merged)
 	t.Order = f.Spec.Phases
 	// the workflow executions its steps ran in, as the run lists them (stage order)
