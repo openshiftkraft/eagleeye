@@ -262,14 +262,7 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
     const i = order.indexOf(st.key || st.title.toLowerCase());
     return i < 0 ? order.length : i;
   };
-  const ordered = order.length ? [...steps].sort((a, b) => rank(a) - rank(b)) : steps;
-  if (!t.start) {
-    return ordered;
-  }
-  // started from EagleEye: the publication comes first
-  const startVariant: Variant = t.start.state === 'Succeeded' ? 'success' : t.start.state === 'Failed' ? 'danger'
-    : t.start.state === 'Running' ? 'info' : 'pending';
-  return [{ title: 'Publish', href: t.start.url, variant: startVariant, current: t.start.state === 'Running' }, ...ordered];
+  return order.length ? [...steps].sort((a, b) => rank(a) - rank(b)) : steps;
 };
 
 /** A step's state: green tick when done, the status colours otherwise. */
@@ -302,7 +295,8 @@ const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) =
         <span>{t.runs[0].tool}:</span>
         {t.runs.map((r) => (
           <span key={r.url} style={{ whiteSpace: 'nowrap' }}>
-            <StepState variant={runVariant(r.state)} word={word[runVariant(r.state)]} />{' '}
+            {r.state === 'Running' ? <Spinner size="sm" aria-label={`${r.name} in progress`} />
+              : <StepState variant={runVariant(r.state)} word={word[runVariant(r.state)]} />}{' '}
             <To href={r.url}>{r.name}</To>
           </span>
         ))}
@@ -498,6 +492,7 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const phase = c.status.phase || 'Pending';
+  const runLink = c.status.link || `/eagleeye/runs/${c.name}`;
   const next = () => {
     setBusy(true);
     advanceCampaign(c.name).then(onChange).catch((e: Error) => setErr(e.message)).finally(() => setBusy(false));
@@ -511,13 +506,13 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
       }}>
         <CardTitle>
           <ShieldAltIcon /> {c.spec.advisories.map((a) => a.toUpperCase()).join(', ')}{' '}
-          <Link to={`/eagleeye/runs/${c.name}`}><Label isCompact isClickable color={PHASE[phase] || 'blue'}>{PHASE_TEXT[phase] || phase}</Label></Link>
+          <Link to={runLink}><Label isCompact isClickable color={PHASE[phase] || 'blue'}>{PHASE_TEXT[phase] || phase}</Label></Link>
         </CardTitle>
         <Flex spaceItems={{ default: 'spaceItemsLg' }} style={{ marginTop: 4 }}>
           {c.status.progress && <Field name="Environments patched">{c.status.progress}</Field>}
           <Field name="Requested by">{c.spec.requestedBy || '?'}</Field>
           <Field name="Started"><When at={c.created} /></Field>
-          <Field name="Campaign"><Link to={`/eagleeye/runs/${c.name}`}>{c.name}</Link></Field>
+          <Field name="Campaign"><Link to={runLink}>{c.name}</Link></Field>
           {c.spec.stepMode && <Field name="Mode">step by step</Field>}
         </Flex>
       </CardHeader>

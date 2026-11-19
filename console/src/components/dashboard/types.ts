@@ -305,7 +305,9 @@ export type Campaign = {
   name: string; created: string; advance: number;
   spec: { advisories: string[]; targets: { app: string }[]; strategy?: string; stepMode?: boolean; requestedBy?: string };
   status: { phase?: string; summary?: string; progress?: string; paused?: string | null; stepsTaken?: number;
-    targets?: CampaignTarget[]; updated?: string };
+    targets?: CampaignTarget[]; updated?: string;
+    /** the page of the run behind the campaign (its flow run) */
+    link?: string };
 };
 export type CveView = { advisories: CveAdvisory[]; apps: CveApp[]; campaigns: Campaign[]; canPatch: boolean; gitlabUrl: string };
 export type SbomView = {

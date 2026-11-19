@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -61,8 +62,9 @@ func (ix *index) aoCampaigns() []dCampaign {
 					phase = "Failed"
 				}
 				c := dCampaign{Name: s.Name, Created: ts(s.Status.StartedAt),
-					Spec:   map[string]any{"advisories": advisoriesOf(s, sst), "targets": []map[string]string{}, "requestedBy": "", "stepMode": false},
-					Status: map[string]any{"targets": []dTarget{}, "phase": phase, "progress": "0/0", "message": s.Status.Reason}}
+					Spec: map[string]any{"advisories": advisoriesOf(s, sst), "targets": []map[string]string{}, "requestedBy": "", "stepMode": false},
+					Status: map[string]any{"targets": []dTarget{}, "phase": phase, "progress": "0/0", "message": s.Status.Reason,
+						"link": flowRunPath(s.Namespace, sf.Name, s.Name)}}
 				startedBy(&c, s, sst)
 				out = append(out, c)
 			}
@@ -107,8 +109,9 @@ func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run) dCampaign {
 		who = r.Spec.Actor.Who
 	}
 	c := dCampaign{Name: r.Name, Created: ts(r.Status.StartedAt),
-		Spec:   map[string]any{"advisories": advs, "targets": []map[string]string{}, "requestedBy": who, "stepMode": false},
-		Status: map[string]any{}}
+		Spec: map[string]any{"advisories": advs, "targets": []map[string]string{}, "requestedBy": who, "stepMode": false},
+		// the run's page: its flow with this run's steps
+		Status: map[string]any{"link": flowRunPath(r.Namespace, f.Name, r.Name)}}
 	var targets []dTarget
 	phase, done := "Completed", 0
 	for _, item := range items {
@@ -291,6 +294,10 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 		t.Jobs = jobs
 	}
 	return t
+}
+
+func flowRunPath(ns, flow, run string) string {
+	return "/eagleeye/flows/" + url.PathEscape(ns) + "/" + url.PathEscape(flow) + "?run=" + url.QueryEscape(run)
 }
 
 func hasID(r *v1alpha1.Run, v string) bool {
