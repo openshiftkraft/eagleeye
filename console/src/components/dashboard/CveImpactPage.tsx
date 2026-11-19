@@ -174,6 +174,8 @@ type Step = {
   title: string; href?: string; variant: Variant; current?: boolean; description?: ReactNode; descHref?: string; manual?: boolean;
   /** the phase it stands for, when not its title (environments: deploy) */
   key?: string;
+  /** shown in the box whatever its state (the conductor's runs, each with its link) */
+  extra?: ReactNode;
 };
 
 /** An internal console path opens in place, anything else (GitLab) in a new tab. */
@@ -262,7 +264,31 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
     const i = order.indexOf(st.key || st.title.toLowerCase());
     return i < 0 ? order.length : i;
   };
-  return order.length ? [...steps].sort((a, b) => rank(a) - rank(b)) : steps;
+  const ordered = order.length ? [...steps].sort((a, b) => rank(a) - rank(b)) : steps;
+  const runs = t.runs || [];
+  if (!runs.length) {
+    return ordered;
+  }
+  // the conductor first: its workflow runs start everything the next steps show (Ansible Orchestrator)
+  const running = runs.some((r) => r.state === 'Running');
+  const runVariant = (state: string): Variant => state === 'Succeeded' ? 'success' : state === 'Failed' ? 'danger'
+    : state === 'Running' ? 'info' : 'pending';
+  const conductor: Step = {
+    title: runs[0].tool, href: runs[0].url, key: 'conductor', current: false,
+    variant: running ? 'info' : runs.some((r) => r.state === 'Failed') ? 'danger' : runs.every((r) => r.state === 'Succeeded') ? 'success' : 'pending',
+    extra: (
+      <div style={{ fontSize: 'var(--pf-t--global--font--size--body--sm)' }}>
+        {runs.map((r) => (
+          <div key={r.url} style={{ whiteSpace: 'nowrap' }}>
+            {r.state === 'Running' ? <Spinner size="sm" aria-label={`${r.name} in progress`} />
+              : <StepState variant={runVariant(r.state)} word={r.state.toLowerCase()} />}{' '}
+            <To href={r.url}>{r.name.replace(/^.*—\s*/, '')}</To>
+          </div>
+        ))}
+      </div>
+    ),
+  };
+  return [conductor, ...ordered];
 };
 
 /** A step's state: green tick when done, the status colours otherwise. */
@@ -285,23 +311,8 @@ const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) =
   const word: Record<Variant, string> = {
     success: 'done', info: 'in progress', warning: 'waiting', danger: 'failed', pending: 'not started', default: 'not started',
   };
-  const runVariant = (state: string): Variant => state === 'Succeeded' ? 'success' : state === 'Failed' ? 'danger'
-    : state === 'Running' ? 'info' : 'pending';
   return (
     <>
-    {!!t.runs?.length && (
-      // the conductor's runs behind these steps (Ansible Orchestrator workflows), each linking to its execution
-      <div style={{ marginBottom: 'var(--pf-t--global--spacer--sm)', display: 'flex', flexWrap: 'wrap', gap: 'var(--pf-t--global--spacer--md)' }}>
-        <span>{t.runs[0].tool}:</span>
-        {t.runs.map((r) => (
-          <span key={r.url} style={{ whiteSpace: 'nowrap' }}>
-            {r.state === 'Running' ? <Spinner size="sm" aria-label={`${r.name} in progress`} />
-              : <StepState variant={runVariant(r.state)} word={word[runVariant(r.state)]} />}{' '}
-            <To href={r.url}>{r.name}</To>
-          </span>
-        ))}
-      </div>
-    )}
     {/* the steps as a workflow: a box per step with its state inside, arrows between them */}
     <div role="list" aria-label={`remediation steps of ${t.app}`}
       style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', gap: 'var(--pf-t--global--spacer--sm)' }}>
@@ -324,10 +335,12 @@ const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) =
               }} />
             )}
             <span style={{ whiteSpace: 'nowrap' }}>
-              <StepState variant={st.variant} word={word[st.variant]} />{' '}
+              {st.extra && st.variant === 'info' ? <Spinner size="sm" aria-label={`${st.title} in progress`} />
+                : <StepState variant={st.variant} word={word[st.variant]} />}{' '}
               <To href={st.href}>{st.title}</To>
             </span>
-            {['info', 'warning', 'danger'].includes(st.variant) && (
+            {st.extra}
+            {!st.extra && ['info', 'warning', 'danger'].includes(st.variant) && (
               <div style={{ fontSize: 'var(--pf-t--global--font--size--body--sm)' }}>
                 <div>{word[st.variant]}</div>
                 {st.description && <div><To href={st.descHref}>{st.description}</To></div>}
