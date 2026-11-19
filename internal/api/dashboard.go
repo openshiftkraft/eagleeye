@@ -1367,6 +1367,23 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 	}
 	slices.SortFunc(v.Apps, func(a, b dCveApp) int { return strings.Compare(a.DisplayName, b.DisplayName) })
 
+	// The backports that exist, by package (group:artifact): the versions remediation runs
+	// published (ids package and fix) and those advisories name as their fix (x.y.z.rhlw-N).
+	backports := map[string][]dBackport{}
+	addBackport := func(ga, v string) {
+		base, _, ok := strings.Cut(v, ".rhlw-")
+		if ga == "" || !ok || slices.ContainsFunc(backports[ga], func(b dBackport) bool { return b.Version == v }) {
+			return
+		}
+		backports[ga] = append(backports[ga], dBackport{Line: line(base), Version: v})
+	}
+	for _, r := range all[*v1alpha1.Run](ix, "Run") {
+		addBackport(strings.ReplaceAll(r.Status.IDs["package"], "/", ":"), r.Status.IDs["fix"])
+	}
+	for _, adv := range all[*v1alpha1.Advisory](ix, "Advisory") {
+		_, ga, _ := parsePurl(adv.Status.Package + "@")
+		addBackport(ga, adv.Status.FixedVersion)
+	}
 	// One advisory per name, its impact over every namespace holding it.
 	byName := map[string]*dAdvisory{}
 	var order []string
@@ -1376,11 +1393,11 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 		if !ok {
 			_, ga, _ := parsePurl(adv.Status.Package + "@")
 			da = &dAdvisory{
-				Name: adv.Name, ID: adv.Status.CVE, Severity: severity(adv.Status.Severity), Source: "lightwell",
+				Name: adv.Name, ID: adv.Status.CVE, Severity: severity(adv.Status.Severity), Source: adv.Status.Identifiers["feed"],
 				Summary: adv.Status.Summary, Published: ts(adv.Status.Published),
 				References: []dReference{}, Impact: []dImpactRow{}, Unscanned: []dUnscanned{}, LastAnalyzed: now,
 				Packages: []dAdvPackage{{Ecosystem: ecosystem(adv.Status.Package), Name: ga, Fixed: adv.Status.UpstreamFixed,
-					Backports: []dBackport{{Line: line(adv.Status.FixedVersion), Version: adv.Status.FixedVersion}}}},
+					Backports: append([]dBackport{}, backports[ga]...)}},
 				SummaryCounts: dCounts{AffectedApps: []string{}},
 			}
 			if da.ID == "" {
@@ -1435,11 +1452,20 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 			row := dImpactRow{
 				App: key, Component: d.Spec.App, Environment: d.Spec.Environment, Namespace: envNamespace(d),
 				Image: img.Ref, Digest: img.Digest, Package: ga, Ecosystem: ecosystem(adv.Status.Package), Version: ver, State: "vulnerable",
-				FixVersion: adv.Status.FixedVersion, FixKind: "lightwell-backport",
+				FixVersion: adv.Status.FixedVersion, FixKind: "upstream",
 				Evidence: dEvidence{Source: "sbom", SBOM: s.Name, Revision: d.Status.Identifiers["revision"]},
 			}
 			if remediated[ver] {
-				row.FixVersion = ver // the version a remediation delivered (a backport): fixed
+				row.FixVersion, row.FixKind = ver, "lightwell-backport" // the version a remediation delivered: fixed
+			} else if strings.Contains(adv.Status.FixedVersion, ".rhlw-") {
+				row.FixKind = "lightwell-backport"
+			} else {
+				// a backport on the line it runs fixes it without an upgrade
+				for _, b := range backports[ga] {
+					if b.Line == line(ver) {
+						row.FixVersion, row.FixKind = b.Version, "lightwell-backport"
+					}
+				}
 			}
 			if remediated[ver] || !versionBelow(ver, adv.Status.FixedVersion) {
 				row.State = "fixed"

@@ -56,6 +56,7 @@ ids:
   status: build-status
   artifact_version: artifact-version
   fix_version: fix
+  package_purl: package
 links:
   merge_request_url: mr
   opencode_session_ui_url: agent-session

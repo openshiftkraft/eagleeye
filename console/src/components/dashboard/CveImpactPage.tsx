@@ -624,8 +624,14 @@ export const CveImpactPage: FC = () => {
   // impacted = still runs a vulnerable version somewhere; an app fixed everywhere is no longer listed
   const affectedApps = (v?.apps || []).filter((app) => rows.some((r) => r.app === app.name && r.state === 'vulnerable'));
   // every campaign until CVEs are selected, then only theirs
-  const campaigns = (v?.campaigns || []).filter((c) => !sel.length || c.spec.advisories.some((a) => sel.includes(a)));
+  const campaigns = (v?.campaigns || []).filter((c) => !sel.length
+    || c.spec.advisories.some((a) => sel.includes(a) || selAdvs.some((x) => x.id.toLowerCase() === a.toLowerCase())));
   const toggleAdv = (name: string, on: boolean) => setPicked(on ? [...sel, name] : sel.filter((n) => n !== name));
+  // an advisory's impact: select it and go to its apps (vulnerable) or its campaigns (fixed)
+  const focus = (name: string, section: string) => {
+    setPicked([name]);
+    setTimeout(() => document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+  };
 
   return (
     <>
@@ -683,9 +689,11 @@ export const CveImpactPage: FC = () => {
                       ))}</Td>
                       <Td>
                         {(a.summaryCounts.vulnerable || 0) > 0 ? (
-                          <Label isCompact color="red">{a.summaryCounts.affectedApps?.length} app(s), {a.summaryCounts.vulnerable} running</Label>
+                          <Label isCompact color="red" isClickable onClick={() => focus(a.name, 'impacted-apps')}>
+                            {a.summaryCounts.affectedApps?.length} app(s), {a.summaryCounts.vulnerable} running
+                          </Label>
                         ) : (a.summaryCounts.fixed || 0) > 0 ? (
-                          <Label isCompact color="green">fixed everywhere</Label>
+                          <Label isCompact color="green" isClickable onClick={() => focus(a.name, 'remediation-campaigns')}>fixed everywhere</Label>
                         ) : <Label isCompact color="grey">not affected</Label>}
                       </Td>
                       <Td><Muted><When at={a.received || a.published} /></Muted></Td>
@@ -697,7 +705,7 @@ export const CveImpactPage: FC = () => {
 
             <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginTop: 'var(--pf-t--global--spacer--xl)' }}>
               <FlexItem>
-                <Title headingLevel="h2" size="lg">
+                <Title headingLevel="h2" size="lg" id="impacted-apps">
                   Impacted Applications{selAdvs.length ? `: ${selAdvs.map((a) => a.id).join(', ')}` : ''}
                   <Help text="Each cell is the version of the affected package that runs in that environment, read from the SBOM of the exact image deployed there. Red: vulnerable (with the fix version), green: fixed." />
                 </Title>
@@ -719,7 +727,7 @@ export const CveImpactPage: FC = () => {
                 onSelect={(on) => setTargets(on ? [...targets, app.name] : targets.filter((t) => t !== app.name))} />
             ))}
 
-            <Title headingLevel="h2" size="lg" style={{ marginTop: 'var(--pf-t--global--spacer--xl)' }}>
+            <Title headingLevel="h2" size="lg" id="remediation-campaigns" style={{ marginTop: 'var(--pf-t--global--spacer--xl)' }}>
               Remediation campaigns<Help text="Each campaign patches the selected applications for the selected CVEs. Per application: the issue, the bot's patch and tests, the merge request and who merged it, then each environment turning patched once its running image carries the fixed version." />
             </Title>
             {campaigns.length === 0 && <Muted>{sel.length ? 'No campaign for the selected CVEs.' : 'No campaign yet.'}</Muted>}

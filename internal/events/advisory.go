@@ -88,11 +88,18 @@ func Advisory(ns string, o OSV) (*v1alpha1.Advisory, error) {
 	if sev, ok := o.DatabaseSpecific["severity"].(string); ok {
 		s.Severity = sev
 	}
-	for _, v := range o.DatabaseSpecific {
+	for k, v := range o.DatabaseSpecific {
 		if feed, ok := v.(map[string]any); ok {
 			if sev, ok := feed["severity"].(string); ok {
 				s.Severity = sev
 			}
+			// a feed's own section names where the record comes from (lightwell)
+			s.Identifiers = map[string]string{"feed": k}
+		}
+	}
+	if s.Identifiers["feed"] == "" {
+		if prefix, _, ok := strings.Cut(o.ID, "-"); ok {
+			s.Identifiers = map[string]string{"feed": strings.ToLower(prefix)} // GHSA, PYSEC...
 		}
 	}
 	if !o.Published.IsZero() {
