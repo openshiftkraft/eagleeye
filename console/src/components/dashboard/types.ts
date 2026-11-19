@@ -194,6 +194,8 @@ export type ChainActor = {
 export type ChainIssue = Issue & { author?: string; createdAt?: string; actor: ChainActor };
 export type ChainCommit = Commit & { assisted: boolean };
 export type ChainPromotion = {
+  /** a promotion made by a commit to a deployment repo (its commits) */
+  repoUrl?: string; repo?: string;
   env: string;
   state: 'merged' | 'pending' | 'not-started';
   mr: { iid?: number | null; url?: string | null; title?: string; mergedBy?: string; mergedAt?: string; openedAt?: string } | null;
@@ -204,6 +206,8 @@ export type ChainPromotion = {
 export type ChainDeployment = {
   env: string;
   namespace: string;
+  /** the deployed workload (console) and the running app (its Route) */
+  workloadUrl?: string; workload?: string; appUrl?: string;
   at?: string;
   verify: PipelineRunSummary | null;
   argoUrl?: string | null;

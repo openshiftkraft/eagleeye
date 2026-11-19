@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -167,6 +168,39 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			}
 			d.Status.History = append(d.Status.History, r)
 		}
+		// a workload of an Application deploying several apps: the Application's revisions are the
+		// shared deployment repo's; the app's release is the commit its running image was built from
+		if eb.binding.Ref["workload"] != "" {
+			var at *metav1.Time
+			if len(d.Status.History) > 0 {
+				at = &d.Status.History[0].At
+			}
+			d.Status.History = nil
+			// the deployed workload, the running app (its Route) and the deployment repo's commits
+			dest := kube.Str(app.Object, "spec", "destination", "namespace")
+			if dest != "" && a.ConsoleURL != "" {
+				d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "workload", Label: eb.binding.Ref["workload"],
+					URL: strings.TrimRight(a.ConsoleURL, "/") + "/k8s/ns/" + dest + "/deployments/" + eb.binding.Ref["workload"]})
+			}
+			if rt, err := kube.Get(ctx, a.C, schema.GroupVersionKind{Group: "route.openshift.io", Version: "v1", Kind: "Route"}, dest, eb.binding.Ref["workload"]); err == nil {
+				if h := kube.Str(rt.Object, "spec", "host"); h != "" {
+					d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "app", URL: "https://" + h, Label: h})
+				}
+			}
+			if repo := strings.TrimSuffix(kube.Str(app.Object, "spec", "source", "repoURL"), ".git"); strings.HasPrefix(repo, "http") {
+				ref := kube.Str(app.Object, "spec", "source", "targetRevision")
+				if ref == "" || ref == "HEAD" {
+					ref = "main"
+				}
+				d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "deployRepo", URL: repo + "/-/commits/" + ref, Label: lastPath(repo)})
+			}
+			if img := d.Status.Image; img != nil && links.commit[img.Digest] != "" && at != nil {
+				src := short(links.commit[img.Digest])
+				d.Status.Identifiers["revision"] = src
+				d.Status.History = []v1alpha1.Rollout{{At: *at, Revision: src, Health: d.Status.Health, Image: img,
+					Change: links.change[src], Build: links.build[src], Run: links.run[src]}}
+			}
+		}
 		if d.Status.Events, err = a.events(ctx, ns, name); err != nil {
 			return nil, err
 		}
@@ -182,11 +216,12 @@ type links struct {
 	signed                        map[string]*bool  // digest -> signed, from the build that made it
 	sboms                         map[string]string // digest -> SBOM name
 	appSBOM                       map[string]string // app -> its newest SBOM
+	commit                        map[string]string // digest -> the commit its build was made from
 }
 
 func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 	l := &links{change: map[string]string{}, build: map[string]string{}, run: map[string]string{},
-		promotion: map[string]string{}, dry: map[string]string{}, signed: map[string]*bool{}, sboms: map[string]string{}, appSBOM: map[string]string{}}
+		promotion: map[string]string{}, dry: map[string]string{}, signed: map[string]*bool{}, sboms: map[string]string{}, appSBOM: map[string]string{}, commit: map[string]string{}}
 	var changes v1alpha1.ChangeList
 	var builds v1alpha1.BuildList
 	var promos v1alpha1.PromotionList
@@ -215,6 +250,9 @@ func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 			if img.Signed != nil {
 				l.signed[img.Digest] = img.Signed
 			}
+			if sha := b.Status.Identifiers["commitSha"]; sha != "" && img.Digest != "" {
+				l.commit[img.Digest] = sha
+			}
 		}
 	}
 	for _, p := range promos.Items {
@@ -236,6 +274,8 @@ func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 	}
 	return l, nil
 }
+
+func lastPath(u string) string { return u[strings.LastIndex(u, "/")+1:] }
 
 // workloadImage is the image a Deployment runs (an Application deploying several apps): the
 // digest its pods report, and the app's newest SBOM when no SBOM names that digest.

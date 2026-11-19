@@ -192,7 +192,8 @@ const PromotionNode: FC<{ n: number; p: ChainPromotion; now?: ChainStep; stopped
   <Node n={n} inner title="Promotion" help={HELP.promotion} now={now} stopped={stopped}
     actor={p.state === 'merged' ? p.actor : { kind: 'platform', who: 'GitOps Promoter' }}>
     {p.mr?.url && <Ext href={p.mr.url}>!{p.mr.iid}</Ext>}{' '}
-    {p.state === 'merged' && <div><Muted>merged by {p.mr?.mergedBy} <When at={p.mr?.mergedAt} /></Muted></div>}
+    {p.repoUrl && <div><Ext href={p.repoUrl}>promote commit in {p.repo}</Ext></div>}
+    {p.state === 'merged' && !p.repoUrl && <div><Muted>merged by {p.mr?.mergedBy} <When at={p.mr?.mergedAt} /></Muted></div>}
     <div><GateChips gates={p.gates} /></div>
   </Node>
 );
@@ -206,9 +207,11 @@ const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep }> = 
         <div>
           {d.argoUrl && <Ext href={d.argoUrl}>Argo CD</Ext>}{' '}
           {d.branchUrl && <Ext href={d.branchUrl}>manifests</Ext>}{' '}
-          <Ext href={d.environmentsUrl}>GitLab</Ext>{' '}
+          {d.environmentsUrl && <><Ext href={d.environmentsUrl}>GitLab</Ext>{' '}</>}
           <Link to={`/k8s/cluster/projects/${d.namespace}`}>{d.namespace}</Link>
         </div>
+        {d.workloadUrl && <div><Ext href={d.workloadUrl}>Deployment {d.workload}</Ext></div>}
+        {d.appUrl && <div><Ext href={d.appUrl}>open the app</Ext></div>}
       </>
     )}
   </Node>

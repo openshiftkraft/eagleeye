@@ -312,6 +312,51 @@ func (ix *index) appOf(key string) (*v1alpha1.App, error) {
 }
 
 // ticketOfChange is the child incident of the AppRun that made the change: the work item behind it.
+// flowRun is what a flow run says about a change it made: the agent that made it, the ticket the
+// run opened for it, and the conductor that ran it.
+type flowRun struct {
+	agent     *dActor
+	ticket    *v1alpha1.WorkItem
+	conductor string
+}
+
+// flowRunOfChange finds the flow run whose change step made merge request iid of project (a record
+// of role change with ids project and mr), and reads that target's ticket (id incident or issue).
+func (ix *index) flowRunOfChange(project, iid string) *flowRun {
+	if project == "" || iid == "" {
+		return nil
+	}
+	steps := all[*v1alpha1.StepRun](ix, "StepRun")
+	for _, s := range steps {
+		for _, rec := range s.Status.Records {
+			if rec.Role != "change" || rec.IDs["mr"] != iid || !strings.EqualFold(rec.IDs["project"], project) {
+				continue
+			}
+			fr := &flowRun{conductor: toolName(s)}
+			if rec.Actor != nil && rec.Actor.Kind == "agent" {
+				fr.agent = &dActor{Kind: "agent", Who: rec.Actor.Who, Client: rec.Actor.Who, Session: short(rec.IDs["agent-session"], 12)}
+			}
+			// the same target's steps (same run, same item) hold its ticket
+			for _, o := range steps {
+				if o.Namespace != s.Namespace || o.Spec.Run != s.Spec.Run || o.Spec.Inputs["item"] != s.Spec.Inputs["item"] {
+					continue
+				}
+				for _, k := range []string{"incident", "issue"} {
+					if n := o.Status.IDs[k]; n != "" && fr.ticket == nil {
+						for _, w := range all[*v1alpha1.WorkItem](ix, "WorkItem") {
+							if w.Status.Number == n {
+								fr.ticket = w
+							}
+						}
+					}
+				}
+			}
+			return fr
+		}
+	}
+	return nil
+}
+
 func (ix *index) ticketOfChange(ns, change string) *v1alpha1.WorkItem {
 	for _, ar := range all[*v1alpha1.AppRun](ix, "AppRun") {
 		if ar.Namespace == ns && ar.Status.Change == change {
@@ -610,6 +655,9 @@ type dGate struct {
 }
 
 type dPromotion struct {
+	// RepoURL: a promotion made by a commit to a deployment repo (its commits), not a promotion MR
+	RepoURL    string  `json:"repoUrl,omitempty"`
+	Repo       string  `json:"repo,omitempty"`
 	Env        string  `json:"env"`
 	State      string  `json:"state"`
 	MR         any     `json:"mr"`
@@ -624,7 +672,11 @@ type dChainDeployment struct {
 	At              string `json:"at,omitempty"`
 	Verify          *dRun  `json:"verify"`
 	ArgoURL         string `json:"argoUrl,omitempty"`
-	EnvironmentsURL string `json:"environmentsUrl"`
+	EnvironmentsURL string `json:"environmentsUrl,omitempty"`
+	// WorkloadURL is the deployed workload in the console, AppURL the running app (its Route)
+	WorkloadURL string `json:"workloadUrl,omitempty"`
+	Workload    string `json:"workload,omitempty"`
+	AppURL      string `json:"appUrl,omitempty"`
 }
 
 type dStepAction struct {
@@ -920,6 +972,11 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		if act, ok := ix.createdBy(a.Namespace, linkOf(ch.Status.Links, "mr")); ok && ar == nil {
 			agent = act
 		}
+		// a flow run whose change this merge request is (a conductor's run: AO): its agent and ticket
+		fr := ix.flowRunOfChange(a.Spec.GitlabPath, ch.Status.Identifiers["iid"])
+		if fr != nil && fr.agent != nil && ar == nil {
+			agent = *fr.agent
+		}
 		for _, wi := range ix.issuesOf(ch) {
 			actor := dActor{Kind: "user", Who: wi.Status.Identifiers["author"]}
 			if act, ok := ix.createdBy(a.Namespace, linkOf(wi.Status.Links, "issue")); ok {
@@ -929,6 +986,14 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 				dIssue: dIssue{IID: strings.TrimPrefix(wi.Status.Number, "#"), Title: wi.Status.Title, URL: linkOf(wi.Status.Links, "issue"),
 					State: strings.ToLower(wi.Status.TicketState)},
 				Author: wi.Status.Identifiers["author"], CreatedAt: ts(wi.Status.StartedAt), Actor: actor,
+			})
+		}
+		if fr != nil && fr.ticket != nil && len(c.Issues) == 0 {
+			wi := fr.ticket
+			c.Issues = append(c.Issues, dChainIssue{
+				dIssue: dIssue{IID: wi.Status.Number, Title: wi.Status.Title, URL: linkOf(wi.Status.Links, "incident"),
+					State: strings.ToLower(wi.Status.TicketState)},
+				Author: fr.conductor, CreatedAt: ts(wi.Status.StartedAt), Actor: dActor{Kind: "platform", Who: fr.conductor},
 			})
 		}
 		if wi := ix.ticketOfChange(a.Namespace, ch.Name); wi != nil && len(c.Issues) == 0 {
@@ -1035,6 +1100,19 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			steps = append(steps, dStep{Key: "promotion:" + env, State: "done"}, dStep{Key: "deployment:" + env, State: "done"})
 			cd := dChainDeployment{Env: env, Namespace: envNamespace(d), ArgoURL: linkOf(d.Status.Links, "argoApp"),
 				EnvironmentsURL: gitlabURL + "/-/environments"}
+			if u := linkOf(d.Status.Links, "workload"); u != "" {
+				// an app deployed by a shared application: its workload, not GitLab environments
+				cd.EnvironmentsURL, cd.WorkloadURL, cd.AppURL = "", u, linkOf(d.Status.Links, "app")
+				for _, l := range d.Status.Links {
+					if l.Kind == "workload" {
+						cd.Workload = l.Label
+					}
+					if l.Kind == "deployRepo" {
+						p.RepoURL, p.Repo = l.URL, l.Label
+						p.Actor = dActor{Kind: "platform", Who: "build pipeline"}
+					}
+				}
+			}
 			for _, h := range d.Status.History {
 				if strings.HasPrefix(r.SHA, h.Revision) {
 					cd.At = tsv(h.At)
