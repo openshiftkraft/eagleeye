@@ -1392,8 +1392,14 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 			for _, l := range adv.Status.Links {
 				da.References = append(da.References, dReference{Type: l.Kind, URL: l.URL})
 			}
-			slices.SortFunc(da.References, func(a, b dReference) int { // the advisory first, then Nexus
-				return strings.Compare(b.Type, a.Type)
+			slices.SortStableFunc(da.References, func(a, b dReference) int { // the advisory (its TPA page) first
+				rank := func(r dReference) int {
+					if r.Type == "advisory" {
+						return 0
+					}
+					return 1
+				}
+				return rank(a) - rank(b)
 			})
 			byName[adv.Name], order = da, append(order, adv.Name)
 		}
@@ -1403,6 +1409,13 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 			}
 		}
 		_, ga, _ := parsePurl(adv.Status.Package + "@")
+		// the versions remediation runs delivered (their "fix" id)
+		remediated := map[string]bool{}
+		for _, r := range all[*v1alpha1.Run](ix, "Run") {
+			if f := r.Status.IDs["fix"]; f != "" {
+				remediated[f] = true
+			}
+		}
 		// an advisory concerns every app the viewer can see, wherever it is received
 		for _, d := range all[*v1alpha1.Deployment](ix, "Deployment") {
 			if !first {
@@ -1425,7 +1438,10 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 				FixVersion: adv.Status.FixedVersion, FixKind: "lightwell-backport",
 				Evidence: dEvidence{Source: "sbom", SBOM: s.Name, Revision: d.Status.Identifiers["revision"]},
 			}
-			if !versionBelow(ver, adv.Status.FixedVersion) {
+			if remediated[ver] {
+				row.FixVersion = ver // the version a remediation delivered (a backport): fixed
+			}
+			if remediated[ver] || !versionBelow(ver, adv.Status.FixedVersion) {
 				row.State = "fixed"
 				da.SummaryCounts.Fixed++
 			} else {

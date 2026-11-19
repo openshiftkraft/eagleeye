@@ -45,8 +45,11 @@ type Adapter struct {
 	// (critical, high, medium, low; default all) up.
 	Advisories  bool
 	MinSeverity string
-	// Keep, when set, lists the CVE (or advisory) ids written; one advisory per CVE.
+	// Keep, when set, lists the CVE (or advisory) ids written; one advisory per CVE. They are written
+	// whether or not they still affect an app (a patched app is when they matter most).
 	Keep []string
+	// ConsoleURL is TPA's UI (links to an advisory open there).
+	ConsoleURL string
 }
 
 // osvCache keeps advisories' OSV records by uuid and modification time.
@@ -176,7 +179,64 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			out = append(out, advs...)
 		}
 	}
+	if a.Advisories && a.Namespace != "" && len(a.Keep) > 0 {
+		if tok == "" {
+			if tok, err = a.token(ctx); err != nil {
+				return nil, err
+			}
+		}
+		for _, id := range a.Keep {
+			if seen[a.Namespace+"/cve/"+strings.ToLower(id)] || !strings.HasPrefix(strings.ToUpper(id), "CVE-") {
+				continue
+			}
+			if x := a.byCVE(ctx, tok, a.Namespace, id); x != nil {
+				seen[a.Namespace+"/cve/"+strings.ToLower(id)] = true
+				out = append(out, x)
+			}
+		}
+	}
 	return out, nil
+}
+
+// byCVE is the advisory TPA has for a CVE (its OSV record: GHSA, Lightwell...), affecting an app
+// or not.
+func (a *Adapter) byCVE(ctx context.Context, tok, ns, cve string) client.Object {
+	var v struct {
+		Advisories []struct {
+			UUID       string `json:"uuid"`
+			Identifier string `json:"identifier"`
+			Modified   string `json:"modified"`
+		} `json:"advisories"`
+	}
+	if err := a.get(ctx, tok, "/api/v3/vulnerability/"+url.PathEscape(cve), &v); err != nil {
+		return nil
+	}
+	for _, adv := range v.Advisories {
+		var o events.OSV
+		if c, ok := osvCache.Load(adv.UUID + adv.Modified); ok {
+			o = c.(events.OSV)
+		} else if err := a.get(ctx, tok, "/api/v3/advisory/"+url.PathEscape(adv.UUID)+"/download", &o); err != nil {
+			continue // not an OSV record (the CVE record itself)
+		} else {
+			osvCache.Store(adv.UUID+adv.Modified, o)
+		}
+		x, err := events.Advisory(ns, o)
+		if err != nil {
+			continue
+		}
+		x.Status.Links = append([]v1alpha1.Link{a.advisoryLink(adv.UUID)}, x.Status.Links...)
+		return x
+	}
+	return nil
+}
+
+// advisoryLink opens the advisory in TPA's UI.
+func (a *Adapter) advisoryLink(uuid string) v1alpha1.Link {
+	ui := strings.TrimRight(a.ConsoleURL, "/")
+	if ui == "" {
+		ui = strings.Replace(strings.TrimRight(a.BaseURL, "/"), "://server-", "://", 1)
+	}
+	return v1alpha1.Link{Kind: "advisory", URL: ui + "/advisories/" + url.PathEscape(uuid), Label: "TPA"}
 }
 
 func newest(list []sbom) sbom {
@@ -249,7 +309,7 @@ func (a *Adapter) advisories(ctx context.Context, tok, ns string, s sbom, seen m
 		}
 		seen[key] = true
 		x.Status.Package = pkg
-		x.Status.Links = append([]v1alpha1.Link{{Kind: "advisory", URL: strings.TrimRight(a.BaseURL, "/") + "/advisories/" + url.PathEscape(adv.UUID), Label: "TPA"}}, x.Status.Links...)
+		x.Status.Links = append([]v1alpha1.Link{a.advisoryLink(adv.UUID)}, x.Status.Links...)
 		out = append(out, x)
 	}
 	return out, nil

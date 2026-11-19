@@ -36,16 +36,23 @@ func (ix *index) aoCampaigns() []dCampaign {
 			if r.Namespace != f.Namespace || r.Spec.Flow != f.Name {
 				continue
 			}
-			c := ix.aoCampaign(f, r)
+			var start *v1alpha1.Run
 			if sf != nil && len(f.Spec.Stages) > 0 && f.Spec.Stages[0].JoinsOn != "" {
 				if v := r.Spec.Inputs[f.Spec.Stages[0].JoinsOn]; v != "" {
 					for _, s := range runs {
 						if s.Namespace == sf.Namespace && s.Spec.Flow == sf.Name && hasID(s, v) {
-							joined[s.Name] = true
-							startedBy(&c, s, sst)
+							joined[s.Name], start = true, s
 						}
 					}
 				}
+			}
+			var advs []string
+			if start != nil {
+				advs = advisoriesOf(start, sst) // what the person chose: the conductor may not know it
+			}
+			c := ix.aoCampaign(f, r, advs)
+			if start != nil {
+				startedBy(&c, start, sst)
 			}
 			if st, ok := c.Status["start"].(map[string]any); ok {
 				for i := range c.Status["targets"].([]dTarget) {
@@ -73,7 +80,7 @@ func (ix *index) aoCampaigns() []dCampaign {
 	return out
 }
 
-func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run) dCampaign {
+func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, chosen []string) dCampaign {
 	byItem := map[string]map[string]*v1alpha1.StepRun{}
 	common := map[string]*v1alpha1.StepRun{}
 	var items []string
@@ -101,7 +108,9 @@ func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run) dCampaign {
 		cve = r.Spec.Inputs["cve"]
 	}
 	advs := []string{}
-	if cve != "" {
+	if len(chosen) > 0 {
+		advs = chosen
+	} else if strings.HasPrefix(strings.ToUpper(cve), "CVE-") && len(cve) > 4 {
 		advs = append(advs, strings.ToLower(cve))
 	}
 	who := ""
@@ -122,7 +131,7 @@ func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run) dCampaign {
 		for k, v := range byItem[item] {
 			steps[k] = v
 		}
-		t := ix.aoTarget(f, r, item, steps)
+		t := ix.aoTarget(f, r, item, steps, advs)
 		targets = append(targets, t)
 		c.Spec["targets"] = append(c.Spec["targets"].([]map[string]string), map[string]string{"app": t.App})
 		switch {
@@ -147,7 +156,7 @@ func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run) dCampaign {
 }
 
 // aoTarget is one item's remediation.
-func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps map[string]*v1alpha1.StepRun) dTarget {
+func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps map[string]*v1alpha1.StepRun, advs []string) dTarget {
 	t := dTarget{App: item, Project: item, Patch: []dPatch{}, Environments: []dTargetEnv{}}
 	var app *v1alpha1.App
 	for _, a := range all[*v1alpha1.App](ix, "App") {
@@ -163,6 +172,11 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 					ids[k] = v
 				}
 			}
+		}
+	}
+	for k, v := range r.Status.IDs { // the run's own (what it was started with)
+		if _, ok := ids[k]; !ok {
+			ids[k] = v
 		}
 	}
 	byRole := func(role string) (*v1alpha1.FlowStepDef, *v1alpha1.StepRun) {
@@ -206,7 +220,6 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 		jobs = append(jobs, map[string]string{"phase": "plan", "name": jobURL(s)})
 	}
 	// the change the agent made
-	var change *v1alpha1.Change
 	if _, s := byRole("change"); s != nil {
 		jobs = append(jobs, map[string]string{"phase": "code", "name": jobURL(s)})
 		if len(s.Status.Records) > 0 {
@@ -218,7 +231,6 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 			}
 			if app != nil {
 				if ch, ok := get[*v1alpha1.Change](ix, app.Namespace, "Change/"+app.Name+"-mr-"+mr.IID); ok {
-					change = ch
 					mr.Title, mr.State = ch.Status.Title, ch.Status.MRState
 					if m := ch.Status.Merge; m != nil {
 						mr.MergedBy, mr.MergedAt = m.Actor, ts(m.At)
@@ -279,16 +291,40 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 		}
 	}
 	for _, e := range r.Status.Executions {
-		if used[e.URL] {
-			t.Runs = append(t.Runs, map[string]string{"name": e.Flow, "state": string(e.State), "url": e.URL, "tool": toolOf(e.Engine)})
+		if !used[e.URL] {
+			continue
 		}
+		// the phase of its first step: where in the flow the run happens
+		phase := ""
+		for _, d := range f.Spec.Steps {
+			if s := steps[d.ID]; phase == "" && d.Phase != "" && s != nil && s.Spec.Conductor != nil && s.Spec.Conductor.URL == e.URL {
+				phase = d.Phase
+			}
+		}
+		t.Runs = append(t.Runs, map[string]string{"name": e.Flow, "state": string(e.State), "url": e.URL, "tool": toolOf(e.Engine), "phase": phase})
 	}
 	if t.Phase == "review" && t.MergeRequest != nil {
 		t.Approval = map[string]any{"waiting": true, "where": "GitLab", "url": t.MergeRequest.URL}
 		t.Next = map[string]any{"env": "", "kind": "merge", "url": t.MergeRequest.URL, "iid": t.MergeRequest.IID}
 	}
-	if app != nil && change != nil {
-		ix.targetEnvironments(&t, app, map[string]string{"CVES": ids["cve"]})
+	if app != nil {
+		ix.targetEnvironments(&t, app, map[string]string{"CVES": strings.Join(advs, ",")})
+		// the remediation's own fix (a backport, 1.9.rhlw-00001) is fixed though below upstream's
+		if fix := ids["fix"]; fix != "" {
+			all := len(t.Environments) > 0
+			for i := range t.Environments {
+				e := &t.Environments[i]
+				for _, v := range e.Versions {
+					if v == fix || !versionBelow(v, fix) {
+						e.State = "patched"
+					}
+				}
+				all = all && e.State == "patched"
+			}
+			if all {
+				t.Next = nil
+			}
+		}
 	}
 	if len(jobs) > 0 {
 		t.Jobs = jobs
@@ -422,7 +458,7 @@ func aoPhase(f *v1alpha1.Flow, steps map[string]*v1alpha1.StepRun, t dTarget, me
 
 func phaseWord(p string) string {
 	switch p {
-	case "plan":
+	case "plan", "prepare":
 		return "planning"
 	case "change":
 		return "coding"

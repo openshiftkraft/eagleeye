@@ -217,7 +217,7 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		return &tpa.Adapter{Engine: name, BaseURL: cfg["url"], IssuerURL: cfg["issuerUrl"], ClientID: id, ClientSecret: secret,
 			HTTP: hc, Resolve: resolve, AllApps: cfg["allApps"] == "true", Label: cfg["label"], Match: cfg["match"],
 			Namespace: cfg["namespace"], Advisories: cfg["advisories"] != "" && cfg["advisories"] != "false", MinSeverity: cfg["minSeverity"],
-			Keep: keepList(cfg["advisories"])}, nil
+			Keep: keepList(cfg["advisories"]), ConsoleURL: cfg["consoleUrl"]}, nil
 	case "snow-mock":
 		if err := need("url", "namespace"); err != nil {
 			return nil, err

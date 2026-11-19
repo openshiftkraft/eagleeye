@@ -26,7 +26,7 @@ import {
   Tooltip,
 } from '@patternfly/react-core';
 import {
-  CheckCircleIcon, ExclamationCircleIcon, ExclamationTriangleIcon, EyeIcon, HandPaperIcon, InProgressIcon, LongArrowAltRightIcon,
+  AnsibleTowerIcon, CheckCircleIcon, ExclamationCircleIcon, ExclamationTriangleIcon, EyeIcon, HandPaperIcon, InProgressIcon, LongArrowAltRightIcon,
   OutlinedCircleIcon, OutlinedQuestionCircleIcon, ShieldAltIcon, SyncAltIcon,
 } from '@patternfly/react-icons';
 import { ExpandableRowContent, Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
@@ -202,7 +202,8 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
   const ph = t.phase;
   const steps: Step[] = [
     {
-      title: 'Plan', href: issueUrl || job('plan'),
+      title: (t.order || []).includes('prepare') ? 'Prepare' : 'Plan', key: (t.order || []).includes('prepare') ? 'prepare' : 'plan',
+      href: issueUrl || job('plan'),
       variant: issueUrl || legacy ? 'success' : ph === 'failed' ? 'danger' : ph === 'planning' ? 'info' : 'pending',
       current: ph === 'planning', description: ph === 'planning' ? t.message || 'the agent is writing the plan' : undefined, descHref: job('plan'),
     },
@@ -265,30 +266,37 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
     return i < 0 ? order.length : i;
   };
   const ordered = order.length ? [...steps].sort((a, b) => rank(a) - rank(b)) : steps;
+  // each conductor run (an Ansible Orchestrator workflow) on the step where it happens: the first
+  // step of its phase (deploy: the first environment)
   const runs = t.runs || [];
-  if (!runs.length) {
-    return ordered;
-  }
-  // the conductor first: its workflow runs start everything the next steps show (Ansible Orchestrator)
-  const running = runs.some((r) => r.state === 'Running');
-  const runVariant = (state: string): Variant => state === 'Succeeded' ? 'success' : state === 'Failed' ? 'danger'
-    : state === 'Running' ? 'info' : 'pending';
-  const conductor: Step = {
-    title: runs[0].tool, href: runs[0].url, key: 'conductor', current: false,
-    variant: running ? 'info' : runs.some((r) => r.state === 'Failed') ? 'danger' : runs.every((r) => r.state === 'Succeeded') ? 'success' : 'pending',
-    extra: (
-      <div style={{ fontSize: 'var(--pf-t--global--font--size--body--sm)' }}>
-        {runs.map((r) => (
-          <div key={r.url} style={{ whiteSpace: 'nowrap' }}>
-            {r.state === 'Running' ? <Spinner size="sm" aria-label={`${r.name} in progress`} />
-              : <StepState variant={runVariant(r.state)} word={r.state.toLowerCase()} />}{' '}
-            <To href={r.url}>{r.name.replace(/^.*—\s*/, '')}</To>
-          </div>
-        ))}
-      </div>
-    ),
-  };
-  return [conductor, ...ordered];
+  const taken = new Set<string>();
+  return ordered.map((st) => {
+    const k = st.key || st.title.toLowerCase();
+    const mine = runs.filter((r) => r.phase === k && !taken.has(r.url));
+    if (!mine.length) return st;
+    mine.forEach((r) => taken.add(r.url));
+    return {
+      ...st,
+      extra: (
+        // the conductor's run, in its own box: the Ansible icon, its workflow, its state
+        <div style={{
+          marginTop: 'var(--pf-t--global--spacer--sm)', padding: 'var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm)',
+          border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)',
+          background: 'var(--pf-t--global--background--color--primary--default)',
+          fontSize: 'var(--pf-t--global--font--size--body--sm)', textAlign: 'left',
+        }}>
+          {mine.map((r) => (
+            <div key={r.url} style={{ display: 'flex', alignItems: 'center', gap: 'var(--pf-t--global--spacer--xs)' }}>
+              <Icon isInline aria-label={r.tool} title={r.tool}><AnsibleTowerIcon /></Icon>
+              <To href={r.url}>{r.name.replace(/^.*—\s*/, '')}</To>
+              {r.state === 'Running' ? <Spinner size="sm" aria-label={`${r.name} in progress`} />
+                : <StepState variant={r.state === 'Succeeded' ? 'success' : r.state === 'Failed' ? 'danger' : 'pending'} word={r.state.toLowerCase()} />}
+            </div>
+          ))}
+        </div>
+      ),
+    };
+  });
 };
 
 /** A step's state: green tick when done, the status colours otherwise. */
@@ -335,17 +343,16 @@ const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) =
               }} />
             )}
             <span style={{ whiteSpace: 'nowrap' }}>
-              {st.extra && st.variant === 'info' ? <Spinner size="sm" aria-label={`${st.title} in progress`} />
-                : <StepState variant={st.variant} word={word[st.variant]} />}{' '}
+              <StepState variant={st.variant} word={word[st.variant]} />{' '}
               <To href={st.href}>{st.title}</To>
             </span>
-            {st.extra}
-            {!st.extra && ['info', 'warning', 'danger'].includes(st.variant) && (
+            {['info', 'warning', 'danger'].includes(st.variant) && (
               <div style={{ fontSize: 'var(--pf-t--global--font--size--body--sm)' }}>
                 <div>{word[st.variant]}</div>
                 {st.description && <div><To href={st.descHref}>{st.description}</To></div>}
               </div>
             )}
+            {st.extra}
           </div>
         </Fragment>
       ))}

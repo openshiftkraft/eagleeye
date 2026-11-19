@@ -27,7 +27,7 @@ items:
   key: gitlab_path
   match: [gitlab_path, child_incident]
 phases: >-
-  plan: prepare, snow_parent_awaiting;
+  prepare: prepare, snow_parent_awaiting;
   change: impact, impact_already, impact_mr_opened, snow_iter_already, snow_iter_impact_fail;
   checks: verifier, verifier_ok, snow_iter_fail;
   approval: approval_auto;
@@ -55,6 +55,7 @@ ids:
   iteration_outcome: outcome
   status: build-status
   artifact_version: artifact-version
+  fix_version: fix
 links:
   merge_request_url: mr
   opencode_session_ui_url: agent-session
