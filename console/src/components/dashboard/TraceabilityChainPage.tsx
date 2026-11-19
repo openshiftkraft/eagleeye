@@ -123,7 +123,13 @@ const Node: FC<{
   return (
     // inner: a step inside an environment card, in the secondary colour so it stands out within it
     <Card isCompact variant={inner ? 'secondary' : 'default'}
-      style={{ width: 270, height: '100%', ...(now && !stopped ? { outline: `2px solid var(${accent})` } : {}) }}>
+      style={{
+        width: 270, height: '100%',
+        // its own box whatever the console's card style (bounding boxes on the steps)
+        border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)',
+        background: `var(--pf-t--global--background--color--${inner ? 'primary' : 'secondary'}--default)`,
+        ...(now && !stopped ? { outline: `2px solid var(${accent})` } : {}),
+      }}>
       <CardHeader>
         <CardTitle>
           <Muted>{n}.</Muted> {title}<Help text={help} />{' '}
