@@ -716,6 +716,30 @@ func rollup(cfg *FlowConfig, r *v1alpha1.Run, start Execution, joined []Executio
 		}
 	}
 	waiting, failed := 0, 0
+	// a target merged (its merge step done, or a later stage started for it) and not yet through
+	// the last stage is still being delivered
+	_, roles := tektonflow.ParseList(cfg.Roles)
+	final := cfg.Stages[len(cfg.Stages)-1].Workflow
+	for _, t := range ts {
+		merged, delivered, bad := false, len(cfg.Stages) < 2, false
+		for node, res := range t.Results {
+			if r := roles[node]; len(r) > 0 && r[0] == "merge" && text(res["status"]) == "completed" {
+				merged = true
+			}
+			bad = bad || cfg.has(cfg.Failed, node)
+		}
+		for _, ex := range joined {
+			if t.joinedBy(ex) {
+				merged = true
+				if ex.WorkflowName == final && over(ex.Status) {
+					delivered = true
+				}
+			}
+		}
+		if merged && !delivered && !bad {
+			running = true
+		}
+	}
 	for _, t := range ts {
 		w, f := false, false
 		for node := range t.Results {
