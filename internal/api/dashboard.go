@@ -1322,6 +1322,8 @@ type dTarget struct {
 	// campaign (a publication).
 	Order []string       `json:"order,omitempty"`
 	Start map[string]any `json:"start,omitempty"`
+	// Runs are the conductor's executions behind this target (AO workflows), in order.
+	Runs []map[string]string `json:"runs,omitempty"`
 }
 
 type dCampaign struct {

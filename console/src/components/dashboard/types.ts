@@ -298,6 +298,8 @@ export type CampaignTarget = {
   order?: string[];
   /** the run that started the campaign (a publication) */
   start?: { run: string; state: string; url?: string };
+  /** the conductor's executions behind it (AO workflows: Start, Merged, Deploy) */
+  runs?: { name: string; state: string; url: string; tool: string }[];
 };
 export type Campaign = {
   name: string; created: string; advance: number;

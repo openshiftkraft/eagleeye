@@ -268,6 +268,18 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 	}
 	t.Phase, t.Message = aoPhase(f, steps, t, merged)
 	t.Order = f.Spec.Phases
+	// the workflow executions its steps ran in, as the run lists them (stage order)
+	used := map[string]bool{}
+	for _, s := range steps {
+		if s.Spec.Conductor != nil {
+			used[s.Spec.Conductor.URL] = true
+		}
+	}
+	for _, e := range r.Status.Executions {
+		if used[e.URL] {
+			t.Runs = append(t.Runs, map[string]string{"name": e.Flow, "state": string(e.State), "url": e.URL, "tool": toolOf(e.Engine)})
+		}
+	}
 	if t.Phase == "review" && t.MergeRequest != nil {
 		t.Approval = map[string]any{"waiting": true, "where": "GitLab", "url": t.MergeRequest.URL}
 		t.Next = map[string]any{"env": "", "kind": "merge", "url": t.MergeRequest.URL, "iid": t.MergeRequest.IID}
@@ -320,6 +332,13 @@ func advisoriesOf(s *v1alpha1.Run, st *v1alpha1.FlowStage) []string {
 		}
 	}
 	return out
+}
+
+func toolOf(kind string) string {
+	if n := map[string]string{"ao": "Ansible Orchestrator", "tekton": "OpenShift Pipelines"}[kind]; n != "" {
+		return n
+	}
+	return kind
 }
 
 // toolName names the tool that ran a step, for people.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,8 @@ type Adapter struct {
 	// (critical, high, medium, low; default all) up.
 	Advisories  bool
 	MinSeverity string
+	// Keep, when set, lists the CVE (or advisory) ids written; one advisory per CVE.
+	Keep []string
 }
 
 // osvCache keeps advisories' OSV records by uuid and modification time.
@@ -234,6 +237,15 @@ func (a *Adapter) advisories(ctx context.Context, tok, ns string, s sbom, seen m
 		}
 		if min > 0 && x.Status.Severity != "" && severityRank[strings.ToLower(x.Status.Severity)] < min {
 			continue
+		}
+		if len(a.Keep) > 0 {
+			cveKey := ns + "/cve/" + strings.ToLower(x.Status.CVE)
+			if seen[cveKey] || !(slices.ContainsFunc(a.Keep, func(k string) bool {
+				return strings.EqualFold(k, x.Status.CVE) || strings.EqualFold(k, adv.Identifier)
+			})) {
+				continue
+			}
+			seen[cveKey] = true
 		}
 		seen[key] = true
 		x.Status.Package = pkg

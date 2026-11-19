@@ -292,8 +292,23 @@ const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) =
   const word: Record<Variant, string> = {
     success: 'done', info: 'in progress', warning: 'waiting', danger: 'failed', pending: 'not started', default: 'not started',
   };
+  const runVariant = (state: string): Variant => state === 'Succeeded' ? 'success' : state === 'Failed' ? 'danger'
+    : state === 'Running' ? 'info' : 'pending';
   return (
-    // the steps as a workflow: a box per step with its state inside, arrows between them
+    <>
+    {!!t.runs?.length && (
+      // the conductor's runs behind these steps (Ansible Orchestrator workflows), each linking to its execution
+      <div style={{ marginBottom: 'var(--pf-t--global--spacer--sm)', display: 'flex', flexWrap: 'wrap', gap: 'var(--pf-t--global--spacer--md)' }}>
+        <span>{t.runs[0].tool}:</span>
+        {t.runs.map((r) => (
+          <span key={r.url} style={{ whiteSpace: 'nowrap' }}>
+            <StepState variant={runVariant(r.state)} word={word[runVariant(r.state)]} />{' '}
+            <To href={r.url}>{r.name}</To>
+          </span>
+        ))}
+      </div>
+    )}
+    {/* the steps as a workflow: a box per step with its state inside, arrows between them */}
     <div role="list" aria-label={`remediation steps of ${t.app}`}
       style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', gap: 'var(--pf-t--global--spacer--sm)' }}>
       {stepsOf(t, app).map((st, i) => (
@@ -328,6 +343,7 @@ const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) =
         </Fragment>
       ))}
     </div>
+    </>
   );
 };
 

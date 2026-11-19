@@ -216,7 +216,8 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		}
 		return &tpa.Adapter{Engine: name, BaseURL: cfg["url"], IssuerURL: cfg["issuerUrl"], ClientID: id, ClientSecret: secret,
 			HTTP: hc, Resolve: resolve, AllApps: cfg["allApps"] == "true", Label: cfg["label"], Match: cfg["match"],
-			Namespace: cfg["namespace"], Advisories: cfg["advisories"] == "true", MinSeverity: cfg["minSeverity"]}, nil
+			Namespace: cfg["namespace"], Advisories: cfg["advisories"] != "" && cfg["advisories"] != "false", MinSeverity: cfg["minSeverity"],
+			Keep: keepList(cfg["advisories"])}, nil
 	case "snow-mock":
 		if err := need("url", "namespace"); err != nil {
 			return nil, err
@@ -291,6 +292,14 @@ func Engines(ctx context.Context, c client.Client, secretsNS string, secrets Sec
 		out[n] = e
 	}
 	return out, errs
+}
+
+// keepList: "true" keeps every advisory, a comma list only those ids.
+func keepList(s string) []string {
+	if s == "true" || s == "false" {
+		return nil
+	}
+	return list(s)
 }
 
 // listKeys are config keys holding comma lists: the same engine in several apps' workflows covers
