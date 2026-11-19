@@ -563,11 +563,27 @@ func stepRuns(cfg *FlowConfig, d *WorkflowDef, ex Execution, acts []Activity, ru
 			out = append(out, s)
 			continue
 		}
+		// the iteration under way: AO adds an iteration's results when it ends, so a node's live
+		// activity is the first item (in order) without a result for it
+		live := ""
+		if a, ok := byNode[n.ID]; ok && !over(a.Status) && a.Status != "skipped" {
+			for _, t := range ts {
+				if t.Results[n.ID] == nil {
+					live = t.ID
+					break
+				}
+			}
+		}
 		for _, t := range ts {
 			s := step(cfg, n, ex, run, t.ID, base)
 			res := t.Results[n.ID]
 			status := text(res["status"])
 			switch {
+			case t.ID == live:
+				a := byNode[n.ID]
+				fillFrom(cfg, s, n, nil, a.Status, a.StartedAt, "")
+				out = append(out, s)
+				continue
 			case res != nil:
 			case loopDone || over(ex.Status):
 				status = "skipped"
