@@ -33,6 +33,7 @@ type run struct {
 
 type app struct {
 	namespace, name, gitlabPath, flow, workflow string
+	envs                                        []v1alpha1.EnvironmentDef
 }
 
 // Resolver indexes runs, app runs and apps.
@@ -95,7 +96,7 @@ func FromObjects(objs []client.Object) *Resolver {
 			r.arNames[k+"/"+x.Spec.App] = x.Name
 		case *v1alpha1.App:
 			r.apps = append(r.apps, app{namespace: x.Namespace, name: x.Name, gitlabPath: x.Spec.GitlabPath,
-				flow: x.Spec.PromotionFlow, workflow: x.Spec.Workflow})
+				flow: x.Spec.PromotionFlow, workflow: x.Spec.Workflow, envs: x.Spec.Environments})
 		case *v1alpha1.Workflow:
 			r.workflows[x.Namespace+"/"+x.Name] = x
 		case *v1alpha1.PromotionFlow:
@@ -195,6 +196,9 @@ type AppRef struct {
 	// Guid and Workflow come from the app's latest run, for templates and single-environment apps.
 	Guid     string
 	Workflow *v1alpha1.Workflow
+	// Environments are the app's own (an app without a promotion flow: one deployed by a shared
+	// Argo CD application, its environments named on the App).
+	Environments []v1alpha1.EnvironmentDef
 }
 
 // Apps lists the enrolled apps.
@@ -202,7 +206,7 @@ func (r *Resolver) Apps() []AppRef {
 	var out []AppRef
 	for _, a := range r.apps {
 		ref := AppRef{Namespace: a.namespace, Name: a.name, GitlabPath: a.gitlabPath, Flow: r.flows[a.namespace+"/"+a.flow],
-			Workflow: r.workflows[a.namespace+"/"+a.workflow]}
+			Workflow: r.workflows[a.namespace+"/"+a.workflow], Environments: a.envs}
 		for _, x := range r.runs { // newest first
 			if x.Namespace == a.namespace && slices.Contains(r.appRuns[x.Key()], a.name) {
 				ref.Guid = x.guid

@@ -1,0 +1,80 @@
+# Start of the Lightwell remediation flow from EagleEye's CVE view: publish a Lightwell-remediated
+# build of the vulnerable package, as the module's step does (publish-remediation.sh: the remediated
+# artifact to the tenant's Nexus, its OSV advisories to TPA). Nexus then starts the lab's intake
+# flow, joined by the version.
+# Applied per tenant by the EagleEye operator (tenants.yaml include); started as the user who
+# clicks "Start campaign": one run per version of the package the selected apps run.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: publish-remediation
+spec:
+  displayName: Publish a Lightwell remediation
+  params:
+    - {name: PACKAGE, description: "The vulnerable package (purl, pkg:maven/<group>/<artifact>)"}
+    - {name: VERSION, description: The version the apps run (the remediation is built on it)}
+    - {name: GUID, description: The tenant}
+    - {name: SCRIPT_URL, description: The module's publish script}
+  results:
+    - {name: ARTIFACT_VERSION, description: The remediated version published}
+    - {name: EAGLEEYE_RECORD, description: The published artifact, for EagleEye}
+  steps:
+    - name: publish
+      # the Showroom terminal's image: oc, curl, python3 (what the module's script runs with)
+      image: quay.io/rhpds/openshift-showroom-terminal-ocp:4.20
+      env:
+        - {name: PACKAGE, value: $(params.PACKAGE)}
+        - {name: VERSION, value: $(params.VERSION)}
+        - {name: GUID, value: $(params.GUID)}
+        - {name: SCRIPT_URL, value: $(params.SCRIPT_URL)}
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        coords=${PACKAGE#pkg:maven/}
+        group=${coords%%/*}; artifact=${coords#*/}; artifact=${artifact%%@*}
+        group_path=${group//.//}
+        # the next free rhlw-NNNNN for this version in the remediated repository
+        ns=lightwell-nexus-$GUID
+        host=$(oc get route nexus -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null || oc get route -n "$ns" -o jsonpath='{.items[0].spec.host}')
+        pass=$(oc get secret nexus-admin-secret -n "$ns" -o jsonpath='{.data.password}' | base64 -d)
+        last=$(curl -sk -u "admin:$pass" "https://$host/repository/lightwell-remediated/$group_path/$artifact/maven-metadata.xml" \
+          | grep -oE "<version>${VERSION//./\\.}\.rhlw-[0-9]+</version>" | grep -oE '[0-9]+</' | tr -d '</' | sort -n | tail -1 || true)
+        suffix=$(printf 'rhlw-%05d' $(( 10#${last:-0} + 1 )))
+        unset pass
+        echo "publishing $group:$artifact:$VERSION.$suffix"
+        curl -sSLk "$SCRIPT_URL" | bash -s -- "$group:$artifact:$VERSION" "$suffix" "$artifact"
+        version="$VERSION.$suffix"
+        printf '%s' "$version" > "$(results.ARTIFACT_VERSION.path)"
+        printf '{"role": "artifact", "title": "%s %s", "url": "https://%s/#browse/browse:lightwell-remediated:%s", "ids": {"artifact-version": "%s"}}' \
+          "$artifact" "$version" "$host" "$group_path%2F$artifact%2F$version" "$version" > "$(results.EAGLEEYE_RECORD.path)"
+---
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: publish-remediation
+  annotations:
+    eagleeye.io/flow: lightwell-publish
+    eagleeye.io/startable: "true"
+    # what EagleEye fills when a campaign is started from the CVE view
+    eagleeye.io/params: "CVES: advisory; PACKAGE: advisory.package; VERSION: impact.version; APPS: impact.apps; CAMPAIGN: campaign"
+    eagleeye.io/phases: "publish: publish"
+    eagleeye.io/roles: "publish: artifact"
+spec:
+  displayName: Publish remediation
+  params:
+    - {name: CVES, description: The advisories remediated}
+    - {name: PACKAGE, description: The vulnerable package (purl)}
+    - {name: VERSION, description: The version the apps run}
+    - {name: APPS, description: The apps it is for, default: ""}
+    - {name: CAMPAIGN, description: Campaign name, default: ""}
+    - {name: GUID, default: "${GUID}"}
+    - {name: SCRIPT_URL, default: "${SHOWROOM}/modules/_attachments/publish-remediation.sh"}
+  tasks:
+    - name: publish
+      displayName: Publish
+      taskRef: {name: publish-remediation}
+      params:
+        - {name: PACKAGE, value: $(params.PACKAGE)}
+        - {name: VERSION, value: $(params.VERSION)}
+        - {name: GUID, value: $(params.GUID)}
+        - {name: SCRIPT_URL, value: $(params.SCRIPT_URL)}

@@ -23,6 +23,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlabci"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/mcp"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/promoter"
+	"github.com/openshiftkraft/eagleeye/internal/adapter/snow"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/tekton"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/tpa"
 	"github.com/openshiftkraft/eagleeye/internal/correlate"
@@ -99,7 +100,8 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		cfg[k] = v
 	}
 	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source", "issuerUrl", "label",
-		"tempoUrl", "gatewayNamespace", "gatewaySelector", "tracesNamespace", "tracesName", "tracesTenant"} {
+		"tempoUrl", "gatewayNamespace", "gatewaySelector", "tracesNamespace", "tracesName", "tracesTenant",
+		"match", "advisories", "minSeverity", "guid"} {
 		if cfg[k] == "" {
 			if v, err := secrets(ctx, name, k); err == nil {
 				cfg[k] = v
@@ -213,7 +215,18 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 			id = "cli"
 		}
 		return &tpa.Adapter{Engine: name, BaseURL: cfg["url"], IssuerURL: cfg["issuerUrl"], ClientID: id, ClientSecret: secret,
-			HTTP: hc, Resolve: resolve, AllApps: cfg["allApps"] == "true", Label: cfg["label"]}, nil
+			HTTP: hc, Resolve: resolve, AllApps: cfg["allApps"] == "true", Label: cfg["label"], Match: cfg["match"],
+			Namespace: cfg["namespace"], Advisories: cfg["advisories"] == "true", MinSeverity: cfg["minSeverity"]}, nil
+	case "snow-mock":
+		if err := need("url", "namespace"); err != nil {
+			return nil, err
+		}
+		hc, err := httpClient()
+		if err != nil {
+			return nil, err
+		}
+		return &snow.Adapter{Engine: name, BaseURL: cfg["url"], ConsoleURL: cfg["consoleUrl"], Namespace: cfg["namespace"],
+			Guid: cfg["guid"], HTTP: hc}, nil
 	case "events":
 		if err := need("source"); err != nil {
 			return nil, err

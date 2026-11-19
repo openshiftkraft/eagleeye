@@ -1,0 +1,59 @@
+# How EagleEye reads the Lightwell workshop's remediation flow, conducted by Ansible Orchestrator
+# (module 3, "Full automation"). AO's workflows are read as they are; this maps them to EagleEye's
+# contract (Flow, Run, StepRun). One per tenant: hack/setup-lightwell.sh fills ${GUID} and applies it
+# as ConfigMap eagleeye-system/eagleeye-ao-lightwell-${GUID} (label eagleeye.io/conductor=ao).
+project: lightwell-${GUID}
+namespace: build-${GUID}
+credentials: eagleeye-ao-lightwell-${GUID}
+name: lightwell-remediation
+title: Lightwell remediation
+# One run per remediated artifact published (Start); the merge and the deployment of each app are
+# separate AO workflows started by EDA, joined to the app they are about.
+stages:
+  - workflow: "Lightwell Remediation — Start"
+    # started by the publication of a remediated version (EagleEye's start: publish-remediation.yaml)
+    joinsOn: [artifact_version]
+  - workflow: "Lightwell Remediation — Merged"
+    waitsFor: Merge
+    joinsOn: [gitlab_path, merge_request_iid]
+  - workflow: "Lightwell Remediation — Deploy"
+    waitsFor: Deploy
+    joinsOn: [gitlab_path]
+# The loop over the affected apps: one target per app, named by its GitLab path.
+items:
+  node: apps_loop
+  key: gitlab_path
+  match: [gitlab_path, child_incident]
+phases: >-
+  plan: prepare, snow_parent_awaiting;
+  change: impact, impact_already, impact_mr_opened, snow_iter_already, snow_iter_impact_fail;
+  checks: verifier, verifier_ok, snow_iter_fail;
+  approval: approval_auto;
+  merge: merge_auto, snow_iter_auto_merged, snow_iter_mr_ready, merge;
+  build: lc_merged, poll_build, build_ok, lc_build_ok, lc_build_fail;
+  deploy: deploy, deploy_ok, lc_deployed, lc_deploy_fail, snow_finalize
+roles: "prepare: ticket; impact: change; verifier: check; merge_auto: merge; poll_build: build; lc_deployed: deployment"
+actors: "impact: impact-analyzer"
+# Outcomes the workflows report as comments (their jobs succeed): what they mean for the app.
+failed: [snow_iter_impact_fail, snow_iter_fail, lc_build_fail, lc_deploy_fail, iteration_outcome=failed,
+  iteration_outcome=verifier_fail]
+reasons: [impact_fail_reason, verifier_fail_reason, fail_reason]
+waiting: [snow_iter_mr_ready]
+inputs: [cve_id, severity, artifact_group, artifact_name, artifact_version, fix_version, package_purl]
+# artifact keys kept as ids, under EagleEye's id names
+ids:
+  cve_id: cve
+  cve_title: title
+  parent_incident: parent-incident
+  child_incident: incident
+  gitlab_path: project
+  merge_request_iid: mr
+  source_branch: branch
+  opencode_session_id: agent-session
+  iteration_outcome: outcome
+  status: build-status
+  artifact_version: artifact-version
+links:
+  merge_request_url: mr
+  opencode_session_ui_url: agent-session
+  build_url: pipeline

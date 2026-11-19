@@ -32,8 +32,8 @@ import (
 	aobridge "github.com/openshiftkraft/eagleeye/internal/bridge/ao"
 	bridge "github.com/openshiftkraft/eagleeye/internal/bridge/tekton"
 	promoterflows "github.com/openshiftkraft/eagleeye/internal/flowsource/promoter"
-	templateflows "github.com/openshiftkraft/eagleeye/internal/flowsource/templates"
 	flowsource "github.com/openshiftkraft/eagleeye/internal/flowsource/tekton"
+	templateflows "github.com/openshiftkraft/eagleeye/internal/flowsource/templates"
 	"github.com/openshiftkraft/eagleeye/internal/gitlab"
 	"github.com/openshiftkraft/eagleeye/internal/live"
 	"github.com/openshiftkraft/eagleeye/internal/onboard"
@@ -155,6 +155,8 @@ func observeFlows(ctx context.Context, c client.Client, console, secretsNS strin
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() { defer wg.Done(); observeAO(ctx, c, secretsNS, trust, enabled) }()
+	wg.Add(1)
+	go func() { defer wg.Done(); conductAO(ctx, c, secretsNS, trust) }()
 	for _, ns := range nss.Items {
 		wg.Add(1)
 		go func() { defer wg.Done(); observeNamespace(ctx, c, ns.Name, apps.Items, console) }()
@@ -216,6 +218,46 @@ func observeAO(ctx context.Context, c client.Client, secretsNS string, trust liv
 		return
 	}
 	slog.Info("ao", "objects", len(objs))
+}
+
+// conductAO records the flows AO conducts: one ConfigMap per AO project in the secrets namespace
+// (label eagleeye.io/conductor=ao, key flow.yaml) maps its workflows to a Flow, Runs and StepRuns.
+func conductAO(ctx context.Context, c client.Client, secretsNS string, trust live.Trust) {
+	var cms corev1.ConfigMapList
+	if err := c.List(ctx, &cms, client.InNamespace(secretsNS), client.MatchingLabels{aobridge.LabelConductor: "ao"}); err != nil {
+		slog.Error("ao flows", "err", err)
+		return
+	}
+	for _, cm := range cms.Items {
+		cfg, err := aobridge.ParseFlowConfig(cm.Data["flow.yaml"])
+		if err != nil {
+			slog.Error("ao flows", "config", cm.Name, "err", err)
+			continue
+		}
+		var sec corev1.Secret
+		if err := c.Get(ctx, client.ObjectKey{Namespace: secretsNS, Name: cfg.Credentials}, &sec); err != nil {
+			slog.Error("ao flows", "config", cm.Name, "err", err)
+			continue
+		}
+		hc, err := trust(ctx, "ao")
+		if err != nil {
+			slog.Error("ao flows", "err", err)
+			return
+		}
+		a := &aobridge.Client{BaseURL: string(sec.Data["url"]), ClientID: string(sec.Data["client_id"]),
+			ClientSecret: string(sec.Data["client_secret"]), HTTP: hc}
+		o, err := a.Read(ctx, cfg)
+		if err != nil {
+			slog.Error("ao flows", "config", cm.Name, "err", err)
+			continue
+		}
+		objs := append([]client.Object{aobridge.ProjectFlow(cfg, o)}, aobridge.Conduct(cfg, o, a.BaseURL)...)
+		if err := apply(ctx, c, aobridge.ConductorName, objs); err != nil {
+			slog.Error("ao flows", "config", cm.Name, "err", err)
+			continue
+		}
+		slog.Debug("ao flows", "config", cm.Name, "objects", len(objs))
+	}
 }
 
 // syncFlows applies the namespace's Flows and deletes those whose Pipelines are gone.

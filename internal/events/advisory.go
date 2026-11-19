@@ -39,8 +39,9 @@ type OSV struct {
 		Type string `json:"type"`
 		URL  string `json:"url"`
 	} `json:"references"`
-	// DatabaseSpecific carries the feed's own fields; a "severity" at its first level is kept.
-	DatabaseSpecific map[string]map[string]any `json:"database_specific"`
+	// DatabaseSpecific carries the feed's own fields: a "severity" at its first level (GHSA) or in
+	// a feed's object (Lightwell) is kept.
+	DatabaseSpecific map[string]any `json:"database_specific"`
 }
 
 // purlType maps OSV ecosystems to package URL types.
@@ -84,9 +85,14 @@ func Advisory(ns string, o OSV) (*v1alpha1.Advisory, error) {
 		s.FixedVersion = s.UpstreamFixed[0]
 		s.VulnerableVersion = strings.TrimPrefix(s.VulnerableVersion+",<"+s.FixedVersion, ",")
 	}
-	for _, feed := range o.DatabaseSpecific {
-		if sev, ok := feed["severity"].(string); ok {
-			s.Severity = sev
+	if sev, ok := o.DatabaseSpecific["severity"].(string); ok {
+		s.Severity = sev
+	}
+	for _, v := range o.DatabaseSpecific {
+		if feed, ok := v.(map[string]any); ok {
+			if sev, ok := feed["severity"].(string); ok {
+				s.Severity = sev
+			}
 		}
 	}
 	if !o.Published.IsZero() {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,6 +20,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/adapter"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/kube"
 	"github.com/openshiftkraft/eagleeye/internal/correlate"
+	"github.com/openshiftkraft/eagleeye/internal/events"
 )
 
 type Adapter struct {
@@ -34,7 +36,18 @@ type Adapter struct {
 	// (default "app"); otherwise only for apps whose workflow declares the engine.
 	AllApps bool
 	Label   string
+	// Match "name": an app's SBOMs are those named after it (newest first), not labelled.
+	Match string
+	// Namespace limits the engine to the apps of one namespace (a tenant's TPA).
+	Namespace string
+	// Advisories: write the advisories TPA finds affecting each app's newest SBOM, from MinSeverity
+	// (critical, high, medium, low; default all) up.
+	Advisories  bool
+	MinSeverity string
 }
+
+// osvCache keeps advisories' OSV records by uuid and modification time.
+var osvCache sync.Map
 
 var _ adapter.Source = (*Adapter)(nil)
 
@@ -108,7 +121,11 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 	}
 	var tok string
 	var out []client.Object
+	seen := map[string]bool{}
 	for _, app := range res.Apps() {
+		if a.Namespace != "" && app.Namespace != a.Namespace {
+			continue
+		}
 		key := a.Label
 		if !a.AllApps {
 			if app.Workflow == nil {
@@ -132,6 +149,9 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			Items []sbom `json:"items"`
 		}
 		q := url.Values{"q": {fmt.Sprintf("label:%s=%s", key, app.Name)}, "limit": {"50"}}
+		if a.Match == "name" {
+			q = url.Values{"q": {"name=" + app.Name}, "sort": {"ingested:desc"}, "limit": {"5"}}
+		}
 		if err := a.get(ctx, tok, "/api/v3/sbom?"+q.Encode(), &list); err != nil {
 			return nil, err
 		}
@@ -145,6 +165,80 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			}
 			out = append(out, a.object(app, s, pkgs.Items, pkgs.Total))
 		}
+		if a.Advisories && len(list.Items) > 0 {
+			advs, err := a.advisories(ctx, tok, app.Namespace, newest(list.Items), seen)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, advs...)
+		}
+	}
+	return out, nil
+}
+
+func newest(list []sbom) sbom {
+	n := list[0]
+	for _, s := range list[1:] {
+		if s.Ingested != nil && (n.Ingested == nil || s.Ingested.After(*n.Ingested)) {
+			n = s
+		}
+	}
+	return n
+}
+
+var severityRank = map[string]int{"low": 1, "moderate": 2, "medium": 2, "high": 3, "important": 3, "critical": 4}
+
+// advisories are those TPA says affect the SBOM, as Advisory objects (the OSV record, with the
+// package TPA matched).
+func (a *Adapter) advisories(ctx context.Context, tok, ns string, s sbom, seen map[string]bool) ([]client.Object, error) {
+	var list []struct {
+		UUID       string `json:"uuid"`
+		Identifier string `json:"identifier"`
+		Modified   string `json:"modified"`
+		Status     []struct {
+			Status   string `json:"status"`
+			Packages []struct {
+				ID string `json:"id"` // pkg:type/ns/name@version?qualifiers
+			} `json:"packages"`
+		} `json:"status"`
+	}
+	if err := a.get(ctx, tok, "/api/v3/sbom/"+url.PathEscape(s.ID)+"/advisory", &list); err != nil {
+		return nil, err
+	}
+	min := severityRank[strings.ToLower(a.MinSeverity)]
+	var out []client.Object
+	for _, adv := range list {
+		pkg := ""
+		for _, st := range adv.Status {
+			if st.Status == "affected" && len(st.Packages) > 0 {
+				pkg, _, _ = strings.Cut(st.Packages[0].ID, "?")
+				pkg, _, _ = strings.Cut(pkg, "@")
+			}
+		}
+		key := ns + "/" + strings.ToLower(adv.Identifier)
+		if pkg == "" || seen[key] {
+			continue
+		}
+		var o events.OSV
+		if c, ok := osvCache.Load(adv.UUID + adv.Modified); ok {
+			o = c.(events.OSV)
+		} else {
+			if err := a.get(ctx, tok, "/api/v3/advisory/"+url.PathEscape(adv.UUID)+"/download", &o); err != nil {
+				continue // not an OSV document (CSAF...): skipped
+			}
+			osvCache.Store(adv.UUID+adv.Modified, o)
+		}
+		x, err := events.Advisory(ns, o)
+		if err != nil {
+			continue
+		}
+		if min > 0 && x.Status.Severity != "" && severityRank[strings.ToLower(x.Status.Severity)] < min {
+			continue
+		}
+		seen[key] = true
+		x.Status.Package = pkg
+		x.Status.Links = append([]v1alpha1.Link{{Kind: "advisory", URL: strings.TrimRight(a.BaseURL, "/") + "/advisories/" + url.PathEscape(adv.UUID), Label: "TPA"}}, x.Status.Links...)
+		out = append(out, x)
 	}
 	return out, nil
 }

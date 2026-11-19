@@ -170,7 +170,11 @@ const TARGET_PHASE: Record<string, ['blue' | 'green' | 'orange' | 'red' | 'grey'
 };
 
 type Variant = 'default' | 'success' | 'info' | 'pending' | 'warning' | 'danger';
-type Step = { title: string; href?: string; variant: Variant; current?: boolean; description?: ReactNode; descHref?: string; manual?: boolean };
+type Step = {
+  title: string; href?: string; variant: Variant; current?: boolean; description?: ReactNode; descHref?: string; manual?: boolean;
+  /** the phase it stands for, when not its title (environments: deploy) */
+  key?: string;
+};
 
 /** An internal console path opens in place, anything else (GitLab) in a new tab. */
 const To: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
@@ -194,16 +198,16 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
   const envs = t.environments || [];
   const built = merged && (t.next?.kind !== 'build' || envs.some((e) => e.state === 'patched'));
   const ph = t.phase;
-  return [
+  const steps: Step[] = [
     {
       title: 'Plan', href: issueUrl || job('plan'),
       variant: issueUrl || legacy ? 'success' : ph === 'failed' ? 'danger' : ph === 'planning' ? 'info' : 'pending',
-      current: ph === 'planning', description: ph === 'planning' ? 'the agent is writing the plan' : undefined, descHref: job('plan'),
+      current: ph === 'planning', description: ph === 'planning' ? t.message || 'the agent is writing the plan' : undefined, descHref: job('plan'),
     },
     {
       // approved on the plan issue, or in the tool the flow delegates the approval to (AO)
       title: 'Approval', manual: true, href: t.approval?.url || issueUrl,
-      variant: t.approval && !t.approval.waiting ? 'success' : ph === 'plan-review' ? 'warning' : 'pending',
+      variant: t.approval && !t.approval.waiting ? 'success' : ph === 'plan-review' || t.approval?.waiting ? 'warning' : 'pending',
       current: ph === 'plan-review',
       description: ph === 'plan-review' ? (t.approval?.where ? `approve the plan in ${t.approval.where}` : 'comment "Approved" on the plan issue')
         : undefined,
@@ -212,7 +216,7 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
     {
       title: 'Change', href: mr?.url || job('code'),
       variant: mr ? 'success' : ph === 'coding' ? 'info' : ph === 'failed' && t.approval ? 'danger' : 'pending',
-      current: ph === 'coding', description: ph === 'coding' ? 'the agent is making the change' : undefined, descHref: job('code'),
+      current: ph === 'coding', description: ph === 'coding' ? t.message || 'the agent is making the change' : undefined, descHref: job('code'),
     },
     {
       title: 'Checks', href: mr ? `${mr.url}/pipelines` : undefined,
@@ -220,7 +224,7 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
         ? 'danger' : mr ? 'info' : 'pending',
       current: ['checks', 'retrying', 'needs-person'].includes(ph),
       description: ph === 'retrying' ? 'a check failed: the agent is fixing it' : ph === 'needs-person' ? t.message
-        : ph === 'checks' ? 'app pipeline and cve-verify running' : undefined,
+        : ph === 'checks' ? t.message || 'app pipeline and cve-verify running' : undefined,
       descHref: ph === 'retrying' ? jobPath(lastRetry?.name) : mr ? `${mr.url}/pipelines` : undefined,
     },
     {
@@ -248,9 +252,24 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
         description: isNext ? (kind === 'merge' ? 'merge the promotion' : kind === 'verify' ? 'verifying the deployment' : 'promoting')
           : undefined,
         descHref: isNext && kind === 'merge' ? t.next?.url || undefined : chain,
+        key: 'deploy',
       };
     }),
   ];
+  // the flow's own order (Lightwell: the approval policy decides after the checks)
+  const order = t.order || [];
+  const rank = (st: Step) => {
+    const i = order.indexOf(st.key || st.title.toLowerCase());
+    return i < 0 ? order.length : i;
+  };
+  const ordered = order.length ? [...steps].sort((a, b) => rank(a) - rank(b)) : steps;
+  if (!t.start) {
+    return ordered;
+  }
+  // started from EagleEye: the publication comes first
+  const startVariant: Variant = t.start.state === 'Succeeded' ? 'success' : t.start.state === 'Failed' ? 'danger'
+    : t.start.state === 'Running' ? 'info' : 'pending';
+  return [{ title: 'Publish', href: t.start.url, variant: startVariant, current: t.start.state === 'Running' }, ...ordered];
 };
 
 /** A step's state: green tick when done, the status colours otherwise. */

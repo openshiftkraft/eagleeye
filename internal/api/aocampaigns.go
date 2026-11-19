@@ -1,0 +1,402 @@
+package api
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+)
+
+// Campaigns of flows AO conducts (internal/bridge/ao): one run per campaign, fanned out over
+// targets (its loop items, StepRun input "item"). A target's ticket, change, checks, approval,
+// merge, build and deployment are read from its steps' roles and ids, in the flow's order.
+
+const itemInput = "item"
+
+func (ix *index) aoCampaigns() []dCampaign {
+	var out []dCampaign
+	flows := all[*v1alpha1.Flow](ix, "Flow")
+	slices.SortFunc(flows, func(a, b *v1alpha1.Flow) int { return strings.Compare(a.Namespace+a.Name, b.Namespace+b.Name) })
+	for _, f := range flows {
+		if f.Spec.Source != "ao" {
+			continue
+		}
+		runs := all[*v1alpha1.Run](ix, "Run")
+		slices.SortFunc(runs, func(a, b *v1alpha1.Run) int { return strings.Compare(ts(b.Status.StartedAt), ts(a.Status.StartedAt)) })
+		// the runs that started them (a startable flow of the namespace, joined by the first stage's
+		// joinsOn input: the id the start left)
+		sf, sst := ix.startFlow(f.Namespace)
+		if sf == f {
+			sf = nil
+		}
+		joined := map[string]bool{}
+		for _, r := range runs {
+			if r.Namespace != f.Namespace || r.Spec.Flow != f.Name {
+				continue
+			}
+			c := ix.aoCampaign(f, r)
+			if sf != nil && len(f.Spec.Stages) > 0 && f.Spec.Stages[0].JoinsOn != "" {
+				if v := r.Spec.Inputs[f.Spec.Stages[0].JoinsOn]; v != "" {
+					for _, s := range runs {
+						if s.Namespace == sf.Namespace && s.Spec.Flow == sf.Name && hasID(s, v) {
+							joined[s.Name] = true
+							startedBy(&c, s, sst)
+						}
+					}
+				}
+			}
+			if st, ok := c.Status["start"].(map[string]any); ok {
+				for i := range c.Status["targets"].([]dTarget) {
+					c.Status["targets"].([]dTarget)[i].Start = st
+				}
+			}
+			out = append(out, c)
+		}
+		// started, not yet picked up by the conductor (or failed before)
+		for _, s := range runs {
+			if sf != nil && s.Namespace == sf.Namespace && s.Spec.Flow == sf.Name && !joined[s.Name] {
+				phase := "Remediating"
+				if s.Status.State == v1alpha1.Failed {
+					phase = "Failed"
+				}
+				c := dCampaign{Name: s.Name, Created: ts(s.Status.StartedAt),
+					Spec:   map[string]any{"advisories": advisoriesOf(s, sst), "targets": []map[string]string{}, "requestedBy": "", "stepMode": false},
+					Status: map[string]any{"targets": []dTarget{}, "phase": phase, "progress": "0/0", "message": s.Status.Reason}}
+				startedBy(&c, s, sst)
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run) dCampaign {
+	byItem := map[string]map[string]*v1alpha1.StepRun{}
+	common := map[string]*v1alpha1.StepRun{}
+	var items []string
+	for _, s := range all[*v1alpha1.StepRun](ix, "StepRun") {
+		if s.Namespace != r.Namespace || s.Spec.Run != r.Name {
+			continue
+		}
+		item := s.Spec.Inputs[itemInput]
+		if item == "" {
+			common[s.Spec.Step] = s
+			continue
+		}
+		if byItem[item] == nil {
+			byItem[item] = map[string]*v1alpha1.StepRun{}
+			items = append(items, item)
+		}
+		// a later stage may run again for the same item: the newest counts
+		if old := byItem[item][s.Spec.Step]; old == nil || ts(old.Status.StartedAt) < ts(s.Status.StartedAt) {
+			byItem[item][s.Spec.Step] = s
+		}
+	}
+	slices.Sort(items)
+	cve := r.Status.IDs["cve"]
+	if cve == "" {
+		cve = r.Spec.Inputs["cve"]
+	}
+	advs := []string{}
+	if cve != "" {
+		advs = append(advs, strings.ToLower(cve))
+	}
+	who := ""
+	if r.Spec.Actor != nil {
+		who = r.Spec.Actor.Who
+	}
+	c := dCampaign{Name: r.Name, Created: ts(r.Status.StartedAt),
+		Spec:   map[string]any{"advisories": advs, "targets": []map[string]string{}, "requestedBy": who, "stepMode": false},
+		Status: map[string]any{}}
+	var targets []dTarget
+	phase, done := "Completed", 0
+	for _, item := range items {
+		steps := map[string]*v1alpha1.StepRun{}
+		for k, v := range common {
+			steps[k] = v
+		}
+		for k, v := range byItem[item] {
+			steps[k] = v
+		}
+		t := ix.aoTarget(f, r, item, steps)
+		targets = append(targets, t)
+		c.Spec["targets"] = append(c.Spec["targets"].([]map[string]string), map[string]string{"app": t.App})
+		switch {
+		case t.Phase == "failed":
+			phase = "Failed"
+		case t.Phase == "patched":
+			done++
+		case phase != "Failed":
+			phase = "Remediating"
+		}
+	}
+	if targets == nil {
+		targets = []dTarget{}
+		if r.Status.State == v1alpha1.Running || r.Status.State == v1alpha1.Pending {
+			phase = "Remediating"
+		} else if r.Status.State == v1alpha1.Failed {
+			phase = "Failed"
+		}
+	}
+	c.Status["targets"], c.Status["phase"], c.Status["progress"] = targets, phase, fmt.Sprintf("%d/%d", done, len(targets))
+	return c
+}
+
+// aoTarget is one item's remediation.
+func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps map[string]*v1alpha1.StepRun) dTarget {
+	t := dTarget{App: item, Project: item, Patch: []dPatch{}, Environments: []dTargetEnv{}}
+	var app *v1alpha1.App
+	for _, a := range all[*v1alpha1.App](ix, "App") {
+		if strings.EqualFold(a.Spec.GitlabPath, item) {
+			app, t.App = a, appKey(a.Namespace, a.Name)
+		}
+	}
+	ids := map[string]string{}
+	for _, d := range f.Spec.Steps {
+		if s := steps[d.ID]; s != nil {
+			for k, v := range s.Status.IDs {
+				if _, ok := ids[k]; !ok {
+					ids[k] = v
+				}
+			}
+		}
+	}
+	byRole := func(role string) (*v1alpha1.FlowStepDef, *v1alpha1.StepRun) {
+		for i := range f.Spec.Steps {
+			if d := &f.Spec.Steps[i]; d.Role == role {
+				if s := steps[d.ID]; s != nil && s.Status.State != v1alpha1.Skipped {
+					return d, s
+				}
+			}
+		}
+		return nil, nil
+	}
+	jobURL := func(s *v1alpha1.StepRun) string {
+		if s == nil {
+			return ""
+		}
+		if u := linkOf(s.Status.Links, "aap-job"); u != "" {
+			return u
+		}
+		if s.Spec.Conductor != nil {
+			return s.Spec.Conductor.URL
+		}
+		return ""
+	}
+	var jobs []map[string]string
+	// the ticket: the item's incident
+	if inc := ids["incident"]; inc != "" {
+		u := ""
+		for _, w := range all[*v1alpha1.WorkItem](ix, "WorkItem") {
+			if w.Status.Number == inc {
+				u = firstURL(w.Status.Links)
+			}
+		}
+		t.Issue = &dRef{IID: inc, URL: u}
+	}
+	if _, s := byRole("ticket"); s != nil {
+		t.Plan = map[string]any{"job": jobURL(s), "summary": ids["title"]}
+		if t.Issue != nil {
+			t.Plan["issue"] = map[string]any{"iid": t.Issue.IID, "url": t.Issue.URL}
+		}
+		jobs = append(jobs, map[string]string{"phase": "plan", "name": jobURL(s)})
+	}
+	// the change the agent made
+	var change *v1alpha1.Change
+	if _, s := byRole("change"); s != nil {
+		jobs = append(jobs, map[string]string{"phase": "code", "name": jobURL(s)})
+		if len(s.Status.Records) > 0 {
+			rec := s.Status.Records[0]
+			t.Branch = rec.IDs["branch"]
+			mr := &dTargetMR{IID: rec.IDs["mr"], URL: rec.URL, State: "opened", Checks: map[string]dCheck{}, Labels: []string{}}
+			if rec.Actor != nil {
+				mr.Author = rec.Actor.Who
+			}
+			if app != nil {
+				if ch, ok := get[*v1alpha1.Change](ix, app.Namespace, "Change/"+app.Name+"-mr-"+mr.IID); ok {
+					change = ch
+					mr.Title, mr.State = ch.Status.Title, ch.Status.MRState
+					if m := ch.Status.Merge; m != nil {
+						mr.MergedBy, mr.MergedAt = m.Actor, ts(m.At)
+					}
+					if mc := ch.Status.MergeCommit; mc != nil {
+						mr.MergeCommit = mc.SHA
+					}
+					for _, chk := range all[*v1alpha1.Check](ix, "Check") {
+						if chk.Namespace == app.Namespace && chk.Spec.Change == ch.Name {
+							mr.Checks[checkName(chk.Spec.Kind)] = dCheck{Status: checkStatus(chk.Status.State), Description: chk.Status.Summary,
+								URL: firstURL(chk.Status.Links)}
+						}
+					}
+				}
+			}
+			t.MergeRequest = mr
+		}
+	}
+	// checks the flow runs itself
+	for _, d := range f.Spec.Steps {
+		if s := steps[d.ID]; s != nil && d.Role == "check" && t.MergeRequest != nil && s.Status.State != v1alpha1.Skipped {
+			t.MergeRequest.Checks[d.Name] = dCheck{Status: checkStatus(s.Status.State), Description: s.Status.Reason, URL: jobURL(s)}
+		}
+	}
+	// the approval: a decision on the item's policy, or a person merging
+	merged := false
+	if _, s := byRole("merge"); s != nil && s.Status.State == v1alpha1.Succeeded {
+		merged = true
+		where := toolName(s)
+		t.Approval = map[string]any{"by": where, "at": ts(s.Status.FinishedAt), "where": where, "url": jobURL(s)}
+		if t.MergeRequest != nil && t.MergeRequest.MergedBy == "" {
+			t.MergeRequest.MergedBy = where
+		}
+	}
+	for _, d := range f.Spec.Steps {
+		if d.Wait != nil && d.Stage > 1 && hasStage(f, steps, d.Stage) {
+			merged = merged || strings.EqualFold(d.Name, "merge")
+		}
+	}
+	if t.MergeRequest != nil && merged {
+		t.MergeRequest.State = "merged"
+		if t.Approval == nil {
+			t.Approval = map[string]any{"by": t.MergeRequest.MergedBy, "at": t.MergeRequest.MergedAt, "where": "GitLab", "url": t.MergeRequest.URL}
+		}
+	}
+	// the build after the merge
+	if _, s := byRole("build"); s != nil {
+		u := linkOf(s.Status.Links, "pipeline")
+		t.Build = map[string]any{"name": lastSegment(u), "status": s.Status.Outputs["status"], "url": u, "start": ts(s.Status.StartedAt)}
+	}
+	t.Phase, t.Message = aoPhase(f, steps, t, merged)
+	t.Order = f.Spec.Phases
+	if t.Phase == "review" && t.MergeRequest != nil {
+		t.Approval = map[string]any{"waiting": true, "where": "GitLab", "url": t.MergeRequest.URL}
+		t.Next = map[string]any{"env": "", "kind": "merge", "url": t.MergeRequest.URL, "iid": t.MergeRequest.IID}
+	}
+	if app != nil && change != nil {
+		ix.targetEnvironments(&t, app, map[string]string{"CVES": ids["cve"]})
+	}
+	if len(jobs) > 0 {
+		t.Jobs = jobs
+	}
+	return t
+}
+
+func hasID(r *v1alpha1.Run, v string) bool {
+	for _, x := range r.Status.IDs {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// startedBy gives a campaign the name, time and person of the run that started it.
+func startedBy(c *dCampaign, s *v1alpha1.Run, st *v1alpha1.FlowStage) {
+	if n := s.Spec.Inputs[paramFrom(st, "campaign")]; n != "" {
+		c.Name = n
+	}
+	c.Created = ts(s.Status.StartedAt)
+	if s.Spec.Actor != nil && s.Spec.Actor.Who != "" {
+		c.Spec["requestedBy"] = s.Spec.Actor.Who
+	}
+	if advs := advisoriesOf(s, st); len(advs) > 0 {
+		c.Spec["advisories"] = advs
+	}
+	c.Status["start"] = map[string]any{"run": s.Name, "state": string(s.Status.State), "url": firstURL(s.Status.Links)}
+}
+
+func advisoriesOf(s *v1alpha1.Run, st *v1alpha1.FlowStage) []string {
+	out := []string{}
+	for _, id := range strings.Split(s.Spec.Inputs[paramFrom(st, "advisory")], ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, strings.ToLower(id))
+		}
+	}
+	return out
+}
+
+// toolName names the tool that ran a step, for people.
+func toolName(s *v1alpha1.StepRun) string {
+	if s.Spec.Conductor == nil {
+		return ""
+	}
+	if n := map[string]string{"ao": "Ansible Orchestrator", "tekton": "OpenShift Pipelines"}[s.Spec.Conductor.Kind]; n != "" {
+		return n
+	}
+	return s.Spec.Conductor.Kind
+}
+
+// hasStage: the item has a step of that stage (the stage ran for it).
+func hasStage(f *v1alpha1.Flow, steps map[string]*v1alpha1.StepRun, stage int) bool {
+	for _, d := range f.Spec.Steps {
+		if d.Stage == stage && steps[d.ID] != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// aoPhase: where the item is, as the prototype's phases. Steps not taken (Skipped) are branches
+// the conductor did not follow; a waiting step (a person must act) holds the item until the next
+// stage starts.
+func aoPhase(f *v1alpha1.Flow, steps map[string]*v1alpha1.StepRun, t dTarget, merged bool) (string, string) {
+	last := 1
+	for _, d := range f.Spec.Steps {
+		if steps[d.ID] != nil && d.Stage > last {
+			last = d.Stage
+		}
+	}
+	for _, d := range f.Spec.Steps {
+		s := steps[d.ID]
+		if s == nil || d.Stage > last {
+			continue
+		}
+		switch s.Status.State {
+		case v1alpha1.Failed:
+			return "failed", d.Name + ": " + s.Status.Reason
+		case v1alpha1.Running, v1alpha1.Pending, v1alpha1.Waiting:
+			switch d.Role {
+			case "ticket":
+				return "planning", d.Name
+			case "change":
+				return "coding", d.Name
+			case "check":
+				return "checks", d.Name
+			case "merge":
+				return "review", d.Name
+			}
+			if d.Phase != "" {
+				return phaseWord(d.Phase), d.Name
+			}
+			return "checks", d.Name
+		}
+	}
+	if !merged {
+		if t.MergeRequest != nil {
+			return "review", ""
+		}
+		return "planning", ""
+	}
+	for _, d := range f.Spec.Steps {
+		if d.Role == "deployment" {
+			if s := steps[d.ID]; s != nil && s.Status.State == v1alpha1.Succeeded {
+				return "patched", ""
+			}
+		}
+	}
+	return "delivering", ""
+}
+
+func phaseWord(p string) string {
+	switch p {
+	case "plan":
+		return "planning"
+	case "change":
+		return "coding"
+	case "merge":
+		return "review"
+	case "build", "deploy":
+		return "delivering"
+	}
+	return "checks"
+}

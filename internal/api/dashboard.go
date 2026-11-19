@@ -1318,6 +1318,10 @@ type dTarget struct {
 	Next         any            `json:"next"`
 	// Jobs are the agent's runs, by phase (a console path to each).
 	Jobs []map[string]string `json:"jobs,omitempty"`
+	// Order is the flow's phases in order (the steps follow it); Start the run that started the
+	// campaign (a publication).
+	Order []string       `json:"order,omitempty"`
+	Start map[string]any `json:"start,omitempty"`
 }
 
 type dCampaign struct {
@@ -1442,7 +1446,8 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 		v.Campaigns = append(v.Campaigns, ix.campaign(r))
 	}
 	v.Campaigns = append(v.Campaigns, ix.flowCampaigns()...)
-	if f, _ := ix.campaignFlow(); f != nil {
+	v.Campaigns = append(v.Campaigns, ix.aoCampaigns()...)
+	if f, _ := ix.startFlow(""); f != nil {
 		v.CanPatch = true // a campaign flow is defined: the view offers to start one
 	}
 	slices.SortFunc(v.Campaigns, func(a, b dCampaign) int { return -strings.Compare(a.Created, b.Created) })

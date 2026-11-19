@@ -34,6 +34,25 @@ func (ix *index) campaignFlow() (*v1alpha1.Flow, *v1alpha1.FlowStage) {
 	return nil, nil
 }
 
+// startFlow returns the startable flow a campaign on the apps of namespace ns starts ("" any): one
+// with params from an advisory, per app (a param from app.project) or once for all its apps.
+func (ix *index) startFlow(ns string) (*v1alpha1.Flow, *v1alpha1.FlowStage) {
+	flows := all[*v1alpha1.Flow](ix, "Flow")
+	slices.SortFunc(flows, func(a, b *v1alpha1.Flow) int { return strings.Compare(a.Namespace+a.Name, b.Namespace+b.Name) })
+	for _, f := range flows {
+		if ns != "" && f.Namespace != ns {
+			continue
+		}
+		for i := range f.Spec.Stages {
+			st := &f.Spec.Stages[i]
+			if st.Startable && (paramFrom(st, "advisory") != "" || paramFrom(st, "advisory.package") != "") {
+				return f, st
+			}
+		}
+	}
+	return nil, nil
+}
+
 // paramFrom is the name of the stage's param EagleEye fills from what ("" when none).
 func paramFrom(st *v1alpha1.FlowStage, what string) string {
 	for _, p := range st.Params {
@@ -394,12 +413,20 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 	if err != nil {
 		return nil, err
 	}
-	f, st := ix.campaignFlow()
-	if f == nil {
-		return nil, badRequest("no campaign flow: a startable flow with params from an advisory and an app (eagleeye.io/params)")
-	}
 	if len(req.Advisories) == 0 || len(req.Targets) == 0 {
 		return nil, badRequest("advisories and targets are required")
+	}
+	first, err := ix.appOf(req.Targets[0])
+	if err != nil {
+		return nil, err
+	}
+	// the flow of the apps' namespace (a tenant's), else any
+	f, st := ix.startFlow(first.Namespace)
+	if f == nil {
+		f, st = ix.startFlow("")
+	}
+	if f == nil {
+		return nil, badRequest("no campaign flow: a startable flow with params from an advisory (eagleeye.io/params)")
 	}
 	var advs []*v1alpha1.Advisory
 	for _, name := range req.Advisories {
@@ -423,18 +450,7 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 		ids = append(ids, a.Status.CVE)
 	}
 	campaign := strings.ToLower(ids[0]) + "-" + strings.ToLower(fmt.Sprintf("%x", time.Now().Unix()))
-	for _, key := range req.Targets {
-		app, err := ix.appOf(key)
-		if err != nil {
-			return nil, err
-		}
-		inputs := map[string]any{"advisories.json": map[string]any{"advisories": advisoryInputs(advs)},
-			"impact.json": map[string]any{"impact": impactOf(cve, req.Advisories, key)},
-			"app.json":    map[string]any{"app": app.Name, "gitlabProject": app.Spec.GitlabPath, "environments": envsOf(ix, app)}}
-		raw, _ := json.Marshal(inputs)
-		values := map[string]string{"advisory": strings.Join(ids, ","), "advisory.package": advs[0].Status.Package,
-			"advisory.fixed": advs[0].Status.FixedVersion, "app.project": app.Spec.GitlabPath, "app.name": app.Name,
-			"campaign": campaign, "campaign.inputs": string(raw)}
+	start := func(values map[string]string) error {
 		var params []any
 		for _, p := range st.Params {
 			if v, ok := values[p.From]; ok && p.From != "" {
@@ -450,7 +466,52 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 				// people take their time: the run waits for them (plan approval, merge)
 				"timeouts": map[string]any{"pipeline": "168h0m0s"}},
 		}}
-		if err := w.Create(ctx, pr); err != nil {
+		return w.Create(ctx, pr)
+	}
+	if paramFrom(st, "app.project") == "" {
+		// once for all the apps: one run per version of the package they run (a fix is built per version)
+		byVersion := map[string][]string{}
+		var versions []string
+		for _, key := range req.Targets {
+			for _, row := range impactOf(cve, req.Advisories, key) {
+				r, _ := row.(dImpactRow)
+				if r.Version == "" || r.State == "patched" {
+					continue
+				}
+				if byVersion[r.Version] == nil {
+					versions = append(versions, r.Version)
+				}
+				if !slices.Contains(byVersion[r.Version], key) {
+					byVersion[r.Version] = append(byVersion[r.Version], key)
+				}
+			}
+		}
+		if len(versions) == 0 {
+			return nil, badRequest("the selected apps run no vulnerable version of %s", advs[0].Status.Package)
+		}
+		for _, v := range versions {
+			values := map[string]string{"advisory": strings.Join(ids, ","), "advisory.package": advs[0].Status.Package,
+				"advisory.fixed": advs[0].Status.FixedVersion, "impact.version": v, "impact.apps": strings.Join(byVersion[v], ","),
+				"campaign": campaign}
+			if err := start(values); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]string{"name": campaign, "requestedBy": user}, nil
+	}
+	for _, key := range req.Targets {
+		app, err := ix.appOf(key)
+		if err != nil {
+			return nil, err
+		}
+		inputs := map[string]any{"advisories.json": map[string]any{"advisories": advisoryInputs(advs)},
+			"impact.json": map[string]any{"impact": impactOf(cve, req.Advisories, key)},
+			"app.json":    map[string]any{"app": app.Name, "gitlabProject": app.Spec.GitlabPath, "environments": envsOf(ix, app)}}
+		raw, _ := json.Marshal(inputs)
+		values := map[string]string{"advisory": strings.Join(ids, ","), "advisory.package": advs[0].Status.Package,
+			"advisory.fixed": advs[0].Status.FixedVersion, "app.project": app.Spec.GitlabPath, "app.name": app.Name,
+			"campaign": campaign, "campaign.inputs": string(raw)}
+		if err := start(values); err != nil {
 			return nil, err
 		}
 	}

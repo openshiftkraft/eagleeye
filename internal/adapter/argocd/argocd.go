@@ -49,6 +49,15 @@ type envBinding struct {
 func (a *Adapter) bindings(res *correlate.Resolver) []envBinding {
 	var out []envBinding
 	for _, app := range res.Apps() {
+		if app.Flow == nil && len(app.Environments) > 0 {
+			for _, e := range app.Environments {
+				if e.Deploy.Engine == a.Engine || (e.Deploy.Engine == "" && e.Deploy.Ref["application"] != "") {
+					out = append(out, envBinding{app, e.Name,
+						workflow.Render(e.Deploy, map[string]string{"app": app.Name, "env": e.Name, "guid": app.Guid})})
+				}
+			}
+			continue
+		}
 		if app.Flow != nil {
 			for _, e := range app.Flow.Spec.Environments {
 				if e.Deploy.Engine == a.Engine {
@@ -122,6 +131,21 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				URL: strings.TrimRight(a.ConsoleURL, "/") + "/k8s/cluster/projects/" + dest, Label: "Project"})
 		}
 		d.Status.Image = links.image(app.Object, eb.app.Name)
+		if w := eb.binding.Ref["workload"]; w != "" {
+			// an Application deploying several apps: the app is its workload, with the health Argo CD
+			// reports for that resource
+			for _, r := range kube.Slice(app.Object, "status", "resources") {
+				m, _ := r.(map[string]any)
+				if kube.Str(m, "kind") == "Deployment" && kube.Str(m, "name") == w {
+					if h := kube.Str(m, "health", "status"); h != "" {
+						d.Status.State, d.Status.Health = State(h), h
+					}
+				}
+			}
+			if img := a.workloadImage(ctx, kube.Str(app.Object, "spec", "destination", "namespace"), w, eb.app.Name, links); img != nil {
+				d.Status.Image = img
+			}
+		}
 
 		hist := kube.Slice(app.Object, "status", "history")
 		for i := len(hist) - 1; i >= 0; i-- { // Argo CD lists oldest first
@@ -157,11 +181,12 @@ type links struct {
 	dry                           map[string]string // env/hydrated commit -> the release's revision
 	signed                        map[string]*bool  // digest -> signed, from the build that made it
 	sboms                         map[string]string // digest -> SBOM name
+	appSBOM                       map[string]string // app -> its newest SBOM
 }
 
 func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 	l := &links{change: map[string]string{}, build: map[string]string{}, run: map[string]string{},
-		promotion: map[string]string{}, dry: map[string]string{}, signed: map[string]*bool{}, sboms: map[string]string{}}
+		promotion: map[string]string{}, dry: map[string]string{}, signed: map[string]*bool{}, sboms: map[string]string{}, appSBOM: map[string]string{}}
 	var changes v1alpha1.ChangeList
 	var builds v1alpha1.BuildList
 	var promos v1alpha1.PromotionList
@@ -198,10 +223,52 @@ func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 			l.dry[p.Spec.To+"/"+short(h)] = short(p.Spec.Release.Revision)
 		}
 	}
+	newest := map[string]string{}
 	for _, s := range sboms.Items {
 		l.sboms[s.Spec.Subject] = s.Name
+		at := ""
+		if s.Status.FinishedAt != nil {
+			at = s.Status.FinishedAt.UTC().Format("2006-01-02T15:04:05")
+		}
+		if at >= newest[s.Spec.App] {
+			newest[s.Spec.App], l.appSBOM[s.Spec.App] = at, s.Name
+		}
 	}
 	return l, nil
+}
+
+// workloadImage is the image a Deployment runs (an Application deploying several apps): the
+// digest its pods report, and the app's newest SBOM when no SBOM names that digest.
+func (a *Adapter) workloadImage(ctx context.Context, ns, name, app string, l *links) *v1alpha1.Image {
+	if ns == "" {
+		return nil
+	}
+	pods, err := kube.List(ctx, a.C, schema.GroupVersionKind{Version: "v1", Kind: "Pod"}, ns)
+	if err != nil {
+		return nil
+	}
+	for _, p := range pods {
+		if !strings.HasPrefix(p.GetName(), name+"-") || kube.Str(p.Object, "status", "phase") != "Running" {
+			continue
+		}
+		for _, cs := range kube.Slice(p.Object, "status", "containerStatuses") {
+			m, _ := cs.(map[string]any)
+			ref, digest, ok := strings.Cut(kube.Str(m, "imageID"), "@")
+			if !ok {
+				continue
+			}
+			img := &v1alpha1.Image{Name: app, Ref: strings.SplitN(kube.Str(m, "image"), "@", 2)[0], Digest: digest,
+				SBOM: l.sboms[digest], Signed: l.signed[digest]}
+			if img.Ref == "" {
+				img.Ref = ref
+			}
+			if img.SBOM == "" {
+				img.SBOM = l.appSBOM[app]
+			}
+			return img
+		}
+	}
+	return nil
 }
 
 // image is the app's running image from the Application's summary (ref@sha256:...).
