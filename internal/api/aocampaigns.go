@@ -302,7 +302,14 @@ func startedBy(c *dCampaign, s *v1alpha1.Run, st *v1alpha1.FlowStage) {
 	if advs := advisoriesOf(s, st); len(advs) > 0 {
 		c.Spec["advisories"] = advs
 	}
-	c.Status["start"] = map[string]any{"run": s.Name, "state": string(s.Status.State), "url": firstURL(s.Status.Links)}
+	u := firstURL(s.Status.Links)
+	if u == "" && s.Spec.Conductor != nil {
+		u = s.Spec.Conductor.URL
+	}
+	if i := strings.Index(u, "/k8s/"); i >= 0 {
+		u = u[i:] // a console path opens in place
+	}
+	c.Status["start"] = map[string]any{"run": s.Name, "state": string(s.Status.State), "url": u}
 }
 
 func advisoriesOf(s *v1alpha1.Run, st *v1alpha1.FlowStage) []string {
