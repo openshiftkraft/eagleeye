@@ -615,7 +615,9 @@ export const CveImpactPage: FC = () => {
   const [started, setStarted] = useState<string>();
 
   const advisories = v?.advisories || [];
-  const active = (v?.campaigns || []).some((c) => ACTIVE.includes(c.status.phase || ''));
+  // follow closely while a campaign moves, and from the click until a just-started one shows up
+  const active = (v?.campaigns || []).some((c) => ACTIVE.includes(c.status.phase || ''))
+    || (!!started && !(v?.campaigns || []).some((c) => c.name === started));
   if (active !== live) setLive(active);
   const sel = picked ?? [];  // nothing selected until the user picks CVEs
   const shown = advisories.filter((a) => !q || JSON.stringify([a.id, a.summary, a.packages, a.severity, a.source]).toLowerCase().includes(q.toLowerCase()));
