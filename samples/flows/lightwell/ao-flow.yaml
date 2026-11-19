@@ -6,6 +6,8 @@ project: lightwell-${GUID}
 namespace: build-${GUID}
 credentials: eagleeye-ao-lightwell-${GUID}
 name: lightwell-remediation
+# executions before this time are ignored (set by a reset: AO keeps its history)
+since: "${SINCE}"
 title: Lightwell remediation
 # One run per remediated artifact published (Start); the merge and the deployment of each app are
 # separate AO workflows started by EDA, joined to the app they are about.

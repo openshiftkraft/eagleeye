@@ -20,6 +20,8 @@ type FlowConfig struct {
 	Namespace string `json:"namespace"`
 	// Credentials is the Secret (secrets namespace) with url, client_id, client_secret.
 	Credentials string `json:"credentials"`
+	// Since (RFC 3339) ignores the executions created before it (a reset: AO keeps its history).
+	Since string `json:"since,omitempty"`
 	// Name and Title of the Flow.
 	Name  string `json:"name"`
 	Title string `json:"title,omitempty"`

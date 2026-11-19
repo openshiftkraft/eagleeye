@@ -310,6 +310,9 @@ func Conduct(cfg *FlowConfig, o *Observation, base string) []client.Object {
 	exs := append([]Execution(nil), o.Executions...)
 	sort.SliceStable(exs, func(i, j int) bool { return exs[i].CreatedAt < exs[j].CreatedAt })
 	for _, ex := range exs {
+		if cfg.Since != "" && ex.CreatedAt < cfg.Since {
+			continue
+		}
 		stage := stageOf[ex.WorkflowID]
 		acts := o.Activities[ex.ID]
 		switch {
