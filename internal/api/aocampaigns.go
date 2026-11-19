@@ -323,6 +323,16 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 	}
 	if app != nil {
 		ix.targetEnvironments(&t, app, map[string]string{"CVES": strings.Join(advs, ",")})
+		// built and promoted, not yet deployed: what it waits for is the deployment tool (Argo CD)
+		if n, ok := t.Next.(map[string]any); ok && n["kind"] == "promote" && n["url"] == nil {
+			for _, d := range ix.deploymentsOf(app.Namespace, app.Name) {
+				if d.Spec.Environment == n["env"] {
+					if u := linkOf(d.Status.Links, "argoApp"); u != "" {
+						n["url"], n["kind"] = u, "deploy"
+					}
+				}
+			}
+		}
 		// the remediation's own fix (a backport, 1.9.rhlw-00001) is fixed though below upstream's
 		if fix := ids["fix"]; fix != "" {
 			all := len(t.Environments) > 0

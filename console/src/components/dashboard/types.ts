@@ -293,7 +293,7 @@ export type CampaignTarget = {
   jobs?: { phase: string; name: string }[];
   /** the app's main pipeline run on the merge commit (dashboard API) */
   build?: { name?: string; status?: string; url?: string; start?: string } | null;
-  next?: { env: string; kind: 'merge' | 'promote' | 'build' | 'verify'; url?: string | null; iid?: number | null } | null;
+  next?: { env: string; kind: 'merge' | 'promote' | 'build' | 'verify' | 'deploy'; url?: string | null; iid?: number | null } | null;
   /** the flow's phases in order (plan, change, checks, approval, merge, build, deploy): the steps follow it */
   order?: string[];
   /** the run that started the campaign (a publication) */

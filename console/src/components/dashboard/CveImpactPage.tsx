@@ -252,9 +252,10 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
           : isNext && kind === 'merge' ? t.next?.url || undefined : chain,
         variant: e.state === 'patched' ? 'success' : isNext ? (kind === 'merge' ? 'warning' : 'info') : 'pending',
         current: isNext,
-        description: isNext ? (kind === 'merge' ? 'merge the promotion' : kind === 'verify' ? 'verifying the deployment' : 'promoting')
+        description: isNext ? (kind === 'merge' ? 'merge the promotion' : kind === 'verify' ? 'verifying the deployment'
+          : kind === 'deploy' ? 'deploying' : 'promoting')
           : undefined,
-        descHref: isNext && kind === 'merge' ? t.next?.url || undefined : chain,
+        descHref: isNext && (kind === 'merge' || kind === 'deploy') ? t.next?.url || undefined : chain,
         key: 'deploy',
       };
     }),
