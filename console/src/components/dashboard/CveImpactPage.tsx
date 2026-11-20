@@ -284,10 +284,10 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
           marginTop: 'var(--pf-t--global--spacer--sm)', padding: 'var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm)',
           border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)',
           background: 'var(--pf-t--global--background--color--primary--default)',
-          fontSize: 'var(--pf-t--global--font--size--body--sm)', textAlign: 'left',
+          fontSize: 'var(--pf-t--global--font--size--body--sm)', textAlign: 'center',
         }}>
           {mine.map((r) => (
-            <div key={r.url} style={{ display: 'flex', alignItems: 'center', gap: 'var(--pf-t--global--spacer--xs)' }}>
+            <div key={r.url} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 'var(--pf-t--global--spacer--xs)' }}>
               <Icon isInline aria-label={r.tool} title={r.tool}><AnsibleTowerIcon /></Icon>
               <To href={r.url}>{r.name.replace(/^.*—\s*/, '')}</To>
               {r.state === 'Running' ? <Spinner size="sm" aria-label={`${r.name} in progress`} />

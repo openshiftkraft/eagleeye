@@ -13,6 +13,7 @@ import {
   ExpandableSection,
   Flex,
   FlexItem,
+  Icon,
   Label,
   LabelGroup,
   List,
@@ -23,8 +24,8 @@ import {
   Tooltip,
 } from '@patternfly/react-core';
 import {
-  ArrowRightIcon, CogIcon, ShieldAltIcon, ExclamationTriangleIcon, OutlinedQuestionCircleIcon, RobotIcon, SyncAltIcon,
-  UserIcon,
+  ArrowRightIcon, CogIcon, ShieldAltIcon, ExclamationTriangleIcon, ExternalLinkAltIcon, OutlinedQuestionCircleIcon, RobotIcon,
+  SyncAltIcon, UserIcon,
 } from '@patternfly/react-icons';
 import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
 import { useCallback, useEffect, useState } from 'react';
@@ -32,6 +33,7 @@ import type { FC, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
 import { fetchApps, fetchChain, usePolled } from './api';
+import { ARGO_ICON } from './argoIcon';
 import { Ext, GateChips, RunLine, TraceLink, When, attestationUrl, digest, envTitle } from './EnvironmentView';
 import { BASE, CHAIN, CVE } from './plugin';
 import { AppPicker, SearchSelect, defaultApp } from './SearchSelect';
@@ -204,20 +206,37 @@ const PromotionNode: FC<{ n: number; p: ChainPromotion; now?: ChainStep; stopped
   </Node>
 );
 
-const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep }> = ({ n, d, now }) => (
+const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep; app?: string }> = ({ n, d, now, app }) => (
   <Node n={n} inner title="Deployment" help={HELP.deployment} now={now} actor={{ kind: 'platform', who: 'Argo CD, verify pipeline' }}>
     {d && (
       <>
         <Muted><When at={d.at} /></Muted>
+        {/* the app as deployed: its own box, the Argo CD application that deploys it next to its name */}
+        <div style={{
+          margin: 'var(--pf-t--global--spacer--sm) 0', padding: 'var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm)',
+          border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)',
+          background: 'var(--pf-t--global--background--color--secondary--default)',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--pf-t--global--spacer--sm)' }}>
+            <strong>{d.workloadUrl ? <Ext href={d.workloadUrl}>{app || d.workload}</Ext> : app}</strong>
+            {d.argoUrl && (
+              <a href={d.argoUrl} target="_blank" rel="noopener noreferrer" title="The Argo CD application that deploys it">
+                <img src={ARGO_ICON} alt="Argo CD application" style={{ height: '1.2em', verticalAlign: 'middle' }} />
+              </a>
+            )}
+            {d.appUrl && (
+              <a href={d.appUrl} target="_blank" rel="noopener noreferrer" title="Open the running app">
+                <Icon isInline><ExternalLinkAltIcon aria-label="Open the running app" /></Icon>
+              </a>
+            )}
+          </div>
+        </div>
         <div><Muted>verified:</Muted> <RunLine run={d.verify} /></div>
         <div>
-          {d.argoUrl && <Ext href={d.argoUrl}>Argo CD</Ext>}{' '}
           {d.branchUrl && <Ext href={d.branchUrl}>manifests</Ext>}{' '}
           {d.environmentsUrl && <><Ext href={d.environmentsUrl}>GitLab</Ext>{' '}</>}
           <Link to={`/k8s/cluster/projects/${d.namespace}`}>{d.namespace}</Link>
         </div>
-        {d.workloadUrl && <div><Ext href={d.workloadUrl}>Deployment {d.workload}</Ext></div>}
-        {d.appUrl && <div><Ext href={d.appUrl}>open the app</Ext></div>}
       </>
     )}
   </Node>
@@ -250,7 +269,7 @@ const NextHint: FC<{ steps: ChainStep[] }> = ({ steps }) => {
   return <Muted>next: {left.join(' → ')}</Muted>;
 };
 
-const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null }> = ({ c, traces }) => {
+const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> = ({ c, traces, app }) => {
   const mr = c.mergeRequest;
   const step = (key: string) => c.steps.find((s) => s.key === key);
   const shown = (key: string) => (step(key)?.state ?? 'next') !== 'next';
@@ -339,7 +358,7 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null }> = ({ c, traces 
       <EnvGroup key={p.env} env={p.env} namespace={d?.namespace}>
         {[
           <PromotionNode key="p" n={++n} p={p} now={now(`promotion:${p.env}`)} stopped={stopped} />,
-          ...(shown(`deployment:${p.env}`) ? [<DeploymentNode key="d" n={++n} d={d} now={now(`deployment:${p.env}`)} />] : []),
+          ...(shown(`deployment:${p.env}`) ? [<DeploymentNode key="d" n={++n} d={d} app={app} now={now(`deployment:${p.env}`)} />] : []),
         ]}
       </EnvGroup>,
     );
@@ -518,7 +537,7 @@ export const TraceabilityChainPage: FC = () => {
               which includes this change and reached {v.chain.supersededBy.envs.map(envTitle).join(', ')}</>} />
         )}
         {v?.chain && <ReleaseCard c={v.chain} />}
-        {v?.chain && <ChainLanes c={v.chain} traces={v.traces} />}
+        {v?.chain && <ChainLanes c={v.chain} traces={v.traces} app={v.displayName || v.app} />}
       </PageSection>
     </>
   );
