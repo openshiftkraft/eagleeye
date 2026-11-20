@@ -6,7 +6,6 @@ import {
   EmptyStateBody,
   Flex,
   FlexItem,
-  Gallery,
   List,
   ListItem,
   PageSection,
@@ -24,7 +23,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 
 import { fetchApp, fetchApps, usePolled } from './api';
 import { AppPicker, defaultApp } from './SearchSelect';
-import { AgentActivityTable, EnvironmentDeployments, EnvironmentCard, EventsTable, Ext, ReleaseIdentityView, envTitle } from './EnvironmentView';
+import { AgentActivityTable, EnvironmentDeployments, EnvironmentCard, EventsTable, Ext, ReleaseIdentityView, envTitle, gridOf } from './EnvironmentView';
 import type { AppView } from './types';
 import { BASE } from './plugin';
 import { chainPath } from './TraceabilityChainPage';
@@ -34,13 +33,13 @@ export const AppOverview: FC<{ view: AppView }> = ({ view }) => {
   const [tab, setTab] = useState<string | number>(view.environments[0]?.name ?? 'agent');
   return (
     <>
-      <Gallery hasGutter minWidths={{ default: '340px' }}>
+      <div style={gridOf('340px')}>
         {view.environments.map((env) => {
           const cmp = view.compare.find((c) => c.to === env.name);
           return <EnvironmentCard key={env.name} env={env} ahead={cmp?.ahead.length} aheadOf={cmp?.from}
             gitlabUrl={view.gitlabUrl} argoUrl={view.promotion?.argoUrl} />;
         })}
-      </Gallery>
+      </div>
 
       {view.compare
         .filter((c) => c.ahead.length > 0)

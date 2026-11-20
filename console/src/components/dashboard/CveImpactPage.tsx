@@ -36,7 +36,7 @@ import type { FC, ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { advanceCampaign, fetchCve, startCampaign, usePolled } from './api';
-import { Ext, When, envTitle } from './EnvironmentView';
+import { BOXED, Ext, When, envTitle } from './EnvironmentView';
 import { chainPath } from './TraceabilityChainPage';
 import { BASE, SBOM } from './plugin';
 import type { Campaign, CampaignTarget, CveAdvisory, CveApp, CveImpactRow, CveView } from './types';
@@ -107,7 +107,8 @@ const AppImpact: FC<{
   const comps = Array.from(new Set(rows.map((r) => `${r.component}|${r.package}`)));
   const vulnerable = rows.some((r) => r.state === 'vulnerable');
   return (
-    <Card isCompact isSelected={selected} style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}>
+    <Card isCompact isSelected={selected} style={{ ...BOXED, marginBottom: 'var(--pf-t--global--spacer--md)',
+      ...(selected ? { borderColor: 'var(--pf-t--global--border--color--clicked)' } : {}) }}>
       <CardHeader actions={{
         actions: onSelect && (
           <Tooltip content={!vulnerable ? 'Nothing vulnerable to patch' : !canPatch ? 'Starting a patch needs the cve-operator role' : 'Select to patch this application'}>
@@ -519,7 +520,7 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
     advanceCampaign(c.name).then(onChange).catch((e: Error) => setErr(e.message)).finally(() => setBusy(false));
   };
   return (
-    <Card isCompact style={{ marginBottom: 'var(--pf-t--global--spacer--md)' }}>
+    <Card isCompact style={{ ...BOXED, marginBottom: 'var(--pf-t--global--spacer--md)' }}>
       <CardHeader actions={{
         actions: c.status.paused && canPatch && (
           <Button variant="primary" size="sm" onClick={next} isLoading={busy} isDisabled={busy}>Next step</Button>

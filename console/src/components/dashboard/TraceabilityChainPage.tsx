@@ -34,7 +34,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 
 import { fetchApps, fetchChain, usePolled } from './api';
 import { ARGO_ICON } from './argoIcon';
-import { Ext, GateChips, RunLine, TraceLink, When, attestationUrl, digest, envTitle } from './EnvironmentView';
+import { BOXED, Ext, GateChips, RunLine, TraceLink, When, attestationUrl, digest, envTitle } from './EnvironmentView';
 import { BASE, CHAIN, CVE } from './plugin';
 import { AppPicker, SearchSelect, defaultApp } from './SearchSelect';
 import type {
@@ -177,7 +177,7 @@ const Lane: FC<{ title: string; subtitle: string; tail?: ReactNode; oneLine?: bo
 
 /** One environment: a card like the other steps, holding its promotion and, once started, its deployment. */
 const EnvGroup: FC<{ env: string; namespace?: string; children: ReactNode[] }> = ({ env, namespace, children }) => (
-  <Card isCompact style={{ height: '100%' }}>
+  <Card isCompact style={{ ...BOXED, height: '100%' }}>
     <CardHeader>
       <CardTitle>
         {envTitle(env)}
@@ -244,7 +244,7 @@ const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep; app?
 
 /** A commit that reached main without issue or merge request: one warning instead of four empty boxes. */
 const DirectCommitBox: FC<{ c: Chain }> = ({ c }) => (
-  <Card isCompact style={{ width: 400, height: '100%' }}>
+  <Card isCompact style={{ ...BOXED, width: 400, height: '100%' }}>
     <CardHeader>
       <CardTitle>
         <ExclamationTriangleIcon color="var(--pf-t--global--icon--color--status--warning--default)" /> No issue, no merge request
@@ -391,7 +391,7 @@ const ReleaseCard: FC<{ c: Chain }> = ({ c }) => {
   const step = c.steps.find((s) => s.key === 'release');
   const r = c.release;
   return (
-    <Card isCompact style={{ marginBottom: 'var(--pf-t--global--spacer--lg)' }}>
+    <Card isCompact style={{ ...BOXED, marginBottom: 'var(--pf-t--global--spacer--lg)' }}>
       <CardHeader>
         <CardTitle>
           Release<Help text={HELP.release} />{' '}

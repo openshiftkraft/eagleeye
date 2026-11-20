@@ -14,7 +14,6 @@ import {
   ExpandableSection,
   Flex,
   FlexItem,
-  Gallery,
   Label,
   LabelGroup,
   List,
@@ -41,7 +40,7 @@ import { ExpandableRowContent, Table, Tbody, Td, Th, Thead, Tr } from '@patternf
 import { Timestamp } from '@openshift-console/dynamic-plugin-sdk';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import type { FC, ReactNode } from 'react';
+import type { FC, ReactNode, CSSProperties } from 'react';
 
 import type {
   AgentCall,
@@ -59,6 +58,20 @@ import type {
   PipelineRunSummary,
   TracesConfig,
 } from './types';
+
+
+/** A box drawn by the plugin itself, whatever the console's card style (OpenShift 4.22 draws cards flat). */
+export const BOXED: CSSProperties = {
+  border: '1px solid var(--pf-t--global--border--color--default)',
+  borderRadius: 'var(--pf-t--global--border--radius--small)',
+  background: 'var(--pf-t--global--background--color--secondary--default)',
+};
+
+/** Cards side by side, wrapping at a minimum width (a CSS grid: no console layout dependency). */
+export const gridOf = (min: string): CSSProperties => ({
+  display: 'grid', gap: 'var(--pf-t--global--spacer--md)',
+  gridTemplateColumns: `repeat(auto-fill, minmax(min(${min}, 100%), 1fr))`,
+});
 
 export const Ext: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
   href ? (
@@ -269,7 +282,7 @@ export const EnvironmentCard: FC<{ env: Environment; ahead?: number; aheadOf?: s
   return (
     <Flex direction={{ default: 'column' }} spaceItems={{ default: 'spaceItemsSm' }} style={{ height: '100%' }}>
       <FlexItem grow={{ default: 'grow' }}>
-        <Card isFullHeight>
+        <Card isFullHeight style={BOXED}>
           <CardHeader>
             <CardTitle>
               <Flex alignItems={{ default: 'alignItemsCenter' }} justifyContent={{ default: 'justifyContentSpaceBetween' }}>
@@ -304,11 +317,11 @@ export const EnvironmentCard: FC<{ env: Environment; ahead?: number; aheadOf?: s
                     )}
                   </Content>
                 </Content>
-                <Gallery hasGutter minWidths={{ default: '150px' }}>
+                <div style={gridOf('150px')}>
                   {cur.components.map((c) => (
                     <ComponentBox key={c.name} c={c} namespace={env.namespace} />
                   ))}
-                </Gallery>
+                </div>
               </>
             ) : (
               <Content component="p">No revision recorded yet.</Content>
@@ -342,7 +355,7 @@ const imageTagUrl = (ns: string, stream: string, tag: string) => `/k8s/ns/${ns}/
 
 /** A titled box inside a deployment's details, so each kind of information is easy to find. */
 const Section: FC<{ title: string; children: ReactNode }> = ({ title, children }) => (
-  <Card isCompact isFullHeight>
+  <Card isCompact isFullHeight style={BOXED}>
     <CardHeader>
       <CardTitle>
         <Title headingLevel="h4">{title}</Title>
@@ -452,7 +465,7 @@ const DeploymentDetails: FC<{ d: Deployment; env: Environment }> = ({ d, env }) 
         {d.by && ` by ${d.by}`}
       </Muted>
     </Content>
-    <Gallery hasGutter minWidths={{ default: '360px' }}>
+    <div style={gridOf('360px')}>
       <Section title={`Commits (${d.commits.length})`}>
         <List isPlain>
           {d.commits.map((c) => (
@@ -546,7 +559,7 @@ const DeploymentDetails: FC<{ d: Deployment; env: Environment }> = ({ d, env }) 
           </Muted>
         </Section>
       )}
-    </Gallery>
+    </div>
   </div>
 );
 
