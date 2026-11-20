@@ -26,12 +26,13 @@ items:
   node: apps_loop
   key: gitlab_path
   match: [gitlab_path, child_incident]
+  label: app
 phases: >-
-  prepare: prepare, snow_parent_awaiting;
+  prepare: prepare;
   change: impact, impact_already, impact_mr_opened, snow_iter_already, snow_iter_impact_fail;
   checks: verifier, verifier_ok, snow_iter_fail;
   approval: approval_auto;
-  merge: merge_auto, snow_iter_auto_merged, snow_iter_mr_ready, merge;
+  merge: merge_auto, snow_iter_auto_merged, snow_iter_mr_ready, snow_parent_awaiting, merge;
   build: lc_merged, poll_build, build_ok, lc_build_ok, lc_build_fail;
   deploy: deploy, deploy_ok, lc_deployed, lc_deploy_fail, snow_finalize
 roles: "prepare: ticket; impact: change; verifier: check; merge_auto: merge; poll_build: build; lc_deployed: deployment"

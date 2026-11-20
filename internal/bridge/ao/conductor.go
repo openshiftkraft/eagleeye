@@ -164,13 +164,22 @@ func over(status string) bool {
 
 // ---------------------------------------------------------------- Flow
 
-// ProjectFlow turns the configured workflows into one Flow (stages in order).
-func ProjectFlow(cfg *FlowConfig, o *Observation) *v1alpha1.Flow {
+// ProjectFlow turns the configured workflows into one Flow (stages in order). base is AO's URL: each
+// stage links to its workflow there.
+func ProjectFlow(cfg *FlowConfig, o *Observation, base string) *v1alpha1.Flow {
 	f := &v1alpha1.Flow{
 		TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Flow"},
 		ObjectMeta: metav1.ObjectMeta{Name: cfg.Name, Namespace: cfg.Namespace,
-			Labels: map[string]string{v1alpha1.LabelSource: ConductorName}},
+			Labels: map[string]string{v1alpha1.LabelSource: ConductorName}, Annotations: map[string]string{}},
 		Spec: v1alpha1.FlowSpec{Title: cfg.Title, Source: "ao"},
+	}
+	if cfg.Mapping != "" {
+		f.Annotations[AnnMapping] = cfg.Mapping
+	}
+	for i, sc := range cfg.Stages {
+		if w := o.Workflows[sc.Workflow]; w != nil && base != "" {
+			f.Annotations[AnnStageURL+fmt.Sprint(i+1)] = strings.TrimRight(base, "/") + "/workflows/" + w.ID
+		}
 	}
 	phaseKeys, phaseOf := invertList(cfg.Phases)
 	f.Spec.Phases = phaseKeys
@@ -192,7 +201,20 @@ func ProjectFlow(cfg *FlowConfig, o *Observation) *v1alpha1.Flow {
 		for _, t := range w.Def.Triggers {
 			triggers[t.ID] = true
 		}
+		// the loop is not a step: it is how the steps inside it repeat (once per item). Its edges become
+		// edges from what comes before it: "for each <item>" into its body, "after all" out of it.
+		var loopPreds []string
+		if cfg.Items != nil {
+			for _, e := range w.Def.Edges {
+				if e.To == cfg.Items.Node && !triggers[e.From] {
+					loopPreds = append(loopPreds, e.From)
+				}
+			}
+		}
 		for _, n := range w.Def.Nodes {
+			if cfg.Items != nil && n.ID == cfg.Items.Node {
+				continue
+			}
 			d := v1alpha1.FlowStepDef{ID: n.ID, Name: n.Name, Stage: stage, Pipeline: sc.Workflow, Task: n.ID,
 				Uses: uses(n), Phase: phaseOf[n.ID]}
 			if r := roles[n.ID]; len(r) > 0 {
@@ -205,15 +227,33 @@ func ProjectFlow(cfg *FlowConfig, o *Observation) *v1alpha1.Flow {
 				d.Matrix = []string{cfg.Items.Key}
 			}
 			for _, e := range w.Def.Edges {
-				if e.To == n.ID && !triggers[e.From] {
-					d.After = append(d.After, v1alpha1.FlowEdge{Step: e.From, Label: portLabel(e.FromPort)})
+				if e.To != n.ID || triggers[e.From] {
+					continue
 				}
+				if cfg.Items != nil && e.From == cfg.Items.Node {
+					word := cfg.Items.Label
+					if word == "" {
+						word = itemWord(cfg.Items.Key)
+					}
+					if e.FromPort == "complete" {
+						continue // after all items: shown by its place at the end, not by an edge across the loop
+					}
+					label := "for each " + word
+					for _, p := range loopPreds {
+						d.After = append(d.After, v1alpha1.FlowEdge{Step: p, Label: label})
+					}
+					continue
+				}
+				d.After = append(d.After, v1alpha1.FlowEdge{Step: e.From, Label: portLabel(e.FromPort)})
 			}
 			f.Spec.Steps = append(f.Spec.Steps, d)
 		}
 	}
 	return f
 }
+
+// itemWord names the loop's items for people: gitlab_path -> gitlab path.
+func itemWord(key string) string { return strings.ReplaceAll(key, "_", " ") }
 
 func uses(n Node) string {
 	if jt, _ := n.Parameters["job_template_name"].(string); jt != "" {

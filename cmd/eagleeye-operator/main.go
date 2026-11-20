@@ -234,6 +234,7 @@ func conductAO(ctx context.Context, c client.Client, secretsNS string, trust liv
 			slog.Error("ao flows", "config", cm.Name, "err", err)
 			continue
 		}
+		cfg.Mapping = cm.Namespace + "/" + cm.Name
 		var sec corev1.Secret
 		if err := c.Get(ctx, client.ObjectKey{Namespace: secretsNS, Name: cfg.Credentials}, &sec); err != nil {
 			slog.Error("ao flows", "config", cm.Name, "err", err)
@@ -251,7 +252,7 @@ func conductAO(ctx context.Context, c client.Client, secretsNS string, trust liv
 			slog.Error("ao flows", "config", cm.Name, "err", err)
 			continue
 		}
-		objs := append([]client.Object{aobridge.ProjectFlow(cfg, o)}, aobridge.Conduct(cfg, o, a.BaseURL)...)
+		objs := append([]client.Object{aobridge.ProjectFlow(cfg, o, a.BaseURL)}, aobridge.Conduct(cfg, o, a.BaseURL)...)
 		if err := apply(ctx, c, aobridge.ConductorName, objs); err != nil {
 			slog.Error("ao flows", "config", cm.Name, "err", err)
 			continue
@@ -549,6 +550,9 @@ func split(o client.Object) (main, status *unstructured.Unstructured, err error)
 
 	main = body()
 	main.SetLabels(o.GetLabels())
+	if a := o.GetAnnotations(); len(a) > 0 {
+		main.SetAnnotations(a) // what the source says about it (where a flow is defined)
+	}
 	// A source that fills only status sends no spec: an all-empty spec would blank another source's.
 	if spec, ok := m["spec"]; ok && !empty(spec) {
 		main.Object["spec"] = spec

@@ -47,7 +47,15 @@ type FlowConfig struct {
 	IDs map[string]string `json:"ids,omitempty"`
 	// Links maps an artifact key holding a URL to the kind of link it is.
 	Links map[string]string `json:"links,omitempty"`
+	// Mapping is where this configuration is stored (namespace/name of its ConfigMap); set by the reader.
+	Mapping string `json:"-"`
 }
+
+// Annotations on a Flow AO conducts: where its definition is (the mapping, each stage's workflow).
+const (
+	AnnMapping  = "eagleeye.io/mapping"
+	AnnStageURL = "eagleeye.io/stage-url."
+)
 
 // StageConfig is one AO workflow of the flow.
 type StageConfig struct {
@@ -64,6 +72,8 @@ type ItemsConfig struct {
 	Node  string   `json:"node"`
 	Key   string   `json:"key"`
 	Match []string `json:"match,omitempty"`
+	// Label names an item for people (app): "for each app".
+	Label string `json:"label,omitempty"`
 }
 
 // ParseFlowConfig reads a ConfigMap's flow.yaml.

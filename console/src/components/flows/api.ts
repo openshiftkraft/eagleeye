@@ -50,7 +50,16 @@ export type FlowSummary = {
   lastRun?: RunBrief;
 };
 
-export type FlowView = FlowSummary & { phases: string[]; graph: FlowStepDef[]; runs: RunBrief[] };
+/** Where a flow is defined: an object in the cluster (its YAML), a page in the conductor, a file in git. */
+export type Definition = {
+  title: string; kind: string; namespace?: string; name?: string;
+  consoleUrl?: string; toolUrl?: string; gitUrl?: string; yaml: boolean;
+};
+
+export type FlowView = FlowSummary & { phases: string[]; graph: FlowStepDef[]; runs: RunBrief[]; definitions?: Definition[] };
+
+export const fetchDefinition = (namespace: string, name: string, index: number): Promise<{ title: string; yaml: string }> =>
+  consoleFetchJSON(`${API}/flows/${seg(namespace)}/${seg(name)}/definitions/${index}`);
 
 export type FlowRecord = { role?: string; title?: string; url?: string; actor?: Actor; ids?: Record<string, string> };
 

@@ -79,7 +79,7 @@ links: {merge_request_url: mr}
 			"e2-merged": {{Name: "poll", Status: "completed", Output: map[string]any{"artifacts": map[string]any{"status": "Succeeded"}}}},
 		},
 	}
-	f := ProjectFlow(cfg, o)
+	f := ProjectFlow(cfg, o, "https://ao")
 	byStep := map[string]v1alpha1.FlowStepDef{}
 	for _, s := range f.Spec.Steps {
 		byStep[s.ID] = s

@@ -1,9 +1,12 @@
 import {
   Breadcrumb,
   BreadcrumbItem,
+  Button,
   Card,
   CardBody,
   CardTitle,
+  CodeBlock,
+  CodeBlockCode,
   DescriptionList,
   DescriptionListDescription,
   DescriptionListGroup,
@@ -16,7 +19,12 @@ import {
   GridItem,
   List,
   ListItem,
+  Modal,
+  ModalBody,
+  ModalHeader,
+  ModalVariant,
   PageSection,
+  Spinner,
   Title,
 } from '@patternfly/react-core';
 import { DocumentTitle } from '@openshift-console/dynamic-plugin-sdk';
@@ -27,7 +35,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { usePolled } from '../api';
 import { Details, Loading, Muted, StateLabel, rowsOf, when } from '../common';
 import type { State } from '../types';
-import { fetchFlow, fetchFlowRun, flowPath } from './api';
+import { fetchDefinition, fetchFlow, fetchFlowRun, flowPath } from './api';
+import type { Definition } from './api';
 import type { FlowRunView, FlowStepDef, FlowView, StepView } from './api';
 import { FlowGraph } from './FlowGraph';
 import type { GraphStep } from './FlowGraph';
@@ -53,7 +62,9 @@ const graphSteps = (flow: FlowView, run?: FlowRunView): GraphStep[] =>
     subtitle: subtitle(s),
     description: s.description,
     phase: s.phase,
-    dashed: !!(s.gate || s.delegates),
+    dashed: !!(s.gate || s.delegates || s.wait),
+    stage: s.stage,
+    wait: !!s.wait,
     tags: [s.when?.length ? 'if' : '', s.matrix?.length ? 'repeats' : '', s.finally ? 'at the end' : ''].filter(Boolean),
     state: run ? worst(run.steps.filter((r) => r.step === s.id).map((r) => r.state)) : undefined,
     after: (s.after ?? []).map((a) => ({ step: a.step, label: a.label, title: a.label === 'if' ? s.when?.join(' and ') : undefined })),
@@ -162,6 +173,50 @@ const RunPanel: FC<{ run: FlowRunView }> = ({ run }) => (
   </>
 );
 
+/** Where the flow is defined: each part, its YAML (read as you), and where it lives. */
+const DefinitionCard: FC<{ flow: FlowView }> = ({ flow }) => {
+  const [open, setOpen] = useState<{ title: string; yaml?: string; error?: string }>();
+  const show = (d: Definition, i: number) => {
+    setOpen({ title: d.title });
+    fetchDefinition(flow.namespace, flow.name, i)
+      .then((r) => setOpen({ title: r.title, yaml: r.yaml }))
+      .catch((e: Error) => setOpen({ title: d.title, error: e.message }));
+  };
+  const defs = flow.definitions || [];
+  if (!defs.length) return null;
+  return (
+    <Card isCompact style={{ marginTop: 'var(--pf-t--global--spacer--md)' }}>
+      <CardTitle>Definition</CardTitle>
+      <CardBody>
+        <DescriptionList isCompact isHorizontal>
+          {defs.map((d, i) => (
+            <DescriptionListGroup key={`${d.kind}/${d.name ?? d.title}`}>
+              <DescriptionListTerm>{d.title}</DescriptionListTerm>
+              <DescriptionListDescription>
+                <Flex spaceItems={{ default: 'spaceItemsMd' }}>
+                  <FlexItem><Muted>{d.kind}{d.name ? ` ${d.namespace}/${d.name}` : ''}</Muted></FlexItem>
+                  {d.yaml && <FlexItem><Button variant="link" isInline onClick={() => show(d, i)}>View YAML</Button></FlexItem>}
+                  {d.consoleUrl && <FlexItem><Link to={d.consoleUrl}>in the console</Link></FlexItem>}
+                  {d.toolUrl && <FlexItem>{ext(d.toolUrl, 'in Ansible Orchestrator')}</FlexItem>}
+                  {d.gitUrl && <FlexItem>{ext(d.gitUrl, 'in git')}</FlexItem>}
+                </Flex>
+              </DescriptionListDescription>
+            </DescriptionListGroup>
+          ))}
+        </DescriptionList>
+      </CardBody>
+      <Modal variant={ModalVariant.large} isOpen={!!open} onClose={() => setOpen(undefined)} aria-labelledby="ee-def-title">
+        <ModalHeader title={open?.title} labelId="ee-def-title" />
+        <ModalBody>
+          {open?.error ? <Muted>{open.error}</Muted> : open?.yaml === undefined ? <Spinner size="lg" aria-label="loading" /> : (
+            <CodeBlock><CodeBlockCode style={{ maxHeight: '60vh', overflow: 'auto' }}>{open.yaml}</CodeBlockCode></CodeBlock>
+          )}
+        </ModalBody>
+      </Modal>
+    </Card>
+  );
+};
+
 const StagesPanel: FC<{ flow: FlowView }> = ({ flow }) => (
   <DescriptionList isCompact>
     {flow.stages.map((s) => (
@@ -255,6 +310,7 @@ export const FlowPage: FC = () => {
                 </Card>
               </GridItem>
             </Grid>
+            <DefinitionCard flow={flow} />
           </>
         )}
       </PageSection>

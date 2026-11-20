@@ -29,6 +29,10 @@ export type GraphStep = {
   state?: State;
   /** The steps it follows. */
   after: { step: string; label?: string; title?: string }[];
+  /** The stage it belongs to (stages are laid out one after the other). */
+  stage?: number;
+  /** A wait between stages (a person merging, a deployment): it comes first in its stage. */
+  wait?: boolean;
 };
 
 type Edge = { from: string; to: string; label: string; title: string };
@@ -41,30 +45,68 @@ const layout = (steps: GraphStep[]) => {
   steps.forEach((s) =>
     s.after.forEach((a) => ids.has(a.step) && edges.push({ from: a.step, to: s.id, label: a.label ?? '', title: a.title ?? '' })),
   );
-  // longest path from the first steps (a DAG)
-  const col = new Map<string, number>(steps.map((s) => [s.id, 0]));
-  let changed = true;
-  for (let round = 0; changed && round <= steps.length; round++) {
-    changed = false;
-    for (const e of edges) {
-      const c = (col.get(e.from) ?? 0) + 1;
-      if (c > (col.get(e.to) ?? 0)) {
-        col.set(e.to, c);
-        changed = true;
-      }
-    }
+  // a later stage starts on an event, not after a step: its wait step (if any) leads to its first steps
+  const stageOf = (id: string) => steps.find((s) => s.id === id)?.stage ?? 1;
+  const stages = Array.from(new Set(steps.map((s) => s.stage ?? 1))).sort((a, b) => a - b);
+  for (const st of stages.slice(1)) {
+    const mine = steps.filter((s) => (s.stage ?? 1) === st);
+    const wait = mine.find((s) => s.wait);
+    if (!wait) continue;
+    mine.filter((s) => s !== wait && !edges.some((e) => e.to === s.id && stageOf(e.from) === st))
+      .forEach((s) => edges.push({ from: wait.id, to: s.id, label: '', title: '' }));
   }
-  const cols: string[][] = [];
-  steps.forEach((s) => (cols[col.get(s.id) ?? 0] ??= []).push(s.id));
-  const tallest = Math.max(1, ...cols.map((c) => c?.length ?? 0));
-  const inner = tallest * H + (tallest - 1) * GAP_Y;
-  const pos = new Map<string, { x: number; y: number }>();
-  cols.forEach((c, i) => {
-    const height = (c?.length ?? 0) * H + ((c?.length ?? 1) - 1) * GAP_Y;
-    c?.forEach((id, j) => pos.set(id, { x: LEFT + i * (W + GAP_X), y: PAD + LABEL + (inner - height) / 2 + j * (H + GAP_Y) }));
+  // phases in the flow's order (first appearance), each in its own block of columns
+  const phases = Array.from(new Set(steps.map((s) => s.phase).filter((p): p is string => !!p)));
+  // longest path from the first steps (a DAG), stages after stages, phases after phases
+  const col = new Map<string, number>(steps.map((s) => [s.id, 0]));
+  const atLeast = (id: string, c: number) => {
+    if (c > (col.get(id) ?? 0)) {
+      col.set(id, c);
+      return true;
+    }
+    return false;
+  };
+  const maxCol = (pick: (s: GraphStep) => boolean) => Math.max(-1, ...steps.filter(pick).map((s) => col.get(s.id) ?? 0));
+  let changed = true;
+  for (let round = 0; changed && round <= steps.length * 4; round++) {
+    changed = false;
+    for (const e of edges) changed = atLeast(e.to, (col.get(e.from) ?? 0) + 1) || changed;
+    stages.forEach((st, i) => {
+      if (i === 0) return;
+      const before = maxCol((s) => (s.stage ?? 1) < st);
+      steps.filter((s) => (s.stage ?? 1) === st).forEach((s) => { changed = atLeast(s.id, before + 1) || changed; });
+    });
+    phases.forEach((ph, i) => {
+      if (i === 0) return;
+      const before = maxCol((s) => !!s.phase && phases.indexOf(s.phase) < i);
+      steps.filter((s) => s.phase === ph).forEach((s) => { changed = atLeast(s.id, before + 1) || changed; });
+    });
+  }
+  // rows: a step stays on the row of the step it follows (chains run straight), else the next free one
+  const row = new Map<string, number>();
+  const taken = new Map<number, Set<number>>();
+  [...steps].sort((a, b) => (col.get(a.id) ?? 0) - (col.get(b.id) ?? 0)).forEach((s) => {
+    const c = col.get(s.id) ?? 0;
+    const preds = edges.filter((e) => e.to === s.id).map((e) => row.get(e.from)).filter((r): r is number => r !== undefined);
+    let r = preds.length ? Math.min(...preds) : 0;
+    const used = taken.get(c) ?? new Set<number>();
+    while (used.has(r)) r++;
+    used.add(r);
+    taken.set(c, used);
+    row.set(s.id, r);
   });
-  const firsts = steps.filter((s) => !edges.some((e) => e.to === s.id)).map((s) => s.id);
-  return { edges, pos, col, firsts, width: LEFT + cols.length * (W + GAP_X), height: PAD + LABEL + inner + PAD };
+  const rows = Math.max(1, ...Array.from(row.values()).map((r) => r + 1));
+  const columns = Math.max(1, ...Array.from(col.values()).map((c) => c + 1));
+  const pos = new Map<string, { x: number; y: number }>();
+  steps.forEach((s) => pos.set(s.id, { x: LEFT + (col.get(s.id) ?? 0) * (W + GAP_X), y: PAD + LABEL + (row.get(s.id) ?? 0) * (H + GAP_Y) }));
+  // a start mark only where a stage starts (its first column): a step placed later without an edge
+  // into it (after a loop) is not a start
+  const stageStart = (st: number) => Math.min(...steps.filter((s) => (s.stage ?? 1) === st).map((s) => col.get(s.id) ?? 0));
+  const firsts = steps
+    .filter((s) => !edges.some((e) => e.to === s.id) && (col.get(s.id) ?? 0) === stageStart(s.stage ?? 1))
+    .map((s) => s.id);
+  const inner = rows * H + (rows - 1) * GAP_Y;
+  return { edges, pos, col, firsts, width: LEFT + columns * (W + GAP_X), height: PAD + LABEL + inner + PAD };
 };
 
 type PhaseBox = { phase: string; x: number; y: number; w: number; h: number };
@@ -158,8 +200,8 @@ export const FlowGraph: FC<Props> = ({ steps, selected, onSelect, states }) => {
         const p = g.pos.get(id);
         return p ? (
           <g key={`start-${id}`}>
-            <circle cx={LEFT - 36} cy={p.y + H / 2} r={7} fill="var(--pf-t--global--icon--color--regular)" />
-            <line x1={LEFT - 29} y1={p.y + H / 2} x2={p.x} y2={p.y + H / 2} stroke={LINE} markerEnd="url(#ee-arrow)" />
+            <circle cx={p.x - 36} cy={p.y + H / 2} r={7} fill="var(--pf-t--global--icon--color--regular)" />
+            <line x1={p.x - 29} y1={p.y + H / 2} x2={p.x} y2={p.y + H / 2} stroke={LINE} markerEnd="url(#ee-arrow)" />
           </g>
         ) : null;
       })}
@@ -205,9 +247,9 @@ export const FlowGraph: FC<Props> = ({ steps, selected, onSelect, states }) => {
               stroke={isSel ? 'var(--pf-t--global--border--color--clicked)' : (state && STROKE[state]) || 'var(--pf-t--global--border--color--default)'}
               strokeWidth={isSel ? 2.5 : state && STROKE[state] ? 2 : 1.2}
               strokeDasharray={s.dashed ? '6 3' : undefined}
-              opacity={state === 'Skipped' ? 0.6 : 1}
             />
-            <text x={p.x + 12} y={p.y + 22} fontSize={14} fontWeight={600} fill="var(--pf-t--global--text--color--regular)">
+            <text x={p.x + 12} y={p.y + 22} fontSize={14} fontWeight={600} opacity={state === 'Skipped' ? 0.55 : 1}
+              fill="var(--pf-t--global--text--color--regular)">
               {short(s.name, 24)}
             </text>
             <text x={p.x + 12} y={p.y + 41} fontSize={11} fill={SUBTLE}>

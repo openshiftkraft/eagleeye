@@ -2,13 +2,18 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 )
@@ -47,6 +52,103 @@ type FlowView struct {
 	Phases []string               `json:"phases"`
 	Graph  []v1alpha1.FlowStepDef `json:"graph"`
 	Runs   []RunBrief             `json:"runs"`
+	// Definitions: where the flow is defined (the conductor's definitions, EagleEye's mapping).
+	Definitions []Definition `json:"definitions"`
+}
+
+// Definition is one place a flow is defined: an object in the cluster (its YAML viewable), a page in
+// the conductor, and the file in git it was applied from (annotation eagleeye.io/source-url).
+type Definition struct {
+	Title     string `json:"title"`
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name,omitempty"`
+	// ConsoleURL opens it in the console (its YAML), ToolURL in the conductor, GitURL in git.
+	ConsoleURL string `json:"consoleUrl,omitempty"`
+	ToolURL    string `json:"toolUrl,omitempty"`
+	GitURL     string `json:"gitUrl,omitempty"`
+	// YAML: its YAML can be read from the API (GET .../definitions/{index}).
+	YAML bool `json:"yaml"`
+}
+
+// AnnSourceURL on a definition object: the file in git it was applied from.
+const AnnSourceURL = "eagleeye.io/source-url"
+
+var pipelineGVK = schema.GroupVersionKind{Group: "tekton.dev", Version: "v1", Kind: "Pipeline"}
+
+// definitions lists where f is defined, read as the caller (what they cannot read has no git link).
+func definitions(ctx context.Context, c client.Reader, f *v1alpha1.Flow) []Definition {
+	out := []Definition{}
+	gitOf := func(gvk schema.GroupVersionKind, ns, name string) string {
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(gvk)
+		if c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, u) != nil {
+			return ""
+		}
+		return u.GetAnnotations()[AnnSourceURL]
+	}
+	switch f.Spec.Source {
+	case "tekton":
+		for _, st := range f.Spec.Stages {
+			out = append(out, Definition{Title: st.Title, Kind: "Pipeline", Namespace: f.Namespace, Name: st.Pipeline,
+				ConsoleURL: "/k8s/ns/" + f.Namespace + "/tekton.dev~v1~Pipeline/" + st.Pipeline + "/yaml",
+				GitURL:     gitOf(pipelineGVK, f.Namespace, st.Pipeline), YAML: true})
+		}
+	case "ao":
+		for _, st := range f.Spec.Stages {
+			out = append(out, Definition{Title: st.Title, Kind: "Ansible Orchestrator workflow",
+				ToolURL: f.Annotations[aoStageURL+fmt.Sprint(st.Stage)]})
+		}
+		if ns, name, ok := strings.Cut(f.Annotations[aoMapping], "/"); ok {
+			out = append(out, Definition{Title: "How EagleEye reads it", Kind: "ConfigMap", Namespace: ns, Name: name,
+				ConsoleURL: "/k8s/ns/" + ns + "/configmaps/" + name + "/yaml",
+				GitURL:     gitOf(schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"}, ns, name), YAML: true})
+		}
+	}
+	return out
+}
+
+// the annotations the AO conductor writes (internal/bridge/ao)
+const (
+	aoMapping  = "eagleeye.io/mapping"
+	aoStageURL = "eagleeye.io/stage-url."
+)
+
+// FlowDefinition returns the YAML of one of the flow's definitions, read as the caller: a Pipeline
+// without its server fields, a mapping ConfigMap's flow.yaml.
+func FlowDefinition(ctx context.Context, c client.Reader, ns, name, index string) (map[string]string, error) {
+	var f v1alpha1.Flow
+	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &f); err != nil {
+		return nil, err
+	}
+	defs := definitions(ctx, c, &f)
+	i := -1
+	fmt.Sscan(index, &i)
+	if i < 0 || i >= len(defs) || !defs[i].YAML {
+		return nil, badRequest("no YAML for definition %s", index)
+	}
+	d := defs[i]
+	switch d.Kind {
+	case "ConfigMap":
+		var cm corev1.ConfigMap
+		if err := c.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: d.Name}, &cm); err != nil {
+			return nil, err
+		}
+		return map[string]string{"title": d.Title, "yaml": cm.Data["flow.yaml"]}, nil
+	default:
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(pipelineGVK)
+		if err := c.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: d.Name}, u); err != nil {
+			return nil, err
+		}
+		unstructured.RemoveNestedField(u.Object, "metadata", "managedFields")
+		unstructured.RemoveNestedField(u.Object, "status")
+		b, err := yaml.Marshal(u.Object)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"title": d.Title, "yaml": string(b)}, nil
+	}
 }
 
 type ExecutionView struct {
@@ -198,7 +300,8 @@ func GetFlow(ctx context.Context, c client.Reader, ns, name string) (*FlowView, 
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &f); err != nil {
 		return nil, err
 	}
-	v := &FlowView{FlowSummary: summary(&f), Phases: f.Spec.Phases, Graph: f.Spec.Steps, Runs: []RunBrief{}}
+	v := &FlowView{FlowSummary: summary(&f), Phases: f.Spec.Phases, Graph: f.Spec.Steps, Runs: []RunBrief{},
+		Definitions: definitions(ctx, c, &f)}
 	if v.Phases == nil {
 		v.Phases = []string{}
 	}
@@ -275,5 +378,14 @@ func GetFlowRun(ctx context.Context, c client.Reader, ns, run string) (*FlowRunV
 func flowRoutes(mux *http.ServeMux, readerFor ReaderFor) {
 	mux.HandleFunc("GET /api/flows", list(readerFor, ListFlows))
 	mux.HandleFunc("GET /api/flows/{namespace}/{name}", one(readerFor, GetFlow))
+	mux.HandleFunc("GET /api/flows/{namespace}/{name}/definitions/{index}", func(w http.ResponseWriter, r *http.Request) {
+		c, err := readerFor(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		v, err := FlowDefinition(r.Context(), c, r.PathValue("namespace"), r.PathValue("name"), r.PathValue("index"))
+		reply(w, v, err)
+	})
 	mux.HandleFunc("GET /api/flowruns/{namespace}/{name}", one(readerFor, GetFlowRun))
 }
