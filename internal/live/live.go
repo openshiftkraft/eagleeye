@@ -101,7 +101,7 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 	}
 	for _, k := range []string{"url", "clientId", "namespaces", "projects", "namespace", "consoleUrl", "source", "issuerUrl", "label",
 		"tempoUrl", "gatewayNamespace", "gatewaySelector", "tracesNamespace", "tracesName", "tracesTenant",
-		"match", "advisories", "minSeverity", "guid"} {
+		"match", "advisories", "minSeverity", "guid", "policyFile"} {
 		if cfg[k] == "" {
 			if v, err := secrets(ctx, name, k); err == nil {
 				cfg[k] = v
@@ -178,7 +178,8 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		if err != nil {
 			return nil, err
 		}
-		return &gitlab.Adapter{Engine: name, BaseURL: cfg["url"], Token: token, HTTP: hc, Resolve: resolve}, nil
+		return &gitlab.Adapter{Engine: name, BaseURL: cfg["url"], Token: token, HTTP: hc, Resolve: resolve,
+			PolicyFile: cfg["policyFile"]}, nil
 	case "mcp":
 		if err := need("tempoUrl"); err != nil {
 			return nil, err

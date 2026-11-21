@@ -33,7 +33,7 @@ export const fetchApp = (namespace: string, name: string): Promise<AppView> =>
 export const fetchTickets = (): Promise<TicketRow[]> => consoleFetchJSON(`${API}/tickets`);
 
 /** Loads data, refreshes every `intervalMs`, and exposes a manual reload. */
-export const usePolled = <T,>(load: (() => Promise<T>) | null, intervalMs = 15000) => {
+export const usePolled = <T,>(load: (() => Promise<T>) | null, intervalMs = 3000) => {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);

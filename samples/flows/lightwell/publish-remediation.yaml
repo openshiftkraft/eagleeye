@@ -37,9 +37,14 @@ spec:
         ns=lightwell-nexus-$GUID
         host=$(oc get route nexus -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null || oc get route -n "$ns" -o jsonpath='{.items[0].spec.host}')
         pass=$(oc get secret nexus-admin-secret -n "$ns" -o jsonpath='{.data.password}' | base64 -d)
-        last=$(curl -sk -u "admin:$pass" "https://$host/repository/lightwell-remediated/$group_path/$artifact/maven-metadata.xml" \
-          | grep -oE "<version>${VERSION//./\\.}\.rhlw-[0-9]+</version>" | grep -oE '[0-9]+</' | tr -d '</' | sort -n | tail -1 || true)
-        suffix=$(printf 'rhlw-%05d' $(( 10#${last:-0} + 1 )))
+        # (probed: maven-metadata.xml lists only the last version published; a version published
+        # again is an UPDATE in Nexus, which does not start the flow)
+        n=1
+        while [ "$(curl -sk -o /dev/null -w '%{http_code}' -u "admin:$pass" \
+          "https://$host/repository/lightwell-remediated/$group_path/$artifact/$VERSION.$(printf 'rhlw-%05d' $n)/$artifact-$VERSION.$(printf 'rhlw-%05d' $n).pom")" = 200 ]; do
+          n=$((n + 1))
+        done
+        suffix=$(printf 'rhlw-%05d' $n)
         unset pass
         echo "publishing $group:$artifact:$VERSION.$suffix"
         curl -sSLk "$SCRIPT_URL" | bash -s -- "$group:$artifact:$VERSION" "$suffix" "$artifact"

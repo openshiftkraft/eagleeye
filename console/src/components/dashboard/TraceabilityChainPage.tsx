@@ -28,7 +28,7 @@ import {
   SyncAltIcon, UserIcon,
 } from '@patternfly/react-icons';
 import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import type { FC, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
@@ -38,7 +38,7 @@ import { BOXED, Ext, GateChips, RunLine, TraceLink, When, attestationUrl, digest
 import { BASE, CHAIN, CVE } from './plugin';
 import { AppPicker, SearchSelect, defaultApp } from './SearchSelect';
 import type {
-  Chain, ChainActor, ChainDeployment, ChainPromotion, ChainRelease, ChainStatus, ChainStep, ChainView, TracesConfig,
+  Chain, ChainActor, ChainDeployment, ChainPromotion, ChainRelease, ChainStep, ChainView, TracesConfig,
 } from './types';
 
 /** Route of this page: /<plugin>-chain?app=<app>&sha=<commit>. */
@@ -46,7 +46,6 @@ export const chainPath = (app: string, sha?: string) =>
   `${CHAIN}?app=${encodeURIComponent(app)}${sha ? `&sha=${encodeURIComponent(sha)}` : ''}`;
 
 /** Statuses where the release still moves: the page refreshes faster. */
-const LIVE: ChainStatus['label'][] = ['building', 'in-progress', 'waiting-for-person'];
 
 const Muted: FC<{ children: ReactNode }> = ({ children }) => <Content component="small">{children}</Content>;
 
@@ -484,11 +483,8 @@ export const TraceabilityChainPage: FC = () => {
   const app = q.get('app') || defaultApp(apps.data);
   const sha = q.get('sha') || undefined;
   const load = useCallback(() => fetchChain(app as string, sha), [app, sha]);
-  const [live, setLive] = useState(true);
-  const view = usePolled<ChainView>(app ? load : null, live ? 15000 : 60000);
+  const view = usePolled<ChainView>(app ? load : null, 3000);
   const v = view.data;
-  const label = v?.chain?.status.label;
-  useEffect(() => setLive(!label || LIVE.includes(label)), [label]);
 
   return (
     <>

@@ -244,7 +244,7 @@ export const FlowPage: FC = () => {
   // the run shown: the one asked for, else the latest
   const runName = search.get('run') ?? (search.has('def') ? '' : flow?.runs[0]?.name) ?? '';
   const loadRun = useCallback(() => fetchFlowRun(namespace, runName), [namespace, runName]);
-  const { data: run, error: runError } = usePolled(runName ? loadRun : null, 5000);
+  const { data: run, error: runError } = usePolled(runName ? loadRun : null, 3000);
   const shown = run && run.name === runName ? run : undefined;
 
   const steps = useMemo(() => (flow ? graphSteps(flow, shown) : []), [flow, shown]);

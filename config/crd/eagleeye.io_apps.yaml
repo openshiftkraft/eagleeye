@@ -224,6 +224,9 @@ spec:
                     - ao
                     - renovate
                     type: string
+                  url:
+                    description: URL opens the policy file where it is kept.
+                    type: string
                   valid:
                     type: boolean
                 required:

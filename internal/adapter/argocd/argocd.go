@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -212,16 +213,17 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 // links indexes, by short revision, the EagleEye change, build, run and promotion behind a rollout.
 type links struct {
 	change, build, run, promotion map[string]string
-	dry                           map[string]string // env/hydrated commit -> the release's revision
-	signed                        map[string]*bool  // digest -> signed, from the build that made it
-	sboms                         map[string]string // digest -> SBOM name
-	appSBOM                       map[string]string // app -> its newest SBOM
-	commit                        map[string]string // digest -> the commit its build was made from
+	dry                           map[string]string    // env/hydrated commit -> the release's revision
+	signed                        map[string]*bool     // digest -> signed, from the build that made it
+	sboms                         map[string]string    // digest -> SBOM name
+	appSBOMs                      map[string][]sbomAt  // app -> its SBOMs, oldest first
+	built                         map[string]time.Time // digest -> when the build that made it started
+	commit                        map[string]string    // digest -> the commit its build was made from
 }
 
 func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 	l := &links{change: map[string]string{}, build: map[string]string{}, run: map[string]string{},
-		promotion: map[string]string{}, dry: map[string]string{}, signed: map[string]*bool{}, sboms: map[string]string{}, appSBOM: map[string]string{}, commit: map[string]string{}}
+		promotion: map[string]string{}, dry: map[string]string{}, signed: map[string]*bool{}, sboms: map[string]string{}, appSBOMs: map[string][]sbomAt{}, built: map[string]time.Time{}, commit: map[string]string{}}
 	var changes v1alpha1.ChangeList
 	var builds v1alpha1.BuildList
 	var promos v1alpha1.PromotionList
@@ -253,6 +255,9 @@ func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 			if sha := b.Status.Identifiers["commitSha"]; sha != "" && img.Digest != "" {
 				l.commit[img.Digest] = sha
 			}
+			if b.Status.StartedAt != nil && img.Digest != "" {
+				l.built[img.Digest] = b.Status.StartedAt.Time
+			}
 		}
 	}
 	for _, p := range promos.Items {
@@ -261,18 +266,43 @@ func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 			l.dry[p.Spec.To+"/"+short(h)] = short(p.Spec.Release.Revision)
 		}
 	}
-	newest := map[string]string{}
 	for _, s := range sboms.Items {
 		l.sboms[s.Spec.Subject] = s.Name
-		at := ""
+		var at time.Time
 		if s.Status.FinishedAt != nil {
-			at = s.Status.FinishedAt.UTC().Format("2006-01-02T15:04:05")
+			at = s.Status.FinishedAt.Time
 		}
-		if at >= newest[s.Spec.App] {
-			newest[s.Spec.App], l.appSBOM[s.Spec.App] = at, s.Name
-		}
+		l.appSBOMs[s.Spec.App] = append(l.appSBOMs[s.Spec.App], sbomAt{s.Name, at})
+	}
+	for _, list := range l.appSBOMs {
+		slices.SortStableFunc(list, func(x, y sbomAt) int { return x.at.Compare(y.at) })
 	}
 	return l, nil
+}
+
+type sbomAt struct {
+	name string
+	at   time.Time
+}
+
+// appSBOM is the SBOM of an app's image when no SBOM names its digest (SBOMs named after the app):
+// the first one uploaded after the build that made the image started, none while that build hasn't
+// uploaded one (an older SBOM describes an older image); the app's newest when the build is unknown.
+func (l *links) appSBOM(app, digest string) string {
+	list := l.appSBOMs[app]
+	if len(list) == 0 {
+		return ""
+	}
+	start, ok := l.built[digest]
+	if !ok {
+		return list[len(list)-1].name
+	}
+	for _, s := range list {
+		if !s.at.Before(start) {
+			return s.name
+		}
+	}
+	return ""
 }
 
 func lastPath(u string) string { return u[strings.LastIndex(u, "/")+1:] }
@@ -303,7 +333,7 @@ func (a *Adapter) workloadImage(ctx context.Context, ns, name, app string, l *li
 				img.Ref = ref
 			}
 			if img.SBOM == "" {
-				img.SBOM = l.appSBOM[app]
+				img.SBOM = l.appSBOM(app, digest)
 			}
 			return img
 		}

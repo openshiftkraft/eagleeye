@@ -278,9 +278,13 @@ export type CveAdvisory = {
 export type CveApp = {
   name: string; displayName: string; project: string; delivery?: string;
   environments: { name: string; namespace: string }[]; dashboardApp?: string | null;
+  /** who remediates it when not EagleEye's flows (renovate), and its policy file */
+  owner?: string; policyUrl?: string;
 };
 export type CampaignTarget = {
   app: string; project?: string; phase: string; message?: string; branch?: string; tests?: string;
+  /** why the status is what it is (a skip, a lost fix), and where to see it */
+  note?: { text: string; url?: string };
   patch?: { component: string; package: string; from: string; to: string }[];
   issue?: { iid: number | string; url: string };
   mergeRequest?: { iid: number; url: string; title: string; state: string; checks: string | Record<string, { status: string; description?: string; url?: string }>; draft?: boolean;
@@ -311,7 +315,9 @@ export type Campaign = {
   status: { phase?: string; summary?: string; progress?: string; paused?: string | null; stepsTaken?: number;
     targets?: CampaignTarget[]; updated?: string;
     /** the page of the run behind the campaign (its flow run) */
-    link?: string };
+    link?: string;
+    /** its runs (namespace/name), the one it is read from first: present when it can be removed from the view */
+    runs?: string[] };
 };
 export type CveView = { advisories: CveAdvisory[]; apps: CveApp[]; campaigns: Campaign[]; canPatch: boolean; gitlabUrl: string };
 export type SbomView = {

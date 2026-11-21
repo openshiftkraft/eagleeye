@@ -413,6 +413,18 @@ func newRun(cfg *FlowConfig, ex Execution, acts []Activity, base string) *v1alph
 			}
 			r.Status.IDs[k] = v // what a step found wins over what the trigger said
 		}
+		// the items the run left out (renovate_skips: [{gitlab_path: ...}, ...])
+		if cfg.Items != nil {
+			for _, sk := range cfg.Items.Skipped {
+				list, _ := art[sk.Key].([]any)
+				for _, x := range list {
+					m, _ := x.(map[string]any)
+					if id := text(m[cfg.Items.Key]); id != "" {
+						r.Status.Skipped = append(r.Status.Skipped, v1alpha1.SkippedItem{Item: id, Reason: sk.Reason})
+					}
+				}
+			}
+		}
 	}
 	return r
 }

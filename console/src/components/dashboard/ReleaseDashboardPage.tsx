@@ -123,7 +123,7 @@ export const ReleaseDashboardPage: FC = () => {
   const apps = usePolled(fetchApps, 120000);
   const selected = app || defaultApp(apps.data);
   const loadApp = useCallback(() => fetchApp(selected as string), [selected]);
-  const view = usePolled(selected ? loadApp : null, 30000);
+  const view = usePolled(selected ? loadApp : null, 3000);
 
   return (
     <>

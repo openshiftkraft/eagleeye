@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -19,7 +20,6 @@ import (
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 	"github.com/openshiftkraft/eagleeye/internal/adapter"
-	"github.com/openshiftkraft/eagleeye/internal/adapter/kube"
 	"github.com/openshiftkraft/eagleeye/internal/correlate"
 	"github.com/openshiftkraft/eagleeye/internal/events"
 )
@@ -54,6 +54,20 @@ type Adapter struct {
 
 // osvCache keeps advisories' OSV records by uuid and modification time.
 var osvCache sync.Map
+
+// An SBOM never changes once uploaded: its packages are read once (pkgCache, by SBOM id). One TPA
+// fails on is skipped, and retried after retryAfter (failed: SBOM id -> time of the failure), so a
+// slow SBOM neither hides the others nor gets TPA asked again every cycle.
+var (
+	pkgCache   sync.Map
+	failed     sync.Map
+	retryAfter = 5 * time.Minute
+)
+
+type pkgList struct {
+	Items []pkg `json:"items"`
+	Total int32 `json:"total"`
+}
 
 var _ adapter.Source = (*Adapter)(nil)
 
@@ -161,20 +175,20 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		if err := a.get(ctx, tok, "/api/v3/sbom?"+q.Encode(), &list); err != nil {
 			return nil, err
 		}
+		var read []sbom
 		for _, s := range list.Items {
-			var pkgs struct {
-				Items []pkg `json:"items"`
-				Total int32 `json:"total"`
+			pkgs, err := a.packages(ctx, tok, s.ID)
+			if err != nil {
+				slog.Warn("tpa sbom skipped", "engine", a.Engine, "app", app.Name, "sbom", s.ID, "err", err)
+				continue
 			}
-			if err := a.get(ctx, tok, "/api/v3/sbom/"+url.PathEscape(s.ID)+"/packages?limit=1000", &pkgs); err != nil {
-				return nil, err
-			}
+			read = append(read, s)
 			out = append(out, a.object(app, s, pkgs.Items, pkgs.Total))
 		}
-		if a.Advisories && len(list.Items) > 0 {
-			advs, err := a.advisories(ctx, tok, app.Namespace, newest(list.Items), seen)
+		if a.Advisories && len(read) > 0 {
+			advs, err := a.advisories(ctx, tok, app.Namespace, newest(read), seen)
 			if err != nil {
-				return nil, err
+				slog.Warn("tpa advisories skipped", "engine", a.Engine, "app", app.Name, "err", err)
 			}
 			out = append(out, advs...)
 		}
@@ -196,6 +210,24 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		}
 	}
 	return out, nil
+}
+
+// packages are an SBOM's packages, read once; an SBOM that failed is not asked again before retryAfter.
+func (a *Adapter) packages(ctx context.Context, tok, id string) (pkgList, error) {
+	if p, ok := pkgCache.Load(id); ok {
+		return p.(pkgList), nil
+	}
+	if at, ok := failed.Load(id); ok && time.Since(at.(time.Time)) < retryAfter {
+		return pkgList{}, fmt.Errorf("failed %s ago, retried after %s", time.Since(at.(time.Time)).Round(time.Second), retryAfter)
+	}
+	var p pkgList
+	if err := a.get(ctx, tok, "/api/v3/sbom/"+url.PathEscape(id)+"/packages?limit=1000", &p); err != nil {
+		failed.Store(id, time.Now())
+		return pkgList{}, err
+	}
+	failed.Delete(id)
+	pkgCache.Store(id, p)
+	return p, nil
 }
 
 // byCVE is the advisory TPA has for a CVE (its OSV record: GHSA, Lightwell...), affecting an app
@@ -317,7 +349,9 @@ func (a *Adapter) advisories(ctx context.Context, tok, ns string, s sbom, seen m
 
 func (a *Adapter) object(app correlate.AppRef, s sbom, pkgs []pkg, total int32) *v1alpha1.SBOM {
 	subject := s.Labels["digest"]
-	name := app.Name + "-" + kube.Short(strings.TrimPrefix(s.ID, "urn:uuid:"))
+	// the whole id: TPA's ids are time-ordered (UUIDv7), their first characters shared by SBOMs
+	// uploaded minutes apart
+	name := app.Name + "-" + strings.TrimPrefix(s.ID, "urn:uuid:")
 	if subject != "" {
 		name = app.Name + "-" + strings.TrimPrefix(subject, "sha256:")[:min(12, len(strings.TrimPrefix(subject, "sha256:")))]
 	} else {

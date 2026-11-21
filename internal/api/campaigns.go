@@ -10,6 +10,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
@@ -469,29 +470,41 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 		return w.Create(ctx, pr)
 	}
 	if paramFrom(st, "app.project") == "" {
-		// once for all the apps: one run per version of the package they run (a fix is built per version)
-		byVersion := map[string][]string{}
-		var versions []string
-		for _, key := range req.Targets {
-			for _, row := range impactOf(cve, req.Advisories, key) {
-				r, _ := row.(dImpactRow)
-				if r.Version == "" || r.State == "patched" {
-					continue
-				}
-				if byVersion[r.Version] == nil {
-					versions = append(versions, r.Version)
-				}
-				if !slices.Contains(byVersion[r.Version], key) {
-					byVersion[r.Version] = append(byVersion[r.Version], key)
+		// once for all the apps: one run per package and version they run (a fix is built per version
+		// of one package), remediating the selected advisories on that package
+		type fix struct {
+			adv        *v1alpha1.Advisory
+			version    string
+			cves, apps []string
+		}
+		var fixes []*fix
+		for _, adv := range advs {
+			for _, key := range req.Targets {
+				for _, row := range impactOf(cve, []string{adv.Name}, key) {
+					r, _ := row.(dImpactRow)
+					if r.Version == "" || r.State != "vulnerable" {
+						continue
+					}
+					i := slices.IndexFunc(fixes, func(f *fix) bool { return f.adv.Status.Package == adv.Status.Package && f.version == r.Version })
+					if i < 0 {
+						fixes, i = append(fixes, &fix{adv: adv, version: r.Version}), len(fixes)
+					}
+					f := fixes[i]
+					if !slices.Contains(f.cves, adv.Status.CVE) {
+						f.cves = append(f.cves, adv.Status.CVE)
+					}
+					if !slices.Contains(f.apps, key) {
+						f.apps = append(f.apps, key)
+					}
 				}
 			}
 		}
-		if len(versions) == 0 {
+		if len(fixes) == 0 {
 			return nil, badRequest("the selected apps run no vulnerable version of %s", advs[0].Status.Package)
 		}
-		for _, v := range versions {
-			values := map[string]string{"advisory": strings.Join(ids, ","), "advisory.package": advs[0].Status.Package,
-				"advisory.fixed": advs[0].Status.FixedVersion, "impact.version": v, "impact.apps": strings.Join(byVersion[v], ","),
+		for _, f := range fixes {
+			values := map[string]string{"advisory": strings.Join(f.cves, ","), "advisory.package": f.adv.Status.Package,
+				"advisory.fixed": f.adv.Status.FixedVersion, "impact.version": f.version, "impact.apps": strings.Join(f.apps, ","),
 				"campaign": campaign}
 			if err := start(values); err != nil {
 				return nil, err
@@ -571,4 +584,30 @@ func labelValue(s string) string {
 		}
 	}
 	return strings.Trim(string(out), "-_.")[:min(63, len(strings.Trim(string(out), "-_.")))]
+}
+
+// HiddenAnnotation on a Run removes the campaigns it belongs to from the CVE view.
+const HiddenAnnotation = "eagleeye.io/hidden"
+
+// HideCampaign removes a campaign from the view, as the caller: the run it is read from (the
+// conductor's, or the start's while the conductor has not picked it up) is annotated hidden.
+// Nothing is deleted: runs are what the tools report (AO, Tekton), they would come back.
+func HideCampaign(ctx context.Context, rd client.Reader, w client.Client, ns, run string) error {
+	v, err := DashboardCVE(ctx, rd)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(v.Campaigns, func(c dCampaign) bool {
+		runs, _ := c.Status["runs"].([]string)
+		return len(runs) > 0 && runs[0] == ns+"/"+run
+	}) {
+		return badRequest("no campaign read from run %s/%s", ns, run)
+	}
+	r := &unstructured.Unstructured{}
+	r.SetAPIVersion(v1alpha1.GroupVersion.String())
+	r.SetKind("Run")
+	r.SetNamespace(ns)
+	r.SetName(run)
+	return w.Patch(ctx, r, client.RawPatch(types.MergePatchType,
+		[]byte(`{"metadata":{"annotations":{"`+HiddenAnnotation+`":"true"}}}`)))
 }

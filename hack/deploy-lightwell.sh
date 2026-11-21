@@ -46,7 +46,7 @@ else
   token=${GITLAB_TOKEN:-$(oc get secret root-user-personal-token -n gitlab -o jsonpath='{.data.token}' 2>/dev/null | base64 -d || true)}
   [ -n "$token" ] || { echo "no GitLab token: set GITLAB_TOKEN" >&2; exit 1; }
   oc create secret generic eagleeye-engine-gitlab -n eagleeye-system --from-literal=type=gitlab \
-    --from-literal=url="$url" --from-literal=token="$token" >/dev/null
+    --from-literal=url="$url" --from-literal=token="$token" --from-literal=policyFile=.lightwell/policy.json >/dev/null
   unset token
   echo "engine configured ($url)"
 fi

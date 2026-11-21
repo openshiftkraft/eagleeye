@@ -1337,6 +1337,9 @@ type dCveApp struct {
 	Delivery     string    `json:"delivery"`
 	Environments []dEnvRef `json:"environments"`
 	DashboardApp string    `json:"dashboardApp"`
+	// Owner is who remediates the app when not EagleEye's flows (renovate), from its policy.
+	Owner     string `json:"owner,omitempty"`
+	PolicyURL string `json:"policyUrl,omitempty"`
 }
 
 type dTargetEnv struct {
@@ -1402,6 +1405,13 @@ type dTarget struct {
 	Start map[string]any `json:"start,omitempty"`
 	// Runs are the conductor's executions behind this target (AO workflows), in order.
 	Runs []map[string]string `json:"runs,omitempty"`
+	// Note says why the status is what it is (a skip, a lost fix), with where to see it.
+	Note *dNote `json:"note,omitempty"`
+}
+
+type dNote struct {
+	Text string `json:"text"`
+	URL  string `json:"url,omitempty"`
 }
 
 type dCampaign struct {
@@ -1433,6 +1443,9 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 		key := appKey(a.Namespace, a.Name)
 		ca := dCveApp{Name: key, DisplayName: names[key], Project: a.Spec.GitlabPath, Delivery: "argocd",
 			Environments: []dEnvRef{}, DashboardApp: key}
+		if p := a.Status.Policy; p != nil && p.Valid && p.RemediationOwner != "" && p.RemediationOwner != "ao" {
+			ca.Owner, ca.PolicyURL = p.RemediationOwner, p.URL
+		}
 		for _, d := range ix.deploymentsOf(a.Namespace, a.Name) {
 			ca.Environments = append(ca.Environments, dEnvRef{Name: d.Spec.Environment, Namespace: envNamespace(d)})
 		}
@@ -1572,6 +1585,16 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 	if f, _ := ix.startFlow(""); f != nil {
 		v.CanPatch = true // a campaign flow is defined: the view offers to start one
 	}
+	// campaigns a person removed from the view (the run each is read from annotated hidden)
+	v.Campaigns = slices.DeleteFunc(v.Campaigns, func(c dCampaign) bool {
+		runs, _ := c.Status["runs"].([]string)
+		if len(runs) == 0 {
+			return false
+		}
+		ns, name, _ := strings.Cut(runs[0], "/")
+		r, ok := get[*v1alpha1.Run](ix, ns, "Run/"+name)
+		return ok && r.Annotations[HiddenAnnotation] == "true"
+	})
 	slices.SortFunc(v.Campaigns, func(a, b dCampaign) int { return -strings.Compare(a.Created, b.Created) })
 	return v, nil
 }
@@ -1791,6 +1814,23 @@ func dashboardRoutes(mux *http.ServeMux, readerFor ReaderFor, writerFor WriterFo
 		}
 		v, err := StartCampaign(r.Context(), rd, wc, req)
 		reply(w, v, err)
+	})
+	mux.HandleFunc("DELETE /api/dashboard/cve/campaigns/{ns}/{run}", func(w http.ResponseWriter, r *http.Request) {
+		rd, err := readerFor(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if writerFor == nil {
+			notYet(w, r)
+			return
+		}
+		wc, err := writerFor(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, map[string]string{"run": r.PathValue("run")}, HideCampaign(r.Context(), rd, wc, r.PathValue("ns"), r.PathValue("run")))
 	})
 	mux.HandleFunc("POST /api/dashboard/cve/campaigns/{name}/advance", notYet)
 }

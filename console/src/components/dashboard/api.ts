@@ -23,11 +23,14 @@ export const fetchCve = (): Promise<CveView> => consoleFetchJSON(`${API}/cve`);
 export const startCampaign = (body: { advisories: string[]; targets: string[]; stepMode: boolean }):
   Promise<{ name: string; requestedBy: string }> => consoleFetchJSON.post(`${API}/cve/campaigns`, body);
 
+/** run: namespace/name of the run the campaign is read from (status.runs[0]) */
+export const deleteCampaign = (run: string): Promise<{ run: string }> =>
+  consoleFetchJSON.delete(`${API}/cve/campaigns/${run.split('/').map(encodeURIComponent).join('/')}`);
 export const advanceCampaign = (name: string): Promise<{ advance: number }> =>
   consoleFetchJSON.post(`${API}/cve/campaigns/${encodeURIComponent(name)}/advance`, {});
 
 /** Loads data, refreshes every `intervalMs`, and exposes a manual reload. */
-export const usePolled = <T,>(load: (() => Promise<T>) | null, intervalMs = 30000) => {
+export const usePolled = <T,>(load: (() => Promise<T>) | null, intervalMs = 3000) => {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);

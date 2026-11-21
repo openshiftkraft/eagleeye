@@ -150,6 +150,22 @@ spec:
                 x-kubernetes-list-map-keys:
                 - url
                 x-kubernetes-list-type: map
+              lost:
+                description: |-
+                  Lost: the target branch no longer holds the merge commit (its history was rewritten), and
+                  the push that did it.
+                properties:
+                  at:
+                    format: date-time
+                    type: string
+                  by:
+                    type: string
+                  commit:
+                    description: Commit is the branch head that push left.
+                    type: string
+                  url:
+                    type: string
+                type: object
               merge:
                 properties:
                   actor:

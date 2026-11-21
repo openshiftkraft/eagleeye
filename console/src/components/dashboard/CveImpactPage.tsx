@@ -27,7 +27,7 @@ import {
 } from '@patternfly/react-core';
 import {
   AnsibleTowerIcon, CheckCircleIcon, ExclamationCircleIcon, ExclamationTriangleIcon, EyeIcon, HandPaperIcon, InProgressIcon, LongArrowAltRightIcon,
-  OutlinedCircleIcon, OutlinedQuestionCircleIcon, ShieldAltIcon, SyncAltIcon,
+  OutlinedCircleIcon, OutlinedQuestionCircleIcon, ShieldAltIcon, SyncAltIcon, TrashIcon,
 } from '@patternfly/react-icons';
 import { ExpandableRowContent, Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
@@ -35,7 +35,7 @@ import { Fragment, useMemo, useState } from 'react';
 import type { FC, ReactNode } from 'react';
 import { Link } from 'react-router';
 
-import { advanceCampaign, fetchCve, startCampaign, usePolled } from './api';
+import { advanceCampaign, deleteCampaign, fetchCve, startCampaign, usePolled } from './api';
 import { BOXED, Ext, When, envTitle } from './EnvironmentView';
 import { chainPath } from './TraceabilityChainPage';
 import { BASE, SBOM } from './plugin';
@@ -69,7 +69,6 @@ const PHASE_TEXT: Record<string, string> = {
   Paused: 'paused', Remediating: 'bot is patching', AwaitingReview: 'waiting for review', NeedsAgent: 'handed to the agent',
   Delivering: 'being delivered', Completed: 'patched everywhere', Failed: 'failed',
 };
-const ACTIVE = ['Paused', 'Remediating', 'AwaitingReview', 'NeedsAgent', 'Delivering'];
 
 /** One environment cell: the version running there, red if vulnerable, green if fixed. */
 const VersionCell: FC<{ rows: CveImpactRow[] }> = ({ rows }) => {
@@ -110,12 +109,14 @@ const AppImpact: FC<{
     <Card isCompact isSelected={selected} style={{ ...BOXED, marginBottom: 'var(--pf-t--global--spacer--md)',
       ...(selected ? { borderColor: 'var(--pf-t--global--border--color--clicked)' } : {}) }}>
       <CardHeader actions={{
-        actions: onSelect && (
+        actions: onSelect && (app.owner ? (
+          <To href={app.policyUrl}><Label isCompact color="grey" isClickable={!!app.policyUrl}>updated by {ownerName(app.owner)}</Label></To>
+        ) : (
           <Tooltip content={!vulnerable ? 'Nothing vulnerable to patch' : !canPatch ? 'Starting a patch needs the cve-operator role' : 'Select to patch this application'}>
             <Checkbox id={`sel-${app.name}`} label="Patch" isChecked={selected} isDisabled={!vulnerable || !canPatch}
               onChange={(_e, v) => onSelect(v)} />
           </Tooltip>
-        ),
+        )),
       }}>
         <CardTitle>
           {app.dashboardApp ? <Link to={`${BASE}/${app.dashboardApp}`}>{app.displayName}</Link> : app.displayName}{' '}
@@ -168,6 +169,8 @@ const TARGET_PHASE: Record<string, ['blue' | 'green' | 'orange' | 'red' | 'grey'
   review: ['orange', 'Waiting for merge'], delivering: ['blue', 'In progress'], remediating: ['blue', 'In progress'],
   paused: ['grey', 'Paused'], 'needs-agent': ['purple', 'With the agent'], 'needs-person': ['orange', 'Needs a person'],
   patched: ['green', 'Done'], failed: ['red', 'Failed'],
+  // done, and what runs now: not known yet, vulnerable again; an app the run left out
+  deployed: ['blue', 'Deployed'], regressed: ['red', 'Vulnerable again'], skipped: ['grey', 'Skipped'],
 };
 
 type Variant = 'default' | 'success' | 'info' | 'pending' | 'warning' | 'danger';
@@ -180,6 +183,8 @@ type Step = {
 };
 
 /** An internal console path opens in place, anything else (GitLab) in a new tab. */
+const ownerName = (o: string) => (o === 'renovate' ? 'Renovate' : o);
+
 const To: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
   !href ? <>{children}</> : href.startsWith('/') ? <Link to={href}>{children}</Link>
     : <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
@@ -413,12 +418,12 @@ const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targe
         const app = apps.find((a) => a.name === t.app);
         const mr = t.mergeRequest;
         const [color, text] = TARGET_PHASE[t.phase] || ['blue', t.phase];
-        const isOpen = open.includes(t.app);
+        const isOpen = open.includes(t.app) && t.phase !== 'skipped';
         return (
           <Tbody key={t.app} isExpanded={isOpen}>
             <Tr>
-              <Td expand={{ rowIndex: i, isExpanded: isOpen,
-                onToggle: () => setOpen(isOpen ? open.filter((x) => x !== t.app) : [...open, t.app]) }} />
+              {t.phase === 'skipped' ? <Td /> : <Td expand={{ rowIndex: i, isExpanded: isOpen,
+                onToggle: () => setOpen(isOpen ? open.filter((x) => x !== t.app) : [...open, t.app]) }} />}
               <Td dataLabel="Application">{app?.displayName || t.app}</Td>
               <Td dataLabel="Library">
                 {(t.patch || []).map((p) => (
@@ -431,6 +436,7 @@ const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targe
                   const label = <To href={cur?.descHref || cur?.href}><Label isCompact color={color} isClickable={!!cur}>{text}</Label></To>;
                   return t.message ? <Tooltip content={t.message}>{label}</Tooltip> : label;
                 })()}
+                {t.note && <div><Muted><To href={t.note.url}>{t.note.text}</To></Muted></div>}
               </Td>
               {envs.map((name) => {
                 const e = (t.environments || []).find((x) => x.name === name);
@@ -515,15 +521,30 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
   const [err, setErr] = useState<string>();
   const phase = c.status.phase || 'Pending';
   const runLink = c.status.link || `/eagleeye/runs/${c.name}`;
+  const [confirm, setConfirm] = useState(false);
   const next = () => {
     setBusy(true);
     advanceCampaign(c.name).then(onChange).catch((e: Error) => setErr(e.message)).finally(() => setBusy(false));
   };
+  const remove = () => {
+    setBusy(true);
+    deleteCampaign(c.status.runs![0]).then(() => { setConfirm(false); onChange(); })
+      .catch((e: Error) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  const title = c.spec.advisories.map((a) => a.toUpperCase()).join(', ');
+  const key = (c.status.runs?.[0] || c.name).replace('/', '-');
   return (
     <Card isCompact style={{ ...BOXED, marginBottom: 'var(--pf-t--global--spacer--md)' }}>
       <CardHeader actions={{
-        actions: c.status.paused && canPatch && (
-          <Button variant="primary" size="sm" onClick={next} isLoading={busy} isDisabled={busy}>Next step</Button>
+        actions: (
+          <>
+            {c.status.paused && canPatch && (
+              <Button variant="primary" size="sm" onClick={next} isLoading={busy} isDisabled={busy}>Next step</Button>
+            )}
+            {!!c.status.runs?.length && (
+              <Button variant="plain" size="sm" aria-label="Delete campaign" icon={<TrashIcon />} onClick={() => setConfirm(true)} />
+            )}
+          </>
         ),
       }}>
         <CardTitle>
@@ -544,13 +565,21 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
         <TargetsTable apps={apps}
           targets={c.status.targets || c.spec.targets.map((t) => ({ app: t.app, phase: 'pending' } as CampaignTarget))} />
       </CardBody>
+      <Modal variant="small" isOpen={confirm} onClose={() => setConfirm(false)} aria-labelledby={`delete-${key}`}>
+        <ModalHeader title={`Delete campaign ${title}?`} labelId={`delete-${key}`} titleIconVariant="warning" />
+        <ModalBody>{c.name} · <When at={c.created} /></ModalBody>
+        <ModalFooter>
+          <Button variant="danger" onClick={remove} isLoading={busy} isDisabled={busy}>Delete</Button>
+          <Button variant="link" onClick={() => setConfirm(false)}>Cancel</Button>
+        </ModalFooter>
+      </Modal>
     </Card>
   );
 };
 
 const PatchModal: FC<{
   open: boolean; onClose: () => void; advisories: CveAdvisory[]; apps: CveApp[]; rows: CveImpactRow[];
-  onStarted: (name: string) => void;
+  onStarted: (name: string, requestedBy: string) => void;
 }> = ({ open, onClose, advisories, apps, rows, onStarted }) => {
   const [stepMode, setStepMode] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -564,7 +593,7 @@ const PatchModal: FC<{
     setBusy(true);
     setErr(undefined);
     startCampaign({ advisories: advisories.map((a) => a.name), targets: apps.map((a) => a.name), stepMode })
-      .then((r) => { onStarted(r.name); onClose(); })
+      .then((r) => { onStarted(r.name, r.requestedBy); onClose(); })
       .catch((e: Error) => setErr(e.message))
       .finally(() => setBusy(false));
   };
@@ -606,21 +635,18 @@ const PatchModal: FC<{
 
 /** CVE Remediation: which apps and environments run a vulnerable version, patch them, follow the fix. */
 export const CveImpactPage: FC = () => {
-  const [live, setLive] = useState(false);
-  // while a campaign moves, every few seconds: its steps show as they happen
-  const view = usePolled<CveView>(fetchCve, live ? 5000 : 30000);
+  // every 3 seconds: steps and statuses show as they happen
+  const view = usePolled<CveView>(fetchCve, 3000);
   const v = view.data;
   const [picked, setPicked] = useState<string[] | null>(null);
   const [targets, setTargets] = useState<string[]>([]);
   const [q, setQ] = useState('');
   const [modal, setModal] = useState(false);
   const [started, setStarted] = useState<string>();
+  // the campaign just started, shown at once until EagleEye has recorded it (a few seconds)
+  const [optimistic, setOptimistic] = useState<Campaign>();
 
   const advisories = v?.advisories || [];
-  // follow closely while a campaign moves, and from the click until a just-started one shows up
-  const active = (v?.campaigns || []).some((c) => ACTIVE.includes(c.status.phase || ''))
-    || (!!started && !(v?.campaigns || []).some((c) => c.name === started));
-  if (active !== live) setLive(active);
   const sel = picked ?? [];  // nothing selected until the user picks CVEs
   const shown = advisories.filter((a) => !q || JSON.stringify([a.id, a.summary, a.packages, a.severity, a.source]).toLowerCase().includes(q.toLowerCase()));
   const selAdvs = advisories.filter((a) => sel.includes(a.name));
@@ -628,7 +654,8 @@ export const CveImpactPage: FC = () => {
   // impacted = still runs a vulnerable version somewhere; an app fixed everywhere is no longer listed
   const affectedApps = (v?.apps || []).filter((app) => rows.some((r) => r.app === app.name && r.state === 'vulnerable'));
   // every campaign until CVEs are selected, then only theirs
-  const campaigns = (v?.campaigns || []).filter((c) => !sel.length
+  const recorded = v?.campaigns || [];
+  const campaigns = (optimistic && !recorded.some((c) => c.name === optimistic.name) ? [optimistic, ...recorded] : recorded).filter((c) => !sel.length
     || c.spec.advisories.some((a) => sel.includes(a) || selAdvs.some((x) => x.id.toLowerCase() === a.toLowerCase())));
   const toggleAdv = (name: string, on: boolean) => setPicked(on ? [...sel, name] : sel.filter((n) => n !== name));
   // an advisory's impact: select it and go to its apps (vulnerable) or its campaigns (fixed)
@@ -735,7 +762,7 @@ export const CveImpactPage: FC = () => {
               Remediation campaigns<Help text="Each campaign patches the selected applications for the selected CVEs. Per application: the issue, the bot's patch and tests, the merge request and who merged it, then each environment turning patched once its running image carries the fixed version." />
             </Title>
             {campaigns.length === 0 && <Muted>{sel.length ? 'No campaign for the selected CVEs.' : 'No campaign yet.'}</Muted>}
-            {campaigns.map((c) => <CampaignCard key={c.name} c={c} apps={v.apps} canPatch={v.canPatch} onChange={view.reload} />)}
+            {campaigns.map((c) => <CampaignCard key={c.status.runs?.[0] || c.name} c={c} apps={v.apps} canPatch={v.canPatch} onChange={view.reload} />)}
           </>
         )}
       </PageSection>
@@ -743,7 +770,16 @@ export const CveImpactPage: FC = () => {
         <PatchModal open={modal} onClose={() => setModal(false)} advisories={selAdvs}
           apps={v.apps.filter((a) => targets.includes(a.name))}
           rows={rows.filter((r) => targets.includes(r.app))}
-          onStarted={(n) => { setStarted(n); setTargets([]); view.reload(); }} />
+          onStarted={(n, by) => {
+            setStarted(n);
+            setOptimistic({
+              name: n, created: new Date().toISOString(), advance: 0,
+              spec: { advisories: selAdvs.map((a) => a.id.toLowerCase()), targets: targets.map((app) => ({ app })), requestedBy: by },
+              status: { phase: 'Remediating', targets: targets.map((app) => ({ app, phase: 'pending', message: 'Publishing', patch: [], environments: [] })) },
+            });
+            setTargets([]);
+            view.reload();
+          }} />
       )}
     </>
   );

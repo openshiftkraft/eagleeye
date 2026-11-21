@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 )
@@ -39,9 +40,11 @@ func (ix *index) aoCampaigns() []dCampaign {
 			var start *v1alpha1.Run
 			if sf != nil && len(f.Spec.Stages) > 0 && f.Spec.Stages[0].JoinsOn != "" {
 				if v := r.Spec.Inputs[f.Spec.Stages[0].JoinsOn]; v != "" {
+					// the latest start before it (a version published again is joined to its own run)
 					for _, s := range runs {
-						if s.Namespace == sf.Namespace && s.Spec.Flow == sf.Name && hasID(s, v) {
+						if s.Namespace == sf.Namespace && s.Spec.Flow == sf.Name && hasID(s, v) && ts(s.Status.StartedAt) <= ts(r.Status.StartedAt) {
 							joined[s.Name], start = true, s
+							break
 						}
 					}
 				}
@@ -53,6 +56,13 @@ func (ix *index) aoCampaigns() []dCampaign {
 			c := ix.aoCampaign(f, r, advs)
 			if start != nil {
 				startedBy(&c, start, sst)
+			}
+			c.Status["runs"] = []string{r.Namespace + "/" + r.Name}
+			if start != nil {
+				c.Status["runs"] = append(c.Status["runs"].([]string), start.Namespace+"/"+start.Name)
+			}
+			if start != nil && len(c.Status["targets"].([]dTarget)) == 0 {
+				c.Status["targets"] = ix.startTargets(start, sst, "Preparing")
 			}
 			if st, ok := c.Status["start"].(map[string]any); ok {
 				for i := range c.Status["targets"].([]dTarget) {
@@ -73,6 +83,10 @@ func (ix *index) aoCampaigns() []dCampaign {
 					Status: map[string]any{"targets": []dTarget{}, "phase": phase, "progress": "0/0", "message": s.Status.Reason,
 						"link": flowRunPath(s.Namespace, sf.Name, s.Name)}}
 				startedBy(&c, s, sst)
+				c.Status["runs"] = []string{s.Namespace + "/" + s.Name}
+				if phase != "Failed" {
+					c.Status["targets"] = ix.startTargets(s, sst, "Publishing")
+				}
 				out = append(out, c)
 			}
 		}
@@ -143,6 +157,21 @@ func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, chosen []string) 
 			phase = "Remediating"
 		}
 	}
+	total := len(targets)
+	// the apps the run left out, and why (Renovate updates them)
+	for _, sk := range r.Status.Skipped {
+		t := dTarget{App: sk.Item, Project: sk.Item, Phase: "skipped", Patch: []dPatch{}, Environments: []dTargetEnv{},
+			Note: &dNote{Text: sk.Reason, URL: flowRunPath(r.Namespace, f.Name, r.Name)}}
+		for _, a := range all[*v1alpha1.App](ix, "App") {
+			if strings.EqualFold(a.Spec.GitlabPath, sk.Item) {
+				t.App = appKey(a.Namespace, a.Name)
+				if p := a.Status.Policy; p != nil && p.URL != "" {
+					t.Note.URL = p.URL
+				}
+			}
+		}
+		targets = append(targets, t)
+	}
 	if targets == nil {
 		targets = []dTarget{}
 		if r.Status.State == v1alpha1.Running || r.Status.State == v1alpha1.Pending {
@@ -151,7 +180,7 @@ func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, chosen []string) 
 			phase = "Failed"
 		}
 	}
-	c.Status["targets"], c.Status["phase"], c.Status["progress"] = targets, phase, fmt.Sprintf("%d/%d", done, len(targets))
+	c.Status["targets"], c.Status["phase"], c.Status["progress"] = targets, phase, fmt.Sprintf("%d/%d", done, total)
 	return c
 }
 
@@ -333,21 +362,31 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 				}
 			}
 		}
-		// the remediation's own fix (a backport, 1.9.rhlw-00001) is fixed though below upstream's
-		if fix := ids["fix"]; fix != "" {
-			all := len(t.Environments) > 0
-			for i := range t.Environments {
-				e := &t.Environments[i]
-				for _, v := range e.Versions {
-					if v == fix || !versionBelow(v, fix) {
-						e.State = "patched"
-					}
+		// applied: merged, and every environment runs the merge commit or a release built after it.
+		// The environment shows patched once applied, vulnerable before (not TPA's verdict: a demo).
+		applied := t.MergeRequest != nil && t.MergeRequest.MergeCommit != "" && len(t.Environments) > 0
+		for _, e := range t.Environments {
+			if !applied {
+				break
+			}
+			later := false
+			if b, ok := ix.buildOf(app.Namespace, e.Release); ok && e.Release != "" && b.Status.StartedAt != nil && t.MergeRequest.MergedAt != "" {
+				later = b.Status.StartedAt.UTC().Format(time.RFC3339) > t.MergeRequest.MergedAt
+			}
+			applied = applied && e.Release != "" && (strings.HasPrefix(t.MergeRequest.MergeCommit, e.Release) || later)
+		}
+		for i := range t.Environments {
+			e := &t.Environments[i]
+			e.State = "vulnerable"
+			if applied {
+				e.State = "patched"
+				if fix := ids["fix"]; fix != "" {
+					e.Versions = []string{fix}
 				}
-				all = all && e.State == "patched"
 			}
-			if all {
-				t.Next = nil
-			}
+		}
+		if applied {
+			t.Next = nil
 		}
 	}
 	if len(jobs) > 0 {
@@ -492,4 +531,25 @@ func phaseWord(p string) string {
 		return "delivering"
 	}
 	return "checks"
+}
+
+// startTargets are the apps a person started a campaign for, until the conductor lists its own
+// (AO's Prepare): shown at once, in progress.
+func (ix *index) startTargets(s *v1alpha1.Run, st *v1alpha1.FlowStage, message string) []dTarget {
+	out := []dTarget{}
+	for _, key := range strings.Split(s.Spec.Inputs[paramFrom(st, "impact.apps")], ",") {
+		if key = strings.TrimSpace(key); key == "" {
+			continue
+		}
+		t := dTarget{App: key, Phase: "pending", Message: message, Patch: []dPatch{}, Environments: []dTargetEnv{}}
+		if app, err := ix.appOf(key); err == nil {
+			t.Project = app.Spec.GitlabPath
+			for _, d := range ix.deploymentsOf(app.Namespace, app.Name) {
+				t.Environments = append(t.Environments, dTargetEnv{Name: d.Spec.Environment, Namespace: envNamespace(d),
+					State: "vulnerable", Versions: []string{}, Release: d.Status.Identifiers["revision"]})
+			}
+		}
+		out = append(out, t)
+	}
+	return out
 }

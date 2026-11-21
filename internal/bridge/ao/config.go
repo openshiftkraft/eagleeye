@@ -74,6 +74,15 @@ type ItemsConfig struct {
 	Match []string `json:"match,omitempty"`
 	// Label names an item for people (app): "for each app".
 	Label string `json:"label,omitempty"`
+	// Skipped: artifacts listing the items a run considered and left out (each entry holds the
+	// item key), and why, in words.
+	Skipped []SkippedConfig `json:"skipped,omitempty"`
+}
+
+// SkippedConfig is an artifact listing left-out items.
+type SkippedConfig struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // ParseFlowConfig reads a ConfigMap's flow.yaml.

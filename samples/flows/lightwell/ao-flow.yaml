@@ -27,6 +27,10 @@ items:
   key: gitlab_path
   match: [gitlab_path, child_incident]
   label: app
+  # Prepare leaves out the apps whose .lightwell/policy.json gives them to Renovate (Module 2)
+  skipped:
+    - key: renovate_skips
+      reason: updated by Renovate
 phases: >-
   prepare: prepare;
   change: impact, impact_already, impact_mr_opened, snow_iter_already, snow_iter_impact_fail;

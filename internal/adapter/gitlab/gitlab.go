@@ -37,6 +37,9 @@ type Adapter struct {
 	Token   string
 	HTTP    *http.Client
 	Resolve func(context.Context) (*correlate.Resolver, error)
+	// PolicyFile, when set, is read from each app's default branch as its remediation policy
+	// (.lightwell/policy.json: remediation_owner, approval).
+	PolicyFile string
 }
 
 var _ adapter.Source = (*Adapter)(nil)
@@ -168,7 +171,30 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/closes_issues", p, mr.IID), &issues); err != nil {
 				return nil, err
 			}
-			out = append(out, Objects(app, prj.WebURL, prj.DefaultBranch, mr, commits, issues)...)
+			objs := Objects(app, prj.WebURL, prj.DefaultBranch, mr, commits, issues)
+			if mr.State == "merged" && mr.TargetBranch == prj.DefaultBranch {
+				if lost, err := a.lost(ctx, p, prj, mr); err != nil {
+					return nil, err
+				} else if lost != nil {
+					for _, o := range objs {
+						if ch, ok := o.(*v1alpha1.Change); ok {
+							ch.Status.Lost = lost
+						}
+					}
+				}
+			}
+			out = append(out, objs...)
+		}
+		if a.PolicyFile != "" {
+			pol, err := a.policy(ctx, p, prj.DefaultBranch)
+			if err != nil {
+				return nil, err
+			}
+			pol.URL = strings.TrimSuffix(prj.WebURL, "/") + "/-/blob/" + prj.DefaultBranch + "/" + a.PolicyFile
+			o := &v1alpha1.App{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "App"},
+				ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}
+			o.Status.Policy = pol
+			out = append(out, o)
 		}
 		rel, err := a.releases(ctx, app, p, prj.WebURL)
 		if err != nil {
@@ -177,6 +203,115 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		out = append(out, rel...)
 	}
 	return out, nil
+}
+
+// policy is the app's remediation policy file on its default branch.
+func (a *Adapter) policy(ctx context.Context, p, branch string) (*v1alpha1.Policy, error) {
+	b, err := a.raw(ctx, p+"/repository/files/"+url.QueryEscape(a.PolicyFile)+"/raw?ref="+url.QueryEscape(branch))
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
+		return &v1alpha1.Policy{Error: "missing_or_unreadable"}, nil
+	}
+	var f struct {
+		Owner    string `json:"remediation_owner"`
+		Approval string `json:"approval"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		return &v1alpha1.Policy{Error: "invalid_json"}, nil
+	}
+	switch {
+	case f.Owner != "" && f.Owner != "ao" && f.Owner != "renovate",
+		f.Approval != "" && f.Approval != "auto_approve" && f.Approval != "needs_approval":
+		return &v1alpha1.Policy{Error: "invalid_schema"}, nil
+	}
+	return &v1alpha1.Policy{RemediationOwner: f.Owner, Approval: f.Approval, Valid: true}, nil
+}
+
+// contains caches whether a branch head holds a commit (project, head, commit): neither changes.
+var contains sync.Map
+
+// lostBy caches the push that rewrote a branch without a merged MR (project, merge commit).
+var lostBy sync.Map
+
+// lost is the push that rewrote the default branch without the MR's merge commit; nil while the
+// branch holds it.
+func (a *Adapter) lost(ctx context.Context, p string, prj project, mr mergeRequest) (*v1alpha1.Lost, error) {
+	sha := mr.MergeCommitSHA
+	if sha == "" {
+		sha = mr.SquashSHA
+	}
+	if sha == "" || mr.MergedAt == nil {
+		return nil, nil
+	}
+	if l, ok := lostBy.Load(p + "@" + sha); ok {
+		return l.(*v1alpha1.Lost), nil
+	}
+	var br struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	if err := a.get(ctx, p+"/repository/branches/"+url.PathEscape(prj.DefaultBranch), &br); err != nil {
+		return nil, err
+	}
+	if ok, err := a.holds(ctx, p, br.Commit.ID, sha); err != nil || ok {
+		return nil, err
+	}
+	// the first push to the branch after the merge that left it without the commit
+	var events []struct {
+		CreatedAt time.Time `json:"created_at"`
+		Author    user      `json:"author"`
+		PushData  struct {
+			Ref      string `json:"ref"`
+			RefType  string `json:"ref_type"`
+			CommitTo string `json:"commit_to"`
+		} `json:"push_data"`
+	}
+	q := url.Values{"action": {"pushed"}, "sort": {"asc"}, "per_page": {"100"},
+		"after": {mr.MergedAt.AddDate(0, 0, -1).Format("2006-01-02")}}
+	if err := a.get(ctx, p+"/events?"+q.Encode(), &events); err != nil {
+		return nil, err
+	}
+	l := &v1alpha1.Lost{}
+	for _, e := range events {
+		if e.PushData.Ref != prj.DefaultBranch || e.PushData.RefType != "branch" || e.PushData.CommitTo == "" || !e.CreatedAt.After(*mr.MergedAt) {
+			continue
+		}
+		ok, err := a.holds(ctx, p, e.PushData.CommitTo, sha)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			at := metav1.NewTime(e.CreatedAt)
+			l = &v1alpha1.Lost{At: &at, By: e.Author.Username, Commit: e.PushData.CommitTo,
+				URL: strings.TrimSuffix(prj.WebURL, "/") + "/-/commit/" + e.PushData.CommitTo}
+			break
+		}
+	}
+	if l.At != nil {
+		lostBy.Store(p+"@"+sha, l)
+	}
+	return l, nil
+}
+
+// holds reports whether head has commit in its history.
+func (a *Adapter) holds(ctx context.Context, p, head, commit string) (bool, error) {
+	key := p + "@" + head + ">" + commit
+	if v, ok := contains.Load(key); ok {
+		return v.(bool), nil
+	}
+	var base struct {
+		ID string `json:"id"`
+	}
+	q := url.Values{"refs[]": {head, commit}}
+	if err := a.get(ctx, p+"/repository/merge_base?"+q.Encode(), &base); err != nil {
+		return false, err
+	}
+	ok := base.ID == commit
+	contains.Store(key, ok)
+	return ok, nil
 }
 
 // raw reads a path as it is; nil when it does not exist.

@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -59,7 +61,10 @@ func main() {
 // what each one knows under its own field manager. Engines are rebuilt every round, so a new or
 // changed workflow is picked up; an engine that fails is logged and the others still run.
 // flowsInterval is how often runs are recorded (the other readers follow --interval).
-const flowsInterval = 5 * time.Second
+const flowsInterval = 3 * time.Second
+
+// reading holds the engines being read (name -> true).
+var reading sync.Map
 
 func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.Duration, once bool) error {
 	cfg, err := config.GetConfig()
@@ -89,11 +94,12 @@ func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.D
 	} else {
 		go func() {
 			for {
+				t := time.Now()
 				observeFlows(ctx, c, console, secretsNS, trust)
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(flowsInterval):
+				case <-time.After(flowsInterval - time.Since(t)): // every 3 s from the last start
 				}
 			}
 		}()
@@ -107,19 +113,33 @@ func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.D
 		for _, err := range errs {
 			slog.Error("engine", "err", err)
 		}
+		// each engine on its own: a slow tool (Argo CD, TPA) does not hold back the others; one
+		// still reading is not started again
+		var wg sync.WaitGroup
 		for name, e := range engines {
-			objs, err := e.Observe(ctx)
-			if err == nil {
-				err = apply(ctx, c, name, labelled(objs, "engine-"+name))
-			}
-			if err == nil {
-				err = prune(ctx, c, "engine-"+name, objs)
-			}
-			if err != nil {
-				slog.Error("engine", "name", name, "err", err)
+			if _, busy := reading.LoadOrStore(name, true); busy {
 				continue
 			}
-			slog.Info("applied", "engine", name, "objects", len(objs))
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer reading.Delete(name)
+				objs, err := e.Observe(ctx)
+				if err == nil {
+					err = apply(ctx, c, name, labelled(objs, "engine-"+name))
+				}
+				if err == nil {
+					err = prune(ctx, c, "engine-"+name, objs)
+				}
+				if err != nil {
+					slog.Error("engine", "name", name, "err", err)
+					return
+				}
+				slog.Debug("applied", "engine", name, "objects", len(objs))
+			}()
+		}
+		if once {
+			wg.Wait()
 		}
 		if err := rollup(ctx, c); err != nil {
 			slog.Error("rollup", "err", err)
@@ -153,13 +173,21 @@ func observeFlows(ctx context.Context, c client.Client, console, secretsNS strin
 	}
 	// namespaces in parallel, AO beside them: a cycle takes as long as the slowest, not their sum
 	var wg sync.WaitGroup
+	timed := func(what string, f func()) {
+		defer wg.Done()
+		t := time.Now()
+		f()
+		if d := time.Since(t); d > 5*time.Second {
+			slog.Warn("slow", "reader", what, "took", d.Round(time.Millisecond))
+		}
+	}
 	wg.Add(1)
-	go func() { defer wg.Done(); observeAO(ctx, c, secretsNS, trust, enabled) }()
+	go timed("ao", func() { observeAO(ctx, c, secretsNS, trust, enabled) })
 	wg.Add(1)
-	go func() { defer wg.Done(); conductAO(ctx, c, secretsNS, trust) }()
+	go timed("ao flows", func() { conductAO(ctx, c, secretsNS, trust) })
 	for _, ns := range nss.Items {
 		wg.Add(1)
-		go func() { defer wg.Done(); observeNamespace(ctx, c, ns.Name, apps.Items, console) }()
+		go timed("namespace "+ns.Name, func() { observeNamespace(ctx, c, ns.Name, apps.Items, console) })
 	}
 	wg.Wait()
 }
@@ -178,14 +206,21 @@ func observeNamespace(ctx context.Context, c client.Client, ns string, apps []v1
 		if err := syncPromotionFlows(ctx, c, ns); err != nil {
 			slog.Error("promotion flows", "namespace", ns, "err", err)
 		}
+		t0 := time.Now()
 		if outs, err := bridge.RecordOutcomes(ctx, c, ns, apps, console); err != nil {
 			slog.Error("outcomes", "namespace", ns, "err", err)
 		} else if err := apply(ctx, c, bridge.Outcomes, outs); err != nil {
 			slog.Error("outcomes", "namespace", ns, "err", err)
 		}
+		t1 := time.Now()
 		objs, err := bridge.Observe(ctx, c, ns, flows, console)
+		t2 := time.Now()
 		if err == nil {
 			err = apply(ctx, c, bridge.Name, objs)
+		}
+		if time.Since(t0) > 5*time.Second {
+			slog.Warn("slow", "namespace", ns, "outcomes", t1.Sub(t0).Round(time.Millisecond), "observe", t2.Sub(t1).Round(time.Millisecond),
+				"apply", time.Since(t2).Round(time.Millisecond), "objects", len(objs))
 		}
 		if err != nil {
 			slog.Error("bridge", "namespace", ns, "err", err)
@@ -247,7 +282,9 @@ func conductAO(ctx context.Context, c client.Client, secretsNS string, trust liv
 		}
 		a := &aobridge.Client{BaseURL: string(sec.Data["url"]), ClientID: string(sec.Data["client_id"]),
 			ClientSecret: string(sec.Data["client_secret"]), HTTP: hc}
+		t0 := time.Now()
 		o, err := a.Read(ctx, cfg)
+		t1 := time.Now()
 		if err != nil {
 			slog.Error("ao flows", "config", cm.Name, "err", err)
 			continue
@@ -256,6 +293,9 @@ func conductAO(ctx context.Context, c client.Client, secretsNS string, trust liv
 		if err := apply(ctx, c, aobridge.ConductorName, objs); err != nil {
 			slog.Error("ao flows", "config", cm.Name, "err", err)
 			continue
+		}
+		if time.Since(t0) > 5*time.Second {
+			slog.Warn("slow", "ao config", cm.Name, "read", t1.Sub(t0).Round(time.Millisecond), "apply", time.Since(t1).Round(time.Millisecond), "objects", len(objs))
 		}
 		slog.Debug("ao flows", "config", cm.Name, "objects", len(objs))
 	}
@@ -289,6 +329,9 @@ func syncFlows(ctx context.Context, c client.Client, ns string, flows []*v1alpha
 // labelled marks objects with the reader that wrote them (eagleeye.io/source).
 func labelled(objs []client.Object, source string) []client.Object {
 	for _, o := range objs {
+		if o.GetObjectKind().GroupVersionKind().Kind == "App" { // added to, not owned
+			continue
+		}
 		l := o.GetLabels()
 		if l == nil {
 			l = map[string]string{}
@@ -314,6 +357,9 @@ func prune(ctx context.Context, c client.Client, source string, objs []client.Ob
 		scopes[gvk][o.GetNamespace()] = true
 	}
 	for gvk, nss := range scopes {
+		if gvk.Kind == "App" { // readers add to an app (its policy); they never own it
+			continue
+		}
 		for ns := range nss {
 			list := &unstructured.UnstructuredList{}
 			list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
@@ -510,6 +556,13 @@ func onboardApps(ctx context.Context, c client.Client, secrets live.Secrets, tru
 // apply writes each object, then its status, with server-side apply under the source's name.
 func apply(ctx context.Context, c client.Client, owner string, objs []client.Object) error {
 	opts := []client.PatchOption{client.FieldOwner("eagleeye-" + owner), client.ForceOwnership}
+	// several at a time: a write is a round trip to the API server
+	sem := make(chan struct{}, 8)
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		first error
+	)
 	for _, o := range objs {
 		o.SetManagedFields(nil)
 		o.SetResourceVersion("")
@@ -519,16 +572,62 @@ func apply(ctx context.Context, c client.Client, owner string, objs []client.Obj
 		if err != nil {
 			return err
 		}
-		if err := c.Patch(ctx, main, client.Apply, opts...); err != nil {
-			return fmt.Errorf("%s/%s: %w", o.GetObjectKind().GroupVersionKind().Kind, o.GetName(), err)
-		}
-		if status == nil {
-			continue
-		}
-		if err := c.Status().Patch(ctx, status, client.Apply, client.FieldOwner("eagleeye-"+owner), client.ForceOwnership); err != nil {
-			return fmt.Errorf("%s/%s status: %w", o.GetObjectKind().GroupVersionKind().Kind, o.GetName(), err)
-		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			kind := o.GetObjectKind().GroupVersionKind().Kind
+			err := applyOnce(owner, main, func() error { return c.Patch(ctx, main, client.Apply, opts...) })
+			if err == nil && status != nil {
+				err = applyOnce(owner, status, func() error {
+					return c.Status().Patch(ctx, status, client.Apply, client.FieldOwner("eagleeye-"+owner), client.ForceOwnership)
+				})
+			}
+			if err != nil {
+				mu.Lock()
+				if first == nil {
+					first = fmt.Errorf("%s/%s: %w", kind, o.GetName(), err)
+				}
+				mu.Unlock()
+			}
+		}()
 	}
+	wg.Wait()
+	return first
+}
+
+// applied remembers what was last written per owner and object part, so an unchanged object is
+// not written again (each write is a round trip); everything is rewritten every reapplyAfter in
+// case it was changed or deleted behind EagleEye's back.
+var applied sync.Map // owner/kind/ns/name/part -> appliedAt
+
+type appliedAt struct {
+	sum [32]byte
+	at  time.Time
+}
+
+const reapplyAfter = 5 * time.Minute
+
+func applyOnce(owner string, body *unstructured.Unstructured, write func() error) error {
+	part := "main"
+	if _, ok := body.Object["status"]; ok {
+		part = "status"
+	}
+	key := owner + "/" + body.GetKind() + "/" + body.GetNamespace() + "/" + body.GetName() + "/" + part
+	b, err := json.Marshal(body.Object)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(b)
+	if v, ok := applied.Load(key); ok && v.(appliedAt).sum == sum && time.Since(v.(appliedAt).at) < reapplyAfter {
+		return nil
+	}
+	if err := write(); err != nil {
+		applied.Delete(key)
+		return err
+	}
+	applied.Store(key, appliedAt{sum: sum, at: time.Now()})
 	return nil
 }
 

@@ -212,6 +212,20 @@ spec:
                 x-kubernetes-list-type: map
               reason:
                 type: string
+              skipped:
+                description: Skipped are the items (apps) the run considered and left
+                  out, and why.
+                items:
+                  description: SkippedItem is an item a run left out.
+                  properties:
+                    item:
+                      type: string
+                    reason:
+                      type: string
+                  required:
+                  - item
+                  type: object
+                type: array
               source:
                 description: Source records which adapter last wrote an object and
                   when.

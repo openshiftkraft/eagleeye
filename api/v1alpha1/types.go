@@ -132,6 +132,14 @@ type RunStatus struct {
 	Executions []Execution `json:"executions,omitempty"`
 	// IDs gathered from the run's steps: later stages and outside deliverables join by them.
 	IDs map[string]string `json:"ids,omitempty"`
+	// Skipped are the items (apps) the run considered and left out, and why.
+	Skipped []SkippedItem `json:"skipped,omitempty"`
+}
+
+// SkippedItem is an item a run left out.
+type SkippedItem struct {
+	Item   string `json:"item"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -225,6 +233,8 @@ type Policy struct {
 	Valid    bool   `json:"valid"`
 	// Error is missing_or_unreadable, invalid_json, invalid_schema or http_<code>.
 	Error string `json:"error,omitempty"`
+	// URL opens the policy file where it is kept.
+	URL string `json:"url,omitempty"`
 }
 
 type AppStatus struct {
@@ -465,6 +475,18 @@ type ChangeStatus struct {
 	Commits []Commit `json:"commits,omitempty"`
 	// MergeCommit is the commit the merge made on the target branch.
 	MergeCommit *Commit `json:"mergeCommit,omitempty"`
+	// Lost: the target branch no longer holds the merge commit (its history was rewritten), and
+	// the push that did it.
+	Lost *Lost `json:"lost,omitempty"`
+}
+
+// Lost is the push that rewrote a branch without a merged change.
+type Lost struct {
+	At  *metav1.Time `json:"at,omitempty"`
+	By  string       `json:"by,omitempty"`
+	URL string       `json:"url,omitempty"`
+	// Commit is the branch head that push left.
+	Commit string `json:"commit,omitempty"`
 }
 
 // +kubebuilder:object:root=true
