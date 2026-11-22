@@ -58,10 +58,15 @@ var osvCache sync.Map
 // An SBOM never changes once uploaded: its packages are read once (pkgCache, by SBOM id). One TPA
 // fails on is skipped, and retried after retryAfter (failed: SBOM id -> time of the failure), so a
 // slow SBOM neither hides the others nor gets TPA asked again every cycle.
+//
+// A new SBOM is read settleFor after TPA ingested it: until PostgreSQL has analysed the rows the
+// ingestion added, it plans the packages query on stale statistics and the query can run for many
+// minutes (a plan is kept once the query started), so TPA is asked once its database caught up.
 var (
 	pkgCache   sync.Map
 	failed     sync.Map
-	retryAfter = 5 * time.Minute
+	retryAfter = time.Minute
+	settleFor  = 2 * time.Minute
 )
 
 type pkgList struct {
@@ -177,6 +182,11 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		}
 		var read []sbom
 		for _, s := range list.Items {
+			if s.Ingested != nil && time.Since(*s.Ingested) < settleFor {
+				slog.Debug("tpa sbom not read yet", "engine", a.Engine, "app", app.Name, "sbom", s.ID,
+					"ingested", time.Since(*s.Ingested).Round(time.Second))
+				continue
+			}
 			pkgs, err := a.packages(ctx, tok, s.ID)
 			if err != nil {
 				slog.Warn("tpa sbom skipped", "engine", a.Engine, "app", app.Name, "sbom", s.ID, "err", err)

@@ -409,7 +409,8 @@ const byPromotionOrder = (lists: string[][]) => {
 /** A campaign's applications: one row per app, its environments, and its traceability (collapsed). */
 const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targets, apps }) => {
   const envs = byPromotionOrder(targets.map((t) => (t.environments || []).map((e) => e.name)));
-  const [open, setOpen] = useState<string[]>([]);
+  // each app's steps shown until closed
+  const [closed, setClosed] = useState<string[]>([]);
   const cols = 4 + envs.length;
   return (
     <Table aria-label="applications in this campaign" variant="compact">
@@ -429,12 +430,12 @@ const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targe
         const app = apps.find((a) => a.name === t.app);
         const mr = t.mergeRequest;
         const [color, text] = TARGET_PHASE[t.phase] || ['blue', t.phase];
-        const isOpen = open.includes(t.app) && t.phase !== 'skipped';
+        const isOpen = !closed.includes(t.app) && t.phase !== 'skipped';
         return (
           <Tbody key={t.app} isExpanded={isOpen}>
             <Tr>
               {t.phase === 'skipped' ? <Td /> : <Td expand={{ rowIndex: i, isExpanded: isOpen,
-                onToggle: () => setOpen(isOpen ? open.filter((x) => x !== t.app) : [...open, t.app]) }} />}
+                onToggle: () => setClosed(isOpen ? [...closed, t.app] : closed.filter((x) => x !== t.app)) }} />}
               <Td dataLabel="Application">{app?.displayName || t.app}</Td>
               <Td dataLabel="Library">
                 {(t.patch || []).map((p) => (

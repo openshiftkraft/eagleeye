@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 )
@@ -125,9 +124,14 @@ func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, chosen []string) 
 	byItem := map[string]map[string]*v1alpha1.StepRun{}
 	common := map[string]*v1alpha1.StepRun{}
 	var items []string
+	// every run of a step, by item: a stage's steps are then taken from one conductor run (below)
+	cands := map[string][]*v1alpha1.StepRun{}
 	for _, s := range all[*v1alpha1.StepRun](ix, "StepRun") {
 		if s.Namespace != r.Namespace || s.Spec.Run != r.Name {
 			continue
+		}
+		if it := s.Spec.Inputs[itemInput]; it != "" {
+			cands[it] = append(cands[it], s)
 		}
 		item := s.Spec.Inputs[itemInput]
 		if item == "" {
@@ -138,12 +142,44 @@ func (ix *index) aoCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, chosen []string) 
 			byItem[item] = map[string]*v1alpha1.StepRun{}
 			items = append(items, item)
 		}
-		// a later stage may run again for the same item: the newest counts
-		if old := byItem[item][s.Spec.Step]; old == nil || ts(old.Status.StartedAt) < ts(s.Status.StartedAt) {
+		// a later stage may run again for the same item (it joins by the app): the newest counts until
+		// one succeeded, which then stays (a later deployment of the app, e.g. a reset, is not this
+		// campaign's)
+		if old := byItem[item][s.Spec.Step]; old == nil ||
+			(old.Status.State != v1alpha1.Succeeded && ts(old.Status.StartedAt) < ts(s.Status.StartedAt)) ||
+			(old.Status.State == v1alpha1.Succeeded && s.Status.State == v1alpha1.Succeeded && ts(s.Status.StartedAt) < ts(old.Status.StartedAt)) {
 			byItem[item][s.Spec.Step] = s
 		}
 	}
 	slices.Sort(items)
+	// a stage run several times for an item (it joins by the app): its steps all come from the run
+	// whose step was kept (the first that succeeded), not a mix with later runs
+	stageOf := map[string]int{}
+	for _, d := range f.Spec.Steps {
+		stageOf[d.ID] = d.Stage
+	}
+	execOf := func(s *v1alpha1.StepRun) string {
+		if s.Spec.Conductor != nil {
+			return s.Spec.Conductor.URL
+		}
+		return ""
+	}
+	for _, item := range items {
+		anchor := map[int]string{}
+		for id, s := range byItem[item] {
+			if s.Status.State == v1alpha1.Succeeded && execOf(s) != "" {
+				if a, ok := anchor[stageOf[id]]; !ok || a > ts(s.Status.StartedAt)+"|"+execOf(s) {
+					anchor[stageOf[id]] = ts(s.Status.StartedAt) + "|" + execOf(s)
+				}
+			}
+		}
+		for _, c := range cands[item] {
+			a, ok := anchor[stageOf[c.Spec.Step]]
+			if ok && strings.HasSuffix(a, "|"+execOf(c)) {
+				byItem[item][c.Spec.Step] = c
+			}
+		}
+	}
 	cve := r.Status.IDs["cve"]
 	if cve == "" {
 		cve = r.Spec.Inputs["cve"]
@@ -389,24 +425,20 @@ func (ix *index) aoTarget(f *v1alpha1.Flow, r *v1alpha1.Run, item string, steps 
 				}
 			}
 		}
-		// applied: merged, and every environment runs the merge commit or a release built after it.
-		// The environment shows patched once applied, vulnerable before (not TPA's verdict: a demo).
-		applied := t.MergeRequest != nil && t.MergeRequest.MergeCommit != "" && len(t.Environments) > 0
-		for _, e := range t.Environments {
-			if !applied {
-				break
-			}
-			later := false
-			if b, ok := ix.buildOf(app.Namespace, e.Release); ok && e.Release != "" && b.Status.StartedAt != nil && t.MergeRequest.MergedAt != "" {
-				later = b.Status.StartedAt.UTC().Format(time.RFC3339) > t.MergeRequest.MergedAt
-			}
-			applied = applied && e.Release != "" && (strings.HasPrefix(t.MergeRequest.MergeCommit, e.Release) || later)
+		// applied: merged, then deployed by the flow (its deployment step succeeded after the merge).
+		// What the campaign delivered stays as it was then: the environments show the merge commit,
+		// patched, whatever runs there later (a reset). Before that, what runs there now, vulnerable.
+		applied := false
+		if _, s := byRole("deployment"); s != nil && s.Status.State == v1alpha1.Succeeded && t.MergeRequest != nil &&
+			t.MergeRequest.MergeCommit != "" && t.MergeRequest.MergedAt != "" && ts(s.Status.StartedAt) >= t.MergeRequest.MergedAt {
+			applied = true
 		}
 		for i := range t.Environments {
 			e := &t.Environments[i]
 			e.State = "vulnerable"
 			if applied {
 				e.State = "patched"
+				e.Release = shortSHA(t.MergeRequest.MergeCommit)
 				if fix := ids["fix"]; fix != "" {
 					e.Versions = []string{fix}
 				}
@@ -594,4 +626,12 @@ func (ix *index) campaignOrder(ns string) []string {
 		}
 	}
 	return nil
+}
+
+// shortSHA is a commit as releases are named (7 characters).
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
