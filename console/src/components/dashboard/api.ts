@@ -21,7 +21,7 @@ export const fetchSbom = (digest: string): Promise<SbomView> =>
 export const fetchCve = (): Promise<CveView> => consoleFetchJSON(`${API}/cve`);
 
 export const startCampaign = (body: { advisories: string[]; targets: string[]; stepMode: boolean }):
-  Promise<{ name: string; requestedBy: string }> => consoleFetchJSON.post(`${API}/cve/campaigns`, body);
+  Promise<{ name: string; requestedBy: string; order?: string[] }> => consoleFetchJSON.post(`${API}/cve/campaigns`, body);
 
 /** run: namespace/name of the run the campaign is read from (status.runs[0]) */
 export const deleteCampaign = (run: string): Promise<{ run: string }> =>

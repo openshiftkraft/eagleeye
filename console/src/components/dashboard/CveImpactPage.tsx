@@ -164,7 +164,7 @@ const AppImpact: FC<{
 };
 
 const TARGET_PHASE: Record<string, ['blue' | 'green' | 'orange' | 'red' | 'grey' | 'purple', string]> = {
-  pending: ['blue', 'In progress'], planning: ['blue', 'In progress'], 'plan-review': ['orange', 'Waiting for approval'],
+  pending: ['blue', 'In progress'], publishing: ['blue', 'In progress'], planning: ['blue', 'In progress'], 'plan-review': ['orange', 'Waiting for approval'],
   coding: ['blue', 'In progress'], checks: ['blue', 'In progress'], retrying: ['purple', 'Agent fixing a check'],
   review: ['orange', 'Waiting for merge'], delivering: ['blue', 'In progress'], remediating: ['blue', 'In progress'],
   paused: ['grey', 'Paused'], 'needs-agent': ['purple', 'With the agent'], 'needs-person': ['orange', 'Needs a person'],
@@ -189,8 +189,9 @@ const To: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
   !href ? <>{children}</> : href.startsWith('/') ? <Link to={href}>{children}</Link>
     : <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
 
-// an agent run: a Job of the prototype's controller, or a console path given by the API (a TaskRun)
-const jobPath = (name?: string) => (!name ? undefined : name.startsWith('/') ? name : `/k8s/ns/cve-response/jobs/${name}/pods`);
+// an agent run: a Job of the prototype's controller, a console path given by the API (a TaskRun), or
+// the run in its own tool (an AAP job, an AO execution: a URL)
+const jobPath = (name?: string) => (!name ? undefined : /^(\/|https?:\/\/)/.test(name) ? name : `/k8s/ns/cve-response/jobs/${name}/pods`);
 
 /** The steps of one app's remediation, each one real action with a link to its evidence:
  *  plan (issue) -> approval (comment) -> change (MR) -> checks -> merge -> build -> each environment. */
@@ -206,7 +207,16 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
   const envs = t.environments || [];
   const built = merged && (t.next?.kind !== 'build' || envs.some((e) => e.state === 'patched'));
   const ph = t.phase;
+  const pub = t.start?.state;
   const steps: Step[] = [
+    // the publication that starts the flow (a PipelineRun the person started), when there is one
+    ...(t.start ? [{
+      title: 'Publish', key: 'publish', href: t.start.url,
+      variant: pub === 'Succeeded' ? 'success' : pub === 'Failed' ? 'danger' : 'info',
+      current: pub !== 'Succeeded' && pub !== 'Failed',
+      description: pub === 'Failed' ? t.message : pub !== 'Succeeded' ? <Spinner size="md" aria-label="publishing the remediated build" /> : undefined,
+      descHref: t.start.url,
+    } as Step] : []),
     {
       title: (t.order || []).includes('prepare') ? 'Prepare' : 'Plan', key: (t.order || []).includes('prepare') ? 'prepare' : 'plan',
       href: issueUrl || job('plan'),
@@ -350,7 +360,8 @@ const RemediationSteps: FC<{ t: CampaignTarget; app?: CveApp }> = ({ t, app }) =
               }} />
             )}
             <span style={{ whiteSpace: 'nowrap' }}>
-              <StepState variant={st.variant} word={word[st.variant]} />{' '}
+              {/* a step not reached yet: just its name */}
+              {st.variant !== 'pending' && st.variant !== 'default' && <><StepState variant={st.variant} word={word[st.variant]} />{' '}</>}
               <To href={st.href}>{st.title}</To>
             </span>
             {['info', 'warning', 'danger'].includes(st.variant) && (
@@ -526,9 +537,12 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
     setBusy(true);
     advanceCampaign(c.name).then(onChange).catch((e: Error) => setErr(e.message)).finally(() => setBusy(false));
   };
+  // the run it is read from (none yet for the campaign just started)
+  const run = c.status.runs?.[0];
   const remove = () => {
+    if (!run) return;
     setBusy(true);
-    deleteCampaign(c.status.runs![0]).then(() => { setConfirm(false); onChange(); })
+    deleteCampaign(run).then(() => { setConfirm(false); onChange(); })
       .catch((e: Error) => setErr(e.message)).finally(() => setBusy(false));
   };
   const title = c.spec.advisories.map((a) => a.toUpperCase()).join(', ');
@@ -579,7 +593,7 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
 
 const PatchModal: FC<{
   open: boolean; onClose: () => void; advisories: CveAdvisory[]; apps: CveApp[]; rows: CveImpactRow[];
-  onStarted: (name: string, requestedBy: string) => void;
+  onStarted: (name: string, requestedBy: string, order?: string[]) => void;
 }> = ({ open, onClose, advisories, apps, rows, onStarted }) => {
   const [stepMode, setStepMode] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -593,7 +607,7 @@ const PatchModal: FC<{
     setBusy(true);
     setErr(undefined);
     startCampaign({ advisories: advisories.map((a) => a.name), targets: apps.map((a) => a.name), stepMode })
-      .then((r) => { onStarted(r.name, r.requestedBy); onClose(); })
+      .then((r) => { onStarted(r.name, r.requestedBy, r.order); onClose(); })
       .catch((e: Error) => setErr(e.message))
       .finally(() => setBusy(false));
   };
@@ -770,12 +784,14 @@ export const CveImpactPage: FC = () => {
         <PatchModal open={modal} onClose={() => setModal(false)} advisories={selAdvs}
           apps={v.apps.filter((a) => targets.includes(a.name))}
           rows={rows.filter((r) => targets.includes(r.app))}
-          onStarted={(n, by) => {
+          onStarted={(n, by, order) => {
             setStarted(n);
+            // the flow's steps (publication first), nothing recorded yet
             setOptimistic({
               name: n, created: new Date().toISOString(), advance: 0,
               spec: { advisories: selAdvs.map((a) => a.id.toLowerCase()), targets: targets.map((app) => ({ app })), requestedBy: by },
-              status: { phase: 'Remediating', targets: targets.map((app) => ({ app, phase: 'pending', message: 'Publishing', patch: [], environments: [] })) },
+              status: { phase: 'Remediating', targets: targets.map((app) => ({ app, phase: 'publishing', patch: [], environments: [],
+                order, start: order?.includes('publish') ? { run: '', state: 'Running' } : undefined })) },
             });
             setTargets([]);
             view.reload();

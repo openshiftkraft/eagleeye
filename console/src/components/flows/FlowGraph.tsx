@@ -235,7 +235,7 @@ export const FlowGraph: FC<Props> = ({ steps, selected, onSelect, states }) => {
         const state = states ? (s.state ?? 'Pending') : undefined;
         const line3 = [state ? WORD[state] : '', ...(s.tags ?? [])].filter(Boolean).join(' · ');
         return (
-          <g key={s.id} onClick={() => onSelect(s.id)} style={{ cursor: 'pointer' }}>
+          <g key={s.id} data-step={s.id} onClick={() => onSelect(s.id)} style={{ cursor: 'pointer' }}>
             <title>{s.description || s.name}</title>
             <rect
               x={p.x}

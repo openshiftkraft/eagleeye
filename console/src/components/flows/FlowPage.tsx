@@ -28,7 +28,7 @@ import {
   Title,
 } from '@patternfly/react-core';
 import { DocumentTitle } from '@openshift-console/dynamic-plugin-sdk';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FC, ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
@@ -69,6 +69,23 @@ const graphSteps = (flow: FlowView, run?: FlowRunView): GraphStep[] =>
     state: run ? worst(run.steps.filter((r) => r.step === s.id).map((r) => r.state)) : undefined,
     after: (s.after ?? []).map((a) => ({ step: a.step, label: a.label, title: a.label === 'if' ? s.when?.join(' and ') : undefined })),
   }));
+
+/** Centres el in every box that scrolls around it (the graph's card, the console's page): across in
+ *  all of them, up and down only in the graph's own box (inner), the page keeping its place. */
+const centre = (el: Element, inner: Element | null) => {
+  for (let box = el.parentElement; box; box = box.parentElement) {
+    const st = getComputedStyle(box);
+    const x = /auto|scroll/.test(st.overflowX) && box.scrollWidth > box.clientWidth;
+    const y = box === inner && /auto|scroll/.test(st.overflowY) && box.scrollHeight > box.clientHeight;
+    if (!x && !y) continue;
+    const b = box.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    box.scrollBy({
+      left: x ? r.left - b.left - (box.clientWidth - r.width) / 2 : 0,
+      top: y ? r.top - b.top - (box.clientHeight - r.height) / 2 : 0,
+    });
+  }
+};
 
 const Row: FC<{ term: string; children?: ReactNode }> = ({ term, children }) =>
   children ? (
@@ -250,6 +267,26 @@ export const FlowPage: FC = () => {
   const steps = useMemo(() => (flow ? graphSteps(flow, shown) : []), [flow, shown]);
   const def = flow?.graph.find((s) => s.id === selected);
 
+  // the step the run is at (running, or waiting for someone): selected and scrolled to as the run
+  // moves, until another step is clicked (clicking the current one follows again)
+  const current = useMemo(() => {
+    const live = steps.filter((s) => s.state === 'Running' || s.state === 'Waiting');
+    return live[live.length - 1]?.id;
+  }, [steps]);
+  const [follow, setFollow] = useState(true);
+  useEffect(() => setFollow(true), [runName]);
+  const graph = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!follow || !current) return;
+    setSelected(current);
+    const el = graph.current?.querySelector(`[data-step="${CSS.escape(current)}"]`);
+    if (el) centre(el, graph.current!.parentElement);
+  }, [follow, current, steps.length]);
+  const select = (id: string) => {
+    setFollow(id === current);
+    setSelected(id);
+  };
+
   return (
     <>
       <DocumentTitle>{name}</DocumentTitle>
@@ -287,7 +324,9 @@ export const FlowPage: FC = () => {
           <>
             <Card isCompact>
               <CardBody style={{ overflow: 'auto', maxHeight: '45vh' }}>
-                <FlowGraph steps={steps} selected={selected} onSelect={setSelected} states={!!runName} />
+                <div ref={graph}>
+                  <FlowGraph steps={steps} selected={selected} onSelect={select} states={!!runName} />
+                </div>
               </CardBody>
             </Card>
             <Grid hasGutter style={{ marginTop: 16 }}>

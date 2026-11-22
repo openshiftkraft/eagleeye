@@ -409,7 +409,7 @@ type startCampaignRequest struct {
 // StartCampaign starts the campaign flow for each target app, as the caller (w acts with the
 // caller's identity: RBAC decides who may start what): one PipelineRun per app, the params filled
 // from the advisories and the app as the flow declares.
-func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req startCampaignRequest) (map[string]string, error) {
+func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req startCampaignRequest) (map[string]any, error) {
 	ix, err := load(ctx, rd, "")
 	if err != nil {
 		return nil, err
@@ -510,7 +510,7 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 				return nil, err
 			}
 		}
-		return map[string]string{"name": campaign, "requestedBy": user}, nil
+		return map[string]any{"name": campaign, "requestedBy": user, "order": ix.campaignOrder(first.Namespace)}, nil
 	}
 	for _, key := range req.Targets {
 		app, err := ix.appOf(key)
@@ -528,7 +528,7 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 			return nil, err
 		}
 	}
-	return map[string]string{"name": campaign, "requestedBy": user}, nil
+	return map[string]any{"name": campaign, "requestedBy": user, "order": ix.campaignOrder(first.Namespace)}, nil
 }
 
 func advisoryInputs(advs []*v1alpha1.Advisory) []map[string]any {

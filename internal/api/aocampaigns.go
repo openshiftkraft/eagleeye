@@ -62,11 +62,28 @@ func (ix *index) aoCampaigns() []dCampaign {
 				c.Status["runs"] = append(c.Status["runs"].([]string), start.Namespace+"/"+start.Name)
 			}
 			if start != nil && len(c.Status["targets"].([]dTarget)) == 0 {
-				c.Status["targets"] = ix.startTargets(start, sst, "Preparing")
+				// the conductor's first step (AO's Prepare) lists the apps: until then, the person's
+				c.Status["targets"] = ix.startTargets(start, sst, f, "planning")
+				// the conductor's run, on the step it is at
+				for i := range c.Status["targets"].([]dTarget) {
+					t := &c.Status["targets"].([]dTarget)[i]
+					for _, e := range r.Status.Executions {
+						if len(f.Spec.Phases) > 0 {
+							t.Runs = append(t.Runs, map[string]string{"name": e.Flow, "state": string(e.State), "url": e.URL,
+								"tool": toolOf(e.Engine), "phase": f.Spec.Phases[0]})
+						}
+						break
+					}
+				}
 			}
 			if st, ok := c.Status["start"].(map[string]any); ok {
+				// the publication is the flow's first step, before the conductor's
 				for i := range c.Status["targets"].([]dTarget) {
-					c.Status["targets"].([]dTarget)[i].Start = st
+					t := &c.Status["targets"].([]dTarget)[i]
+					t.Start = st
+					if !slices.Contains(t.Order, "publish") {
+						t.Order = append([]string{"publish"}, t.Order...)
+					}
 				}
 			}
 			out = append(out, c)
@@ -84,8 +101,18 @@ func (ix *index) aoCampaigns() []dCampaign {
 						"link": flowRunPath(s.Namespace, sf.Name, s.Name)}}
 				startedBy(&c, s, sst)
 				c.Status["runs"] = []string{s.Namespace + "/" + s.Name}
-				if phase != "Failed" {
-					c.Status["targets"] = ix.startTargets(s, sst, "Publishing")
+				// the whole flow, its publication first, the conductor's steps not started yet
+				ph := "publishing"
+				if phase == "Failed" {
+					ph = "failed"
+				}
+				c.Status["targets"] = ix.startTargets(s, sst, f, ph)
+				for i := range c.Status["targets"].([]dTarget) {
+					t := &c.Status["targets"].([]dTarget)[i]
+					t.Start = c.Status["start"].(map[string]any)
+					if phase == "Failed" {
+						t.Message = "Publish: " + s.Status.Reason
+					}
 				}
 				out = append(out, c)
 			}
@@ -534,14 +561,18 @@ func phaseWord(p string) string {
 }
 
 // startTargets are the apps a person started a campaign for, until the conductor lists its own
-// (AO's Prepare): shown at once, in progress.
-func (ix *index) startTargets(s *v1alpha1.Run, st *v1alpha1.FlowStage, message string) []dTarget {
+// (AO's Prepare): shown at once with the flow's steps (publication first), at phase ph.
+func (ix *index) startTargets(s *v1alpha1.Run, st *v1alpha1.FlowStage, f *v1alpha1.Flow, ph string) []dTarget {
 	out := []dTarget{}
 	for _, key := range strings.Split(s.Spec.Inputs[paramFrom(st, "impact.apps")], ",") {
 		if key = strings.TrimSpace(key); key == "" {
 			continue
 		}
-		t := dTarget{App: key, Phase: "pending", Message: message, Patch: []dPatch{}, Environments: []dTargetEnv{}}
+		t := dTarget{App: key, Phase: ph, Patch: []dPatch{}, Environments: []dTargetEnv{},
+			Order: append([]string{"publish"}, f.Spec.Phases...)}
+		if ph == "planning" && len(f.Spec.Steps) > 0 {
+			t.Message = f.Spec.Steps[0].Name // the conductor's first step, running
+		}
 		if app, err := ix.appOf(key); err == nil {
 			t.Project = app.Spec.GitlabPath
 			for _, d := range ix.deploymentsOf(app.Namespace, app.Name) {
@@ -552,4 +583,15 @@ func (ix *index) startTargets(s *v1alpha1.Run, st *v1alpha1.FlowStage, message s
 		out = append(out, t)
 	}
 	return out
+}
+
+// campaignOrder: the steps of a campaign started in ns, in order: the publication, then the phases
+// of the flow conducting it (nil when no conductor's flow is there).
+func (ix *index) campaignOrder(ns string) []string {
+	for _, f := range all[*v1alpha1.Flow](ix, "Flow") {
+		if f.Namespace == ns && f.Spec.Source == "ao" {
+			return append([]string{"publish"}, f.Spec.Phases...)
+		}
+	}
+	return nil
 }
