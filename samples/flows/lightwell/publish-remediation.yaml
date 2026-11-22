@@ -15,6 +15,7 @@ spec:
     - {name: VERSION, description: The version the apps run (the remediation is built on it)}
     - {name: GUID, description: The tenant}
     - {name: SCRIPT_URL, description: The module's publish script}
+    - {name: APPS, description: "The apps it is for (app~namespace, comma separated)", default: ""}
   results:
     - {name: ARTIFACT_VERSION, description: The remediated version published}
     - {name: EAGLEEYE_RECORD, description: The published artifact, for EagleEye}
@@ -27,12 +28,14 @@ spec:
         - {name: VERSION, value: $(params.VERSION)}
         - {name: GUID, value: $(params.GUID)}
         - {name: SCRIPT_URL, value: $(params.SCRIPT_URL)}
+        - {name: APPS, value: $(params.APPS)}
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
         coords=${PACKAGE#pkg:maven/}
         group=${coords%%/*}; artifact=${coords#*/}; artifact=${artifact%%@*}
         group_path=${group//.//}
+        since=$(date -u +%FT%TZ)
         # the next free rhlw-NNNNN for this version in the remediated repository
         ns=lightwell-nexus-$GUID
         host=$(oc get route nexus -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null || oc get route -n "$ns" -o jsonpath='{.items[0].spec.host}')
@@ -52,6 +55,22 @@ spec:
         printf '%s' "$version" > "$(results.ARTIFACT_VERSION.path)"
         printf '{"role": "artifact", "title": "%s %s", "url": "https://%s/#browse/browse:lightwell-remediated:%s", "ids": {"artifact-version": "%s"}}' \
           "$artifact" "$version" "$host" "$group_path%2F$artifact%2F$version" "$version" > "$(results.EAGLEEYE_RECORD.path)"
+        # Argo CD reads the deployment repo as soon as the apps' fixes are built (refresh-argocd.yaml);
+        # detached, so the publication does not wait for the campaign
+        apps=$(tr ',' '\n' <<<"$APPS" | sed 's/~.*//' | grep . | tr '\n' ' ' || true)
+        if [ -n "$apps" ]; then
+          oc create -f - -o name <<RUN || echo "warning: Argo CD refresh not started"
+        apiVersion: tekton.dev/v1
+        kind: PipelineRun
+        metadata: {generateName: refresh-argocd-after-builds-}
+        spec:
+          pipelineRef: {name: refresh-argocd-after-builds}
+          timeouts: {pipeline: 3h}
+          params:
+            - {name: apps, value: "$apps"}
+            - {name: since, value: "$since"}
+        RUN
+        fi
 ---
 apiVersion: tekton.dev/v1
 kind: Pipeline
@@ -83,3 +102,4 @@ spec:
         - {name: VERSION, value: $(params.VERSION)}
         - {name: GUID, value: $(params.GUID)}
         - {name: SCRIPT_URL, value: $(params.SCRIPT_URL)}
+        - {name: APPS, value: $(params.APPS)}
