@@ -34,10 +34,12 @@ type dAdaptRun struct {
 }
 
 type dAdaptIssue struct {
-	IID   string `json:"iid"`
-	Title string `json:"title,omitempty"`
-	URL   string `json:"url"`
-	State string `json:"state,omitempty"`
+	IID string `json:"iid"`
+	// Author opened it (the agent, for a plan).
+	Author string `json:"author,omitempty"`
+	Title  string `json:"title,omitempty"`
+	URL    string `json:"url"`
+	State  string `json:"state,omitempty"`
 }
 
 type dAdaptCommand struct {
@@ -145,7 +147,7 @@ func (ix *index) adaptOf(app *v1alpha1.App, project, iid string, check *v1alpha1
 		}
 	}
 	if issue != nil {
-		a.Issue = &dAdaptIssue{IID: issue.Status.Number, Title: issue.Status.Title, URL: firstURL(issue.Status.Links), State: issue.Status.TicketState}
+		a.Issue = &dAdaptIssue{IID: issue.Status.Number, Author: issue.Status.Identifiers["author"], Title: issue.Status.Title, URL: firstURL(issue.Status.Links), State: issue.Status.TicketState}
 		num := strings.TrimPrefix(issue.Status.Number, "#")
 		// the agent's fixes: its runs on the plan issue
 		var fixes []*v1alpha1.Run

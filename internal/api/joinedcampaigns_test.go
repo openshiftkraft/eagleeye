@@ -120,3 +120,55 @@ func TestJoinedCampaigns(t *testing.T) {
 		t.Fatalf("not joined: %+v", cs)
 	}
 }
+
+// A change's red path: its checks failed, the agent's plan run (naming the merge request) opened an
+// issue the merge request is mentioned in, a person commented a command on it, the agent's fix run
+// (naming the issue) followed, then the checks of the fix passed.
+func TestAdaptOf(t *testing.T) {
+	ns := "build-t1"
+	om := func(name string) metav1.ObjectMeta { return metav1.ObjectMeta{Name: name, Namespace: ns} }
+	app := &v1alpha1.App{ObjectMeta: om("svc"), Spec: v1alpha1.AppSpec{GitlabPath: "acme/svc"}}
+	refs := map[string]string{"project": "bundle.project_path", "change": "bundle.mr_iid", "issue": "bundle.issue_iid", "mode": "mode"}
+	flow := &v1alpha1.Flow{ObjectMeta: om("adapt"), Spec: v1alpha1.FlowSpec{Stages: []v1alpha1.FlowStage{{Stage: 1, Refs: refs}}}}
+	run := func(name, bundle, mode string, start int, state v1alpha1.State) *v1alpha1.Run {
+		r := &v1alpha1.Run{ObjectMeta: om(name), Spec: v1alpha1.RunSpec{Flow: "adapt", Inputs: map[string]string{"bundle": bundle, "mode": mode}}}
+		r.Status.StartedAt, r.Status.State = at(start), state
+		return r
+	}
+	plan := run("plan-1", `{"project_path":"acme/svc","mr_iid":2}`, "plan", 5, v1alpha1.Succeeded)
+	fix := run("fix-1", `{"project_path":"acme/svc","mr_iid":0,"issue_iid":1}`, "apply", 20, v1alpha1.Succeeded)
+	other := run("plan-x", `{"project_path":"acme/other","mr_iid":2}`, "plan", 6, v1alpha1.Succeeded)
+	issue := &v1alpha1.WorkItem{ObjectMeta: metav1.ObjectMeta{Name: "svc-issue-1", Namespace: ns, Labels: map[string]string{v1alpha1.LabelApp: "svc"}},
+		Spec: v1alpha1.WorkItemSpec{Provider: "gitlab"}}
+	issue.Status.Number, issue.Status.Title, issue.Status.StartedAt = "#1", "fix: adapt", at(6)
+	issue.Status.Identifiers = map[string]string{"author": "agent-bot"}
+	issue.Status.MentionedIn = []string{"!2"}
+	issue.Status.Commands = []v1alpha1.Command{{Command: "approve-plan", By: "jc", At: *at(19), URL: "u#note_1"}}
+	check := &v1alpha1.Check{ObjectMeta: om("svc-mr-2-pipeline"), Spec: v1alpha1.CheckSpec{Change: "svc-mr-2", Kind: "prPipeline"}}
+	check.Status.Runs = []v1alpha1.CheckRun{{Name: "pr-1", State: v1alpha1.Failed, StartedAt: at(3)}, {Name: "pr-2", State: v1alpha1.Succeeded, StartedAt: at(22)}}
+	ix := testIndex(map[string][]client.Object{"Flow": {flow}, "Run": {plan, fix, other}, "WorkItem": {issue}})
+
+	a := ix.adaptOf(app, "acme/svc", "2", check)
+	if a == nil || a.Failed == nil || a.Failed.Name != "pr-1" {
+		t.Fatalf("failed check: %+v", a)
+	}
+	if a.Plan == nil || a.Plan.Name != "plan-1" || a.Plan.Mode != "plan" {
+		t.Fatalf("plan: %+v", a.Plan)
+	}
+	if a.Issue == nil || a.Issue.IID != "#1" || a.Issue.Author != "agent-bot" {
+		t.Fatalf("issue: %+v", a.Issue)
+	}
+	if a.Approval == nil || a.Approval.Command != "/approve-plan" || a.Approval.By != "jc" {
+		t.Fatalf("approval: %+v", a.Approval)
+	}
+	if len(a.Fixes) != 1 || a.Fixes[0].Name != "fix-1" {
+		t.Fatalf("fixes: %+v", a.Fixes)
+	}
+	if a.Checks == nil || a.Checks.Name != "pr-2" || a.Checks.State != "Succeeded" {
+		t.Fatalf("checks of the fix: %+v", a.Checks)
+	}
+	// a change whose checks never failed and that no agent touched has no red path
+	if got := ix.adaptOf(app, "acme/svc", "3", nil); got != nil {
+		t.Fatalf("green change: %+v", got)
+	}
+}

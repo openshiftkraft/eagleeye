@@ -732,6 +732,8 @@ type dChain struct {
 	SupersededBy any                `json:"supersededBy"`
 	Steps        []dStep            `json:"steps"`
 	Status       dStatus            `json:"status"`
+	// Adapt is the change's red path (its checks failed and an agent fixed it), when it took one.
+	Adapt *dAdapt `json:"adapt,omitempty"`
 }
 
 type dChainRelease struct {
@@ -1018,18 +1020,21 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		}
 		mr := &dChainMR{dMR: ix.mrOf(ch), CreatedAt: ts(ch.Status.StartedAt), Actor: agent}
 		c.MergeRequest = mr
+		var prCheck *v1alpha1.Check
 		for _, chk := range all[*v1alpha1.Check](ix, "Check") {
 			if chk.Namespace != a.Namespace || chk.Spec.Change != ch.Name {
 				continue
 			}
 			switch chk.Spec.Kind {
 			case "prPipeline":
+				prCheck = chk
 				u := linkOf(chk.Status.Links, "pipelineRun")
 				c.Check = &dRun{Name: lastSegment(u), Status: string(chk.Status.State), Start: ts(chk.Status.StartedAt),
 					End: ts(chk.Status.FinishedAt), URL: u, Images: []dImage{}, Tests: chk.Status.Summary}
 				c.Check = ix.withTests(c.Check, a.Namespace, "change", "", "", ch.Name)
 			}
 		}
+		c.Adapt = ix.adaptOf(a, a.Spec.GitlabPath, mr.IID, prCheck)
 		for _, chk := range all[*v1alpha1.Check](ix, "Check") {
 			if chk.Namespace == a.Namespace && chk.Spec.Change == ch.Name && chk.Spec.Kind == "verify" && c.Check != nil {
 				c.Check.Tests = chk.Status.Summary

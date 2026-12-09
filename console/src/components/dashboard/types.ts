@@ -215,6 +215,8 @@ export type ChainDeployment = {
   branchUrl?: string | null;
 };
 export type Chain = {
+  /** the change's red path: its checks failed and an agent fixed it */
+  adapt?: Adapt;
   sha: string;
   short: string;
   gitlabUrl: string;
@@ -288,7 +290,7 @@ export type AdaptRun = { name: string; url?: string; state: string; mode?: strin
 export type Adapt = {
   failed?: AdaptRun;
   plan?: AdaptRun;
-  issue?: { iid: string; title?: string; url: string; state?: string };
+  issue?: { iid: string; title?: string; url: string; state?: string; author?: string };
   approval?: { command: string; by?: string; at: string; url?: string };
   fixes?: AdaptRun[];
   checks?: AdaptRun;

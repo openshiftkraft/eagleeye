@@ -38,7 +38,7 @@ import { BOXED, Ext, GateChips, RunLine, TraceLink, When, attestationUrl, digest
 import { BASE, CHAIN, CVE } from './plugin';
 import { AppPicker, SearchSelect, defaultApp } from './SearchSelect';
 import type {
-  Chain, ChainActor, ChainDeployment, ChainPromotion, ChainRelease, ChainStep, ChainView, TracesConfig,
+  Adapt, AdaptRun, Chain, ChainActor, ChainDeployment, ChainPromotion, ChainRelease, ChainStep, ChainView, TracesConfig,
 } from './types';
 
 /** Route of this page: /<plugin>-chain?app=<app>&sha=<commit>. */
@@ -104,6 +104,7 @@ const HELP = {
   branch: 'Where the change was developed, apart from main. Its name starts with the issue number, so the branch points to its issue.',
   commits: 'The code changes made on the branch. Each message says "Refs #<issue>"; commits written with an AI agent carry an "Assisted-by" trailer.',
   mr: 'The request to merge the branch into main. CI tests it, a maintainer reviews and merges it, and "Closes #<issue>" closes the issue.',
+  agent: 'The checks failed: an agent planned a fix in an issue, a person approved it there, and the agent pushed the fix onto the same merge request.',
   main: 'The merge commit on the protected main branch. Everything delivered below is built from this exact commit.',
   build: 'The main pipeline: tests, container images tagged with the commit, provenance signed by Tekton Chains, and every environment rendered with those exact images.',
   promotion: 'GitOps Promoter\'s merge request into this environment\'s branch. Its gates (provenance, same release, previous environment healthy) must pass; dev and qa merge automatically, prod waits for a person.',
@@ -241,6 +242,38 @@ const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep; app?
   </Node>
 );
 
+/** A run on the red path, linked to where it ran, with its state. */
+const AdaptRunLine: FC<{ r?: AdaptRun; what: string }> = ({ r, what }) => {
+  if (!r) return null;
+  const color = r.state === 'Succeeded' ? 'green' : r.state === 'Failed' ? 'red' : 'blue';
+  const word = r.state === 'Succeeded' ? 'passed' : r.state === 'Failed' ? 'failed' : 'running';
+  const link = r.url?.startsWith('/') ? <Link to={r.url}>{what}</Link> : <Ext href={r.url || ''}>{what}</Ext>;
+  return <div>{link} <Label isCompact color={color}>{word}</Label> <Muted><When at={r.at} /></Muted></div>;
+};
+
+/** The red path between the merge request and main: failed checks, the agent's plan (issue), who
+ *  approved it, the agent's fix, the checks of the fix. */
+const AgentFixNode: FC<{ n: number; a: Adapt; traces?: TracesConfig | null }> = ({ n, a, traces }) => (
+  <Node n={n} title="Agent fix" help={HELP.agent} traces={traces}
+    actor={a.issue?.author ? { kind: 'agent', who: a.issue.author } : undefined}>
+    <AdaptRunLine r={a.failed} what="checks" />
+    {a.issue && (
+      <div>
+        <Ext href={a.issue.url}>{a.issue.iid}</Ext> {a.issue.title}
+        {a.plan && <div><Muted><Link to={a.plan.url || ''}>plan run</Link> <When at={a.plan.at} /></Muted></div>}
+      </div>
+    )}
+    {a.approval ? (
+      <div>
+        {a.approval.url ? <Ext href={a.approval.url}>{a.approval.command}</Ext> : a.approval.command}
+        <Muted> by {a.approval.by || '?'} <When at={a.approval.at} /></Muted>
+      </div>
+    ) : a.issue && <div><Label isCompact color="orange">waiting for approval</Label></div>}
+    {(a.fixes || []).map((f) => <AdaptRunLine key={f.name} r={f} what={`fix${f.mode && f.mode !== 'apply' ? ` (${f.mode})` : ''}`} />)}
+    <AdaptRunLine r={a.checks} what="checks" />
+  </Node>
+);
+
 /** A commit that reached main without issue or merge request: one warning instead of four empty boxes. */
 const DirectCommitBox: FC<{ c: Chain }> = ({ c }) => (
   <Card isCompact style={{ ...BOXED, width: 400, height: '100%' }}>
@@ -323,6 +356,7 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> =
         </>
       )}
     </Node>,
+    ...(c.adapt ? [<AgentFixNode key="agent" n={++n} a={c.adapt} traces={traces} />] : []),
   ];
 
   const mainN = ++n;
