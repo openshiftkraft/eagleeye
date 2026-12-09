@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,30 +32,77 @@ func load(ctx context.Context, c client.Reader, ns string) (*index, error) {
 		"Promotion": &v1alpha1.PromotionList{}, "Flow": &v1alpha1.FlowList{}, "StepRun": &v1alpha1.StepRunList{},
 		"TestRun": &v1alpha1.TestRunList{},
 	}
-	// the kinds are listed in parallel: a view waits for the slowest list, not for their sum
+	nss := []string{ns}
+	if ns == "" {
+		// a viewer who cannot list cluster-wide (a tenant's user) sees their own projects' objects
+		var err error
+		if nss, err = viewerNamespaces(ctx, c); err != nil {
+			return nil, err
+		}
+	}
+	// the kinds (and namespaces) are listed in parallel: a view waits for the slowest list, not for their sum
 	var wg sync.WaitGroup
-	errs := make(chan error, len(lists))
-	for _, l := range lists {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := listRetried(ctx, c, l, ns); err != nil {
-				errs <- err
-			}
-		}()
+	var mu sync.Mutex
+	errs := make(chan error, len(lists)*len(nss))
+	for kind, proto := range lists {
+		for _, n := range nss {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				l := proto.DeepCopyObject().(client.ObjectList)
+				if err := listRetried(ctx, c, l, n); err != nil {
+					if n != "" && apierrors.IsForbidden(err) {
+						return // a kind this viewer may not read there
+					}
+					errs <- err
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				for _, o := range items(l) {
+					ix.objs[o.GetNamespace()+"/"+kind+"/"+o.GetName()] = o
+					ix.byKind[kind] = append(ix.byKind[kind], o)
+				}
+			}()
+		}
 	}
 	wg.Wait()
 	close(errs)
 	if err := <-errs; err != nil {
 		return nil, err
 	}
-	for kind, l := range lists {
-		for _, o := range items(l) {
-			ix.objs[o.GetNamespace()+"/"+kind+"/"+o.GetName()] = o
-			ix.byKind[kind] = append(ix.byKind[kind], o)
-		}
-	}
 	return ix, nil
+}
+
+// viewerNamespaces: every namespace ("") when the viewer can list EagleEye objects cluster-wide,
+// else those of their projects that hold any (a Flow, an App, a Run or an Advisory).
+func viewerNamespaces(ctx context.Context, c client.Reader) ([]string, error) {
+	projects, err := namespaces(ctx, c, &v1alpha1.RunList{})
+	if err != nil || len(projects) == 1 && projects[0] == "" {
+		return projects, err
+	}
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		out []string
+	)
+	for _, p := range projects {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, l := range []client.ObjectList{&v1alpha1.FlowList{}, &v1alpha1.AppList{}, &v1alpha1.RunList{}, &v1alpha1.AdvisoryList{}} {
+				if err := c.List(ctx, l, client.InNamespace(p), client.Limit(1)); err == nil && meta.LenList(l) > 0 {
+					mu.Lock()
+					out = append(out, p)
+					mu.Unlock()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	slices.Sort(out)
+	return out, nil
 }
 
 func items(l client.ObjectList) []client.Object {
