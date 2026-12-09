@@ -398,6 +398,18 @@ func (ix *index) mrOf(ch *v1alpha1.Change) dMR {
 	return m
 }
 
+// buildStep is the chain's Build step: done once the build succeeded, current while it runs or
+// when it failed.
+func buildStep(b *v1alpha1.Build) dStep {
+	switch b.Status.BuildState {
+	case "Succeeded":
+		return dStep{Key: "build", State: "done"}
+	case "Failed":
+		return dStep{Key: "build", State: "current", Failed: &dStepFailed{What: "the build failed", URL: linkOf(b.Status.Links, "pipelineRun")}}
+	}
+	return dStep{Key: "build", State: "current", Doing: "building and signing the images"}
+}
+
 func runOfBuild(b *v1alpha1.Build) *dRun {
 	r := &dRun{
 		Name: lastSegment(linkOf(b.Status.Links, "pipelineRun")), Pipeline: b.Status.Identifiers["statusName"],
@@ -693,6 +705,13 @@ type dStep struct {
 	State  string       `json:"state"`
 	Doing  string       `json:"doing,omitempty"`
 	Action *dStepAction `json:"action,omitempty"`
+	Failed *dStepFailed `json:"failed,omitempty"`
+}
+
+// dStepFailed: why the current step failed, and where.
+type dStepFailed struct {
+	What string `json:"what"`
+	URL  string `json:"url,omitempty"`
 }
 
 type dStatus struct {
@@ -959,7 +978,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		steps = append(steps, dStep{Key: "change", State: "done"}, dStep{Key: "main", State: "done"})
 		if b, ok := ix.buildOf(a.Namespace, r.SHA); ok {
 			c.Build = ix.withTests(runOfBuild(b), a.Namespace, "build", b.Status.Identifiers["commitSha"], "", "")
-			steps = append(steps, dStep{Key: "build", State: "done"})
+			steps = append(steps, buildStep(b))
 		}
 	} else {
 		ch, ar := r.change, r.appRun
@@ -1067,7 +1086,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		}
 		if ok {
 			c.Build = ix.withTests(runOfBuild(b), a.Namespace, "build", b.Status.Identifiers["commitSha"], "", "")
-			steps = append(steps, dStep{Key: "build", State: "done"})
+			steps = append(steps, buildStep(b))
 		} else {
 			steps = append(steps, dStep{Key: "build", State: "next"})
 		}
@@ -1077,6 +1096,16 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 	}
 	var waitingStep *dStep
 	deps := ix.deploymentsOf(a.Namespace, a.Name)
+	// the build promoted the commit (it succeeded): the first environment not running it yet is the
+	// one Argo CD is deploying it to
+	built := c.Build != nil && c.Build.Status == "Succeeded"
+	deploying := ""
+	for _, d := range deps {
+		if !slices.Contains(r.Envs, d.Spec.Environment) && built && linkOf(d.Status.Links, "deployRepo") != "" {
+			deploying = d.Spec.Environment
+			break
+		}
+	}
 	for _, d := range deps {
 		env := d.Spec.Environment
 		reached := slices.Contains(r.Envs, env)
@@ -1107,9 +1136,13 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 					URL: firstURL(g.Status.Links)})
 			}
 		}
-		if reached {
+		if reached || env == deploying {
 			p.State = "merged"
-			steps = append(steps, dStep{Key: "promotion:" + env, State: "done"}, dStep{Key: "deployment:" + env, State: "done"})
+			dep := dStep{Key: "deployment:" + env, State: "done"}
+			if !reached {
+				dep = dStep{Key: "deployment:" + env, State: "current", Doing: "Argo CD is deploying " + short(r.SHA, 7)}
+			}
+			steps = append(steps, dStep{Key: "promotion:" + env, State: "done"}, dep)
 			cd := dChainDeployment{Env: env, Namespace: envNamespace(d), ArgoURL: linkOf(d.Status.Links, "argoApp"),
 				EnvironmentsURL: gitlabURL + "/-/environments"}
 			if u := linkOf(d.Status.Links, "workload"); u != "" {
@@ -1126,7 +1159,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 				}
 			}
 			for _, h := range d.Status.History {
-				if strings.HasPrefix(r.SHA, h.Revision) {
+				if reached && strings.HasPrefix(r.SHA, h.Revision) {
 					cd.At = tsv(h.At)
 				}
 			}
@@ -1157,6 +1190,8 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		c.Status = dStatus{Label: "waiting-for-person", Text: running + "; waiting for a person to " + waitingStep.Action.What}
 	case len(r.Envs) > 0 && len(r.Envs) == len(deps):
 		c.Status = dStatus{Label: "released", Text: running}
+	case deploying != "":
+		c.Status = dStatus{Label: "in-progress", Text: "deploying to " + strings.ToUpper(deploying)}
 	case len(r.Envs) > 0:
 		c.Status = dStatus{Label: "in-progress", Text: running}
 	case r.change != nil && r.change.Status.MergeCommit == nil:

@@ -210,7 +210,7 @@ const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep; app?
   <Node n={n} inner title="Deployment" help={HELP.deployment} now={now} actor={{ kind: 'platform', who: 'Argo CD, verify pipeline' }}>
     {d && (
       <>
-        <Muted><When at={d.at} /></Muted>
+        {d.at && <Muted><When at={d.at} /></Muted>}
         {/* the app as deployed: its own box, the Argo CD application that deploys it next to its name */}
         <div style={{
           margin: 'var(--pf-t--global--spacer--sm) 0', padding: 'var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm)',
@@ -231,7 +231,7 @@ const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep; app?
             )}
           </div>
         </div>
-        <div><Muted>verified:</Muted> <RunLine run={d.verify} /></div>
+        {d.at && <div><Muted>verified:</Muted> <RunLine run={d.verify} /></div>}
         <div>
           {d.branchUrl && <Ext href={d.branchUrl}>manifests</Ext>}{' '}
           {d.environmentsUrl && <><Ext href={d.environmentsUrl}>GitLab</Ext>{' '}</>}

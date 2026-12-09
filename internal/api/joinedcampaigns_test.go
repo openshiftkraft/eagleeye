@@ -172,3 +172,60 @@ func TestAdaptOf(t *testing.T) {
 		t.Fatalf("green change: %+v", got)
 	}
 }
+
+// A merged change on its way to PROD: the build runs (current), then Argo CD deploys the commit the
+// build promoted (deployment current, the Argo CD app shown), then PROD runs it (released).
+func TestChainDelivery(t *testing.T) {
+	ns := "build-t1"
+	app := &v1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "svc", Namespace: ns}, Spec: v1alpha1.AppSpec{GitlabPath: "acme/svc"}}
+	ch := &v1alpha1.Change{ObjectMeta: metav1.ObjectMeta{Name: "svc-mr-1", Namespace: ns, Labels: map[string]string{v1alpha1.LabelApp: "svc"}}}
+	ch.Status.MRState, ch.Status.StartedAt = "merged", at(1)
+	ch.Status.Identifiers = map[string]string{"iid": "1"}
+	ch.Status.MergeCommit = &v1alpha1.Commit{SHA: "abcdef1234", At: *at(5)}
+	build := &v1alpha1.Build{ObjectMeta: metav1.ObjectMeta{Name: "svc-build", Namespace: ns}}
+	build.Status.Identifiers = map[string]string{"commitSha": "abcdef1234"}
+	dep := &v1alpha1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "svc-prod", Namespace: ns}, Spec: v1alpha1.DeploymentSpec{App: "svc", Environment: "prod"}}
+	dep.Status.Links = []v1alpha1.Link{{Kind: "argoApp", URL: "https://argo/app"}, {Kind: "deployRepo", URL: "https://gitlab/deploy", Label: "deploy"}}
+	dep.Status.History = []v1alpha1.Rollout{{Revision: "0000000", At: *at(0)}}
+	chainOf := func() *dChain {
+		ix := testIndex(map[string][]client.Object{"App": {app}, "Change": {ch}, "Build": {build}, "Deployment": {dep}})
+		rels := ix.releases(app)
+		return ix.chain(app, &rels[0])
+	}
+	stepOf := func(c *dChain, key string) dStep {
+		for _, s := range c.Steps {
+			if s.Key == key {
+				return s
+			}
+		}
+		t.Fatalf("no step %s in %+v", key, c.Steps)
+		return dStep{}
+	}
+
+	c := chainOf() // building
+	if s := stepOf(c, "build"); s.State != "current" || s.Doing == "" {
+		t.Fatalf("building: %+v", s)
+	}
+	if s := stepOf(c, "deployment:prod"); s.State != "next" || len(c.Deployments) != 0 {
+		t.Fatalf("building, prod: %+v %+v", s, c.Deployments)
+	}
+
+	build.Status.BuildState = "Succeeded" // built and promoted, Argo CD deploying
+	c = chainOf()
+	if s := stepOf(c, "build"); s.State != "done" {
+		t.Fatalf("built: %+v", s)
+	}
+	if s := stepOf(c, "deployment:prod"); s.State != "current" || s.Doing == "" {
+		t.Fatalf("deploying: %+v", s)
+	}
+	if len(c.Deployments) != 1 || c.Deployments[0].ArgoURL != "https://argo/app" || c.Deployments[0].At != "" ||
+		c.Status.Text != "deploying to PROD" {
+		t.Fatalf("deploying: %+v %+v", c.Deployments, c.Status)
+	}
+
+	dep.Status.History = append(dep.Status.History, v1alpha1.Rollout{Revision: "abcdef1", At: *at(9)}) // PROD runs it
+	c = chainOf()
+	if s := stepOf(c, "deployment:prod"); s.State != "done" || c.Deployments[0].At == "" || c.Status.Label != "released" {
+		t.Fatalf("released: %+v %+v %+v", s, c.Deployments, c.Status)
+	}
+}
