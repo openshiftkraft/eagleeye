@@ -135,73 +135,101 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []client.Object
-	for _, app := range res.Apps() {
+	// apps in parallel (a few at a time): a round takes about as long as the slowest app, not
+	// the sum of every app's calls
+	apps := res.Apps()
+	outs := make([][]client.Object, len(apps))
+	errs := make([]error, len(apps))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, app := range apps {
 		if app.GitlabPath == "" {
 			continue
 		}
-		p := "/projects/" + url.PathEscape(app.GitlabPath)
-		var prj project
-		if err := a.get(ctx, p, &prj); err != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			outs[i], errs[i] = a.observeApp(ctx, app)
+		}()
+	}
+	wg.Wait()
+	var out []client.Object
+	for i := range apps {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		out = append(out, outs[i]...)
+	}
+	return out, nil
+}
+
+// observeApp reads one app's project: its merge requests, their commits and closed issues, its
+// policy file and releases.
+func (a *Adapter) observeApp(ctx context.Context, app correlate.AppRef) ([]client.Object, error) {
+	var out []client.Object
+	p := "/projects/" + url.PathEscape(app.GitlabPath)
+	var prj project
+	if err := a.get(ctx, p, &prj); err != nil {
+		return nil, err
+	}
+	var mrs []mergeRequest
+	q := url.Values{"target_branch": {prj.DefaultBranch}, "state": {"all"}, "order_by": {"updated_at"},
+		"per_page": {fmt.Sprint(Recent)}}
+	if err := a.get(ctx, p+"/merge_requests?"+q.Encode(), &mrs); err != nil {
+		return nil, err
+	}
+	// merged MRs into other branches (promotions): who merged them
+	var others []mergeRequest
+	if err := a.get(ctx, p+"/merge_requests?"+url.Values{"state": {"merged"}, "order_by": {"updated_at"},
+		"per_page": {fmt.Sprint(Recent)}}.Encode(), &others); err != nil {
+		return nil, err
+	}
+	for _, mr := range others {
+		if mr.TargetBranch != prj.DefaultBranch {
+			out = append(out, Objects(app, prj.WebURL, prj.DefaultBranch, mr, nil, nil)...)
+		}
+	}
+	for _, mr := range mrs {
+		var commits []commit
+		if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/commits", p, mr.IID), &commits); err != nil {
 			return nil, err
 		}
-		var mrs []mergeRequest
-		q := url.Values{"target_branch": {prj.DefaultBranch}, "state": {"all"}, "order_by": {"updated_at"},
-			"per_page": {fmt.Sprint(Recent)}}
-		if err := a.get(ctx, p+"/merge_requests?"+q.Encode(), &mrs); err != nil {
+		var issues []issue
+		if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/closes_issues", p, mr.IID), &issues); err != nil {
 			return nil, err
 		}
-		// merged MRs into other branches (promotions): who merged them
-		var others []mergeRequest
-		if err := a.get(ctx, p+"/merge_requests?"+url.Values{"state": {"merged"}, "order_by": {"updated_at"},
-			"per_page": {fmt.Sprint(Recent)}}.Encode(), &others); err != nil {
-			return nil, err
-		}
-		for _, mr := range others {
-			if mr.TargetBranch != prj.DefaultBranch {
-				out = append(out, Objects(app, prj.WebURL, prj.DefaultBranch, mr, nil, nil)...)
-			}
-		}
-		for _, mr := range mrs {
-			var commits []commit
-			if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/commits", p, mr.IID), &commits); err != nil {
+		objs := Objects(app, prj.WebURL, prj.DefaultBranch, mr, commits, issues)
+		if mr.State == "merged" && mr.TargetBranch == prj.DefaultBranch {
+			if lost, err := a.lost(ctx, p, prj, mr); err != nil {
 				return nil, err
-			}
-			var issues []issue
-			if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/closes_issues", p, mr.IID), &issues); err != nil {
-				return nil, err
-			}
-			objs := Objects(app, prj.WebURL, prj.DefaultBranch, mr, commits, issues)
-			if mr.State == "merged" && mr.TargetBranch == prj.DefaultBranch {
-				if lost, err := a.lost(ctx, p, prj, mr); err != nil {
-					return nil, err
-				} else if lost != nil {
-					for _, o := range objs {
-						if ch, ok := o.(*v1alpha1.Change); ok {
-							ch.Status.Lost = lost
-						}
+			} else if lost != nil {
+				for _, o := range objs {
+					if ch, ok := o.(*v1alpha1.Change); ok {
+						ch.Status.Lost = lost
 					}
 				}
 			}
-			out = append(out, objs...)
 		}
-		if a.PolicyFile != "" {
-			pol, err := a.policy(ctx, p, prj.DefaultBranch)
-			if err != nil {
-				return nil, err
-			}
-			pol.URL = strings.TrimSuffix(prj.WebURL, "/") + "/-/blob/" + prj.DefaultBranch + "/" + a.PolicyFile
-			o := &v1alpha1.App{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "App"},
-				ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}
-			o.Status.Policy = pol
-			out = append(out, o)
-		}
-		rel, err := a.releases(ctx, app, p, prj.WebURL)
+		out = append(out, objs...)
+	}
+	if a.PolicyFile != "" {
+		pol, err := a.policy(ctx, p, prj.DefaultBranch)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, rel...)
+		pol.URL = strings.TrimSuffix(prj.WebURL, "/") + "/-/blob/" + prj.DefaultBranch + "/" + a.PolicyFile
+		o := &v1alpha1.App{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "App"},
+			ObjectMeta: metav1.ObjectMeta{Name: app.Name, Namespace: app.Namespace}}
+		o.Status.Policy = pol
+		out = append(out, o)
 	}
+	rel, err := a.releases(ctx, app, p, prj.WebURL)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, rel...)
 	return out, nil
 }
 

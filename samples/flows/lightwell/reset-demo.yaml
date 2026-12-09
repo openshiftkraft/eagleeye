@@ -18,7 +18,7 @@ spec:
     - {name: baseline, type: string, description: title of the commit main goes back to (the newest one)}
     - {name: branch-prefix, type: string, description: remediation branches removed}
   results:
-    - {name: shas, description: the reset commits (space separated), each rebuilt by Pipelines as Code}
+    - {name: shas, description: "the reset commits (space separated), each rebuilt by Pipelines as Code"}
   steps:
     - name: reset
       image: registry.access.redhat.com/ubi9/python-39:latest

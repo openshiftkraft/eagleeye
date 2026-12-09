@@ -52,11 +52,25 @@ type TaskInfo struct {
 // Tasks finds the Task a pipeline task uses (nil when it cannot be read).
 type Tasks func(ns string, taskRef map[string]any) *TaskInfo
 
-// Flows reads the namespace's Pipelines and projects those annotated eagleeye.io/flow.
-func Flows(ctx context.Context, c client.Reader, ns string) ([]*v1alpha1.Flow, error) {
+// Flows reads the namespace's Pipelines and projects those annotated eagleeye.io/flow. extra gives
+// Pipelines more annotations (Pipeline name -> annotations, over their own), as configured for
+// Pipelines EagleEye does not own; they are not written.
+func Flows(ctx context.Context, c client.Reader, ns string, extra map[string]map[string]string) ([]*v1alpha1.Flow, error) {
 	pls, err := kube.List(ctx, c, Pipeline, ns)
 	if err != nil {
 		return nil, err
+	}
+	for i := range pls {
+		if add := extra[pls[i].GetName()]; len(add) > 0 {
+			anns := pls[i].GetAnnotations()
+			if anns == nil {
+				anns = map[string]string{}
+			}
+			for k, v := range add {
+				anns[k] = v
+			}
+			pls[i].SetAnnotations(anns)
+		}
 	}
 	cache := map[string]*TaskInfo{}
 	tasks := func(pns string, ref map[string]any) *TaskInfo {

@@ -1,0 +1,116 @@
+# EagleEye's tenants on a Lightwell v2 lab (rhpds/lightwell-workshop, v2-main): every attendee has a
+# tenant, namespaces <kind>-<guid> made by the workshop's tenant chart, its namespace
+# lightwell-tenant-<guid> labelled lightwell.guid=<guid> with ConfigMap tenant-integration (its
+# GitLab, TPA, Snow, Nexus URLs...). The operator finds them and gives each one what is below; a new
+# tenant is set up on its next round, one that goes away loses it (internal/tenants).
+#
+# Key tenants.yaml of ConfigMap eagleeye-system/eagleeye-tenants; the files under "include" are keys
+# of the same ConfigMap (hack/deploy-lightwell.sh makes it). Variables: ${TENANT} (the guid), every
+# key of tenant-integration (${GUID}, ${TPA_URL}, ${SNOW_URL}...), ${NAMESPACE} (build-<guid>),
+# ${EAGLEEYE_NAMESPACE}, the vars below; lookups ${secret:ns/name/key}, ${route:ns[/name]}.
+selector: lightwell.guid
+settings: tenant-integration
+# the tenant's Pipelines as Code namespace: its flows are recorded there, its EagleEye objects live
+# there, and its user can read it (views are read with the viewer's token: tenancy)
+namespace: build-${TENANT}
+vars:
+  SHOWROOM: ${route:user-${TENANT}-showroom}
+  # the advisories the CVE view shows (the workshop's: commons-text for benefits-mgmt-app, h2 for
+  # wire-transfer-svc...); "true" shows every high and critical one affecting the apps
+  ADVISORIES: CVE-2022-42889,CVE-2022-23221,CVE-2022-45868,CVE-2019-14379,CVE-2024-1597
+# the Pipelines people start from EagleEye (as themselves) and what they need
+# the lab's own Pipelines (its GitOps owns them: never written), read as EagleEye flows
+pipelines:
+  # a publication's intake: Snow parent and children, TPA blast radius, one Renovate job per app;
+  # joined to EagleEye's publication by the version it published
+  lightwell-intake:
+    eagleeye.io/flow: lightwell-intake
+    eagleeye.io/joins-on: version
+    eagleeye.io/phases: "intake: create-parent, query-tpa, generate-brief, create-children, create-renovate"
+  # the agent adapting the code when the MR's checks fail (/approve-plan or /tweak-plan on the plan issue)
+  adapt-plan:
+    eagleeye.io/flow: lightwell-adapt-plan
+    eagleeye.io/phases: "adapt: run-sandbox-session"
+include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml]
+manifests: |
+  # The tenant's Trusted Profile Analyzer: SBOMs named after the apps, the advisories affecting them
+  apiVersion: v1
+  kind: Secret
+  metadata: {name: eagleeye-engine-tpa-${TENANT}, namespace: ${EAGLEEYE_NAMESPACE}}
+  stringData:
+    type: tpa
+    url: ${TPA_URL}
+    consoleUrl: ${TPA_URL}
+    issuerUrl: ${KEYCLOAK_URL}/realms/${KEYCLOAK_TPA_REALM}
+    clientId: ${TPA_OAUTH_CLIENT_ID}
+    clientSecret: ${secret:build-${TENANT}/oidc-cli/client-secret}
+    match: name
+    namespace: ${NAMESPACE}
+    advisories: ${ADVISORIES}
+    minSeverity: high
+  ---
+  # The tenant's incidents (Snow): the intake's parent and its children, one per app
+  apiVersion: v1
+  kind: Secret
+  metadata: {name: eagleeye-engine-snow-${TENANT}, namespace: ${EAGLEEYE_NAMESPACE}}
+  stringData:
+    type: snow-mock
+    url: ${SNOW_URL}
+    namespace: ${NAMESPACE}
+    guid: ${TENANT}
+  ---
+  # publish-remediation (run by the pipeline service account) reads what the module's script reads:
+  # the tenant's Nexus and TPA credentials and routes
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata: {name: eagleeye-publish, namespace: lightwell-nexus-${TENANT}}
+  rules:
+    - {apiGroups: [""], resources: [secrets], resourceNames: [nexus-admin-secret], verbs: [get]}
+    - {apiGroups: [route.openshift.io], resources: [routes], verbs: [get, list]}
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata: {name: eagleeye-publish, namespace: lightwell-nexus-${TENANT}}
+  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-publish}
+  subjects: [{kind: ServiceAccount, name: pipeline, namespace: build-${TENANT}}]
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata: {name: eagleeye-publish, namespace: tpa-${TENANT}}
+  rules:
+    - {apiGroups: [""], resources: [secrets], resourceNames: [oidc-cli], verbs: [get]}
+    - {apiGroups: [route.openshift.io], resources: [routes], verbs: [get, list]}
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata: {name: eagleeye-publish, namespace: tpa-${TENANT}}
+  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-publish}
+  subjects: [{kind: ServiceAccount, name: pipeline, namespace: build-${TENANT}}]
+  ---
+  # reset-demo and refresh-argocd ask Argo CD to read the tenant's deployment repo
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata: {name: eagleeye-refresh-${TENANT}, namespace: openshift-gitops}
+  rules:
+    - {apiGroups: [argoproj.io], resources: [applications], resourceNames: [acme-apps-${TENANT}], verbs: [get, patch]}
+  ---
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata: {name: eagleeye-refresh-${TENANT}, namespace: openshift-gitops}
+  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-refresh-${TENANT}}
+  subjects: [{kind: ServiceAccount, name: pipeline, namespace: build-${TENANT}}]
+# Apps: one per Pipelines as Code repository of the tenant, deployed by the tenant's Argo CD app
+each:
+  - apiVersion: pipelinesascode.tekton.dev/v1alpha1
+    kind: Repository
+    namespace: build-${TENANT}
+    vars: {PROJECT: spec.url|path}
+    manifests: |
+      apiVersion: eagleeye.io/v1alpha1
+      kind: App
+      metadata: {name: ${NAME}, namespace: ${NAMESPACE}}
+      spec:
+        gitlabPath: ${PROJECT}
+        environments:
+          - name: prod
+            deploy: {engine: argocd, ref: {application: acme-apps-${TENANT}, workload: ${NAME}-prod}}

@@ -1,0 +1,55 @@
+package tenants
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// The Lightwell sample renders for a tenant: every object has a kind, a name and a namespace.
+func TestLightwellSample(t *testing.T) {
+	dir := "../../samples/flows/lightwell"
+	b, err := os.ReadFile(filepath.Join(dir, "tenants.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Files = map[string]string{}
+	for _, f := range c.Include {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Files[f] = string(b)
+	}
+	ts := c.Find(map[string]map[string]string{"lightwell-tenant-abcde": {"lightwell.guid": "abcde"}},
+		map[string]map[string]string{"lightwell-tenant-abcde": {"GUID": "abcde", "TPA_URL": "https://tpa-abcde", "SNOW_URL": "https://snow",
+			"KEYCLOAK_URL": "https://sso", "KEYCLOAK_TPA_REALM": "sso", "TPA_OAUTH_CLIENT_ID": "tpa-cli", "GITLAB_URL": "https://gitlab"}})
+	ts[0].Vars["EAGLEEYE_NAMESPACE"] = "eagleeye-system"
+	objs, err := c.Render(ts[0], Lookups{
+		Secret: func(ns, name, key string) (string, error) { return "s", nil },
+		Route:  func(ns, name string) (string, error) { return "https://showroom", nil },
+		List: func(apiVersion, kind, ns string) ([]unstructured.Unstructured, error) {
+			r := unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"url": "https://gitlab/acme-abcde/app1"}}}
+			r.SetName("app1")
+			return []unstructured.Unstructured{r}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		t.Logf("%s %s/%s", o.GetKind(), o.GetNamespace(), o.GetName())
+		if o.GetNamespace() == "" {
+			t.Errorf("%s %s: no namespace", o.GetKind(), o.GetName())
+		}
+	}
+	if len(objs) < 10 {
+		t.Fatalf("objects: %d", len(objs))
+	}
+}

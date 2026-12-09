@@ -288,7 +288,8 @@ export type CampaignTarget = {
   patch?: { component: string; package: string; from: string; to: string }[];
   issue?: { iid: number | string; url: string };
   mergeRequest?: { iid: number; url: string; title: string; state: string; checks: string | Record<string, { status: string; description?: string; url?: string }>; draft?: boolean;
-    mergedBy?: string; mergedAt?: string; mergeCommit?: string; author?: string; labels: string[] };
+    mergedBy?: string; mergedAt?: string; mergeCommit?: string; author?: string; labels: string[];
+    commitUrl?: string; mergeCommitUrl?: string };
   pipelineRun?: { name: string; status: string; url: string; message?: string };
   environments?: { name: string; namespace: string; state: string; versions: string[]; release?: string }[];
   /** what a merged fix waits for: the next environment and its promotion MR */

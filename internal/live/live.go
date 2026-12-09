@@ -17,7 +17,6 @@ import (
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 	"github.com/openshiftkraft/eagleeye/internal/adapter"
-	"github.com/openshiftkraft/eagleeye/internal/adapter/ao"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/argocd"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlab"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlabci"
@@ -128,26 +127,6 @@ func Build(ctx context.Context, name string, spec v1alpha1.EngineSpec, c client.
 		return trust(ctx, name)
 	}
 	switch spec.Type {
-	case "ao":
-		if err := need("url", "clientId"); err != nil {
-			return nil, err
-		}
-		secret, err := secrets(ctx, name, "clientSecret")
-		if err != nil {
-			return nil, err
-		}
-		hc, err := httpClient()
-		if err != nil {
-			return nil, err
-		}
-		hooks := map[string]string{}
-		for k, v := range cfg {
-			if flow, ok := strings.CutPrefix(k, "webhook."); ok {
-				hooks[flow] = v
-			}
-		}
-		return &ao.Adapter{Engine: name, BaseURL: cfg["url"], ClientID: cfg["clientId"], ClientSecret: secret,
-			Webhooks: hooks, HTTP: hc, Resolve: resolve}, nil
 	case "tekton":
 		if err := need("namespaces"); err != nil {
 			return nil, err

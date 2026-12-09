@@ -389,12 +389,16 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> =
 const ReleaseCard: FC<{ c: Chain }> = ({ c }) => {
   const step = c.steps.find((s) => s.key === 'release');
   const r = c.release;
+  // no GitLab Release object: released when every environment runs it, at the last arrival
+  const lastAt = c.deployments.map((d) => d.at).filter(Boolean).sort().pop() || undefined;
   return (
     <Card isCompact style={{ ...BOXED, marginBottom: 'var(--pf-t--global--spacer--lg)' }}>
       <CardHeader>
         <CardTitle>
           Release<Help text={HELP.release} />{' '}
-          {r ? <Ext href={r.url}>{r.tag}</Ext> : <Muted>not cut yet</Muted>}{' '}
+          {r ? <Ext href={r.url}>{r.tag}</Ext> : step?.state === 'done'
+            ? <Label isCompact color="green">released <When at={lastAt} /></Label>
+            : <Muted>not released yet</Muted>}{' '}
           {r && (r.released ? (
             <Label isCompact color="green">released <When at={r.at || undefined} /></Label>
           ) : (
@@ -417,9 +421,6 @@ const ReleaseCard: FC<{ c: Chain }> = ({ c }) => {
         <ActorBadge a={r?.actor || { kind: 'platform', who: 'hydrator' }} />
       </CardHeader>
       <CardBody>
-        {!r && !c.identity && (
-          <Muted>The main pipeline cuts the GitLab Release when it renders the environments, then each environment adds its line.</Muted>
-        )}
         {(r?.createdAt || c.identity) && (
           <ExpandableSection toggleText="Release details" isIndented>
             <Flex spaceItems={{ default: 'spaceItemsXl' }}>

@@ -365,6 +365,9 @@ func (ix *index) ticketOfChange(ns, change string) *v1alpha1.WorkItem {
 			}
 		}
 	}
+	if ch, ok := get[*v1alpha1.Change](ix, ns, "Change/"+change); ok {
+		return ix.joinedTicket(ch) // a campaign's ticket for the app (a publication's child incident)
+	}
 	return nil
 }
 
@@ -997,11 +1000,15 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 			})
 		}
 		if wi := ix.ticketOfChange(a.Namespace, ch.Name); wi != nil && len(c.Issues) == 0 {
+			who := conductor
+			if who == "" {
+				who = wi.Status.Identifiers["createdBy"] // the tool that opened it
+			}
 			c.Issues = append(c.Issues, dChainIssue{
 				dIssue: dIssue{IID: wi.Status.Number, Title: wi.Status.Title, URL: linkOf(wi.Status.Links, "incident"),
 					State: strings.ToLower(wi.Status.TicketState)},
-				Author: conductor, CreatedAt: ts(wi.Status.StartedAt),
-				Actor: dActor{Kind: "platform", Who: conductor},
+				Author: who, CreatedAt: ts(wi.Status.StartedAt),
+				Actor: dActor{Kind: "platform", Who: who},
 			})
 		}
 		mrURL := linkOf(ch.Status.Links, "mr")
@@ -1131,7 +1138,12 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		}
 		c.Promotions = append(c.Promotions, p)
 	}
-	steps = append(steps, dStep{Key: "release", State: "next"})
+	// released = every environment runs it (no GitLab Release object is needed for that)
+	rel := dStep{Key: "release", State: "next"}
+	if len(r.Envs) > 0 && len(r.Envs) == len(deps) {
+		rel.State = "done"
+	}
+	steps = append(steps, rel)
 	c.Steps = steps
 
 	running := "running in " + strings.ToUpper(strings.Join(r.Envs, ", "))
@@ -1365,6 +1377,9 @@ type dTargetMR struct {
 	MergedBy    string            `json:"mergedBy,omitempty"`
 	MergedAt    string            `json:"mergedAt,omitempty"`
 	MergeCommit string            `json:"mergeCommit,omitempty"`
+	// CommitURL is the change's last commit; MergeCommitURL the merge it made on the target branch.
+	CommitURL      string `json:"commitUrl,omitempty"`
+	MergeCommitURL string `json:"mergeCommitUrl,omitempty"`
 	Author      string            `json:"author,omitempty"`
 	Labels      []string          `json:"labels"`
 }
@@ -1581,7 +1596,7 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 		v.Campaigns = append(v.Campaigns, ix.campaign(r))
 	}
 	v.Campaigns = append(v.Campaigns, ix.flowCampaigns()...)
-	v.Campaigns = append(v.Campaigns, ix.aoCampaigns()...)
+	v.Campaigns = append(v.Campaigns, ix.joinedCampaigns()...)
 	if f, _ := ix.startFlow(""); f != nil {
 		v.CanPatch = true // a campaign flow is defined: the view offers to start one
 	}

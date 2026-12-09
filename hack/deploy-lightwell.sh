@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# EagleEye on a Lightwell lab, in one go: CRDs, plugin + API + operator, their
-# images built on the cluster, the plugin enabled in the console, GitLab, then each tenant.
-#   hack/deploy-lightwell.sh <guid> [<guid>...]
-# Run as cluster-admin from the lightwell branch; the images are built from the committed code (HEAD).
+# EagleEye on a Lightwell v2 lab, in one go: CRDs, plugin + API + operator, their
+# images built on the cluster, the plugin enabled in the console, the cluster-wide tools (GitLab,
+# Argo CD), and how tenants are found (ConfigMap eagleeye-tenants): the operator then sets up every
+# tenant there is, and every one that comes later, by itself.
+#   hack/deploy-lightwell.sh
+# Run as cluster-admin from the lightwell-v2 branch; the images are built from the committed code (HEAD).
 # Idempotent; secrets are created on the cluster and never printed. It starts the image builds and
 # returns: the Deployments roll out when the images exist (oc get builds -n eagleeye-console).
 # GITLAB_TOKEN (optional): a token for GitLab, else the lab's root token (Secret
-# gitlab/root-user-personal-token, as the workshop's own scripts use). ADVISORIES and SINCE are passed
-# to hack/setup-lightwell.sh.
+# gitlab/root-user-personal-token, as the workshop's own scripts use).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[ $# -ge 1 ] || { echo "usage: hack/deploy-lightwell.sh <guid> [<guid>...]" >&2; exit 1; }
 for tool in oc git jq envsubst python3; do
   command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }
 done
@@ -51,11 +51,19 @@ else
   echo "engine configured ($url)"
 fi
 
-echo "== 4. tenants"
-for guid in "$@"; do
-  echo "-- $guid"
-  ./hack/setup-lightwell.sh "$guid"
-done
+echo "== 4. Argo CD"
+gitops=https://$(oc get route openshift-gitops-server -n openshift-gitops -o jsonpath='{.spec.host}')
+console=https://$(oc get route console -n openshift-console -o jsonpath='{.spec.host}')
+oc create secret generic eagleeye-engine-argocd -n eagleeye-system --from-literal=type=argocd --from-literal=url="$gitops" \
+  --from-literal=consoleUrl="$console" --from-literal=namespace=openshift-gitops --dry-run=client -o yaml | oc apply -f - >/dev/null
+echo "engine configured ($gitops)"
+
+echo "== 5. tenants (found by the operator: samples/flows/lightwell/tenants.yaml)"
+dir=samples/flows/lightwell
+oc create configmap eagleeye-tenants -n eagleeye-system --from-file=tenants.yaml=$dir/tenants.yaml \
+  $(sed -n 's/^include: \[\(.*\)\]$/\1/p' $dir/tenants.yaml | tr -d ' ' | tr ',' '\n' | sed "s#.*#--from-file=&=$dir/&#") \
+  --dry-run=client -o yaml | oc apply -f - >/dev/null
+echo "tenants: $(oc get ns -l lightwell.guid -o jsonpath='{range .items[*]}{.metadata.labels.lightwell\.guid}{"\n"}{end}' | sort -u | tr '\n' ' ')"
 
 console=$(oc get route console -n openshift-console -o jsonpath='{.spec.host}')
 cat <<EOF

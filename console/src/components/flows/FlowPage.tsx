@@ -39,6 +39,8 @@ import { fetchDefinition, fetchFlow, fetchFlowRun, flowPath } from './api';
 import type { Definition } from './api';
 import type { FlowRunView, FlowStepDef, FlowView, StepView } from './api';
 import { FlowGraph } from './FlowGraph';
+import { fetchCve } from '../dashboard/api';
+import { campaignPath } from '../dashboard/plugin';
 import type { GraphStep } from './FlowGraph';
 
 // severity for a step run more than once (matrix, retries): the one that needs attention shows
@@ -263,6 +265,20 @@ export const FlowPage: FC = () => {
   const loadRun = useCallback(() => fetchFlowRun(namespace, runName), [namespace, runName]);
   const { data: run, error: runError } = usePolled(runName ? loadRun : null, 3000);
   const shown = run && run.name === runName ? run : undefined;
+  // the remediation campaign this run is part of, if any: a link back to it
+  const [campaign, setCampaign] = useState<string>();
+  useEffect(() => {
+    setCampaign(undefined);
+    if (!runName) return;
+    let live = true;
+    fetchCve()
+      .then((v) => {
+        const c = v.campaigns.find((x) => x.status.runs?.includes(`${namespace}/${runName}`));
+        if (live && c) setCampaign(c.name);
+      })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [namespace, runName]);
 
   const steps = useMemo(() => (flow ? graphSteps(flow, shown) : []), [flow, shown]);
   const def = flow?.graph.find((s) => s.id === selected);
@@ -314,6 +330,11 @@ export const FlowPage: FC = () => {
                   <FormSelectOption key={r.name} value={r.name} label={[when(r.startedAt), who(r.actor), r.state].filter(Boolean).join(' · ')} />
                 ))}
               </FormSelect>
+            </FlexItem>
+          )}
+          {campaign && (
+            <FlexItem>
+              <Link to={campaignPath(namespace, runName)}>Campaign {campaign}</Link>
             </FlexItem>
           )}
         </Flex>

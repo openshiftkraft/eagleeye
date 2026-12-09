@@ -12,7 +12,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
-	"github.com/openshiftkraft/eagleeye/internal/adapter/ao"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/gitlabci"
 )
 
@@ -21,9 +20,7 @@ func TestEngines(t *testing.T) {
 	clientgoscheme.AddToScheme(scheme)
 	v1alpha1.AddToScheme(scheme)
 	wf := &v1alpha1.Workflow{ObjectMeta: metav1.ObjectMeta{Name: "wf", Namespace: "eagleeye-system"}, Spec: v1alpha1.WorkflowSpec{
-		Conductor: "ao",
 		Engines: map[string]v1alpha1.EngineSpec{
-			"ao":     {Type: "ao", Config: map[string]string{"url": "https://aap", "clientId": "eagleeye", "webhook.start": "lw-start"}},
 			"gitlab": {Type: "gitlab-ci", Config: map[string]string{"url": "https://gitlab", "projects": "a/b, c/d"}},
 			"tekton": {Type: "tekton"}, // missing namespaces
 			"snow":   {Type: "events", Config: map[string]string{"source": "servicenow"}},
@@ -38,7 +35,7 @@ func TestEngines(t *testing.T) {
 		return s
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(wf, pf,
-		secret("ao", map[string]string{"clientSecret": "s3cret"}), secret("gitlab", map[string]string{"token": "glpat"})).Build()
+		secret("gitlab", map[string]string{"token": "glpat"})).Build()
 
 	engines, errs := Engines(context.Background(), c, "eagleeye-system", SecretsIn(c, "eagleeye-system"), nil)
 	msg := ""
@@ -49,10 +46,6 @@ func TestEngines(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Errorf("errors lack %q:\n%s", want, msg)
 		}
-	}
-	a, ok := engines["ao"].(*ao.Adapter)
-	if !ok || a.ClientSecret != "s3cret" || a.Webhooks["start"] != "lw-start" {
-		t.Errorf("ao = %+v", engines["ao"])
 	}
 	g, ok := engines["gitlab"].(*gitlabci.Adapter)
 	if !ok || g.Token != "glpat" || len(g.Projects) != 2 {

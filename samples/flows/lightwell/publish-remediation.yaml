@@ -18,7 +18,7 @@ spec:
     - {name: APPS, description: "The apps it is for (app~namespace, comma separated)", default: ""}
   results:
     - {name: ARTIFACT_VERSION, description: The remediated version published}
-    - {name: EAGLEEYE_RECORD, description: The published artifact, for EagleEye}
+    - {name: EAGLEEYE_RECORD, description: "The published artifact, for EagleEye"}
   steps:
     - name: publish
       # the Showroom terminal's image: oc, curl, python3 (what the module's script runs with)

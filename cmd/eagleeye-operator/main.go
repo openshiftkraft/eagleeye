@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +32,6 @@ import (
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/mcp"
-	aobridge "github.com/openshiftkraft/eagleeye/internal/bridge/ao"
 	bridge "github.com/openshiftkraft/eagleeye/internal/bridge/tekton"
 	promoterflows "github.com/openshiftkraft/eagleeye/internal/flowsource/promoter"
 	flowsource "github.com/openshiftkraft/eagleeye/internal/flowsource/tekton"
@@ -43,7 +43,7 @@ import (
 
 func main() {
 	ctrllog.SetLogger(logr.FromSlogHandler(slog.Default().Handler()))
-	interval := flag.Duration("interval", 30*time.Second, "time between observations")
+	interval := flag.Duration("interval", 3*time.Second, "time between observations")
 	once := flag.Bool("once", false, "observe and apply once, then exit")
 	secretsNS := flag.String("secrets-namespace", "eagleeye-system", "namespace of the eagleeye-engine-<name> Secrets")
 	templatesNS := flag.String("templates-namespace", "eagleeye-templates", "namespace of the onboarding template catalog (its end-to-end flow)")
@@ -61,7 +61,7 @@ func main() {
 // what each one knows under its own field manager. Engines are rebuilt every round, so a new or
 // changed workflow is picked up; an engine that fails is logged and the others still run.
 // flowsInterval is how often runs are recorded (the other readers follow --interval).
-const flowsInterval = 3 * time.Second
+const flowsInterval = time.Second
 
 // reading holds the engines being read (name -> true).
 var reading sync.Map
@@ -89,22 +89,30 @@ func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.D
 	}
 	// Flows (runs, steps, delegated runs, builds and checks) on their own loop: what people watch
 	// as it happens is not held back by the slower readers (GitLab, TPA, Tempo).
-	if once {
-		observeFlows(ctx, c, console, secretsNS, trust)
-	} else {
+	if !once {
+		// Tekton runs from watches: each round reads memory, not the API server
+		wc, err := withWatches(ctx, cfg, scheme, c)
+		if err != nil {
+			return err
+		}
 		go func() {
 			for {
 				t := time.Now()
-				observeFlows(ctx, c, console, secretsNS, trust)
+				observeFlows(ctx, wc, console, secretsNS, trust)
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(flowsInterval - time.Since(t)): // every 3 s from the last start
+				case <-time.After(flowsInterval - time.Since(t)): // every second from the last start
 				}
 			}
 		}()
 	}
 	for {
+		// tenants first: their tool Secrets and Apps are what the readers below use
+		syncTenants(ctx, c, secretsNS)
+		if once {
+			observeFlows(ctx, c, console, secretsNS, trust) // once: after the tenants, so theirs are read too
+		}
 		if err := syncTemplateFlows(ctx, c, templatesNS); err != nil {
 			slog.Error("template flows", "err", err)
 		}
@@ -124,6 +132,12 @@ func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.D
 			go func() {
 				defer wg.Done()
 				defer reading.Delete(name)
+				t := time.Now()
+				defer func() {
+					if d := time.Since(t); d > 5*time.Second {
+						slog.Warn("slow", "engine", name, "took", d.Round(time.Millisecond))
+					}
+				}()
 				objs, err := e.Observe(ctx)
 				if err == nil {
 					err = apply(ctx, c, name, labelled(objs, "engine-"+name))
@@ -155,23 +169,30 @@ func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.D
 	}
 }
 
-// observeFlows records the flows of every namespace that opted in (label eagleeye.io/enabled):
-// their Pipelines become Flows, their PipelineRuns Runs and StepRuns.
+// observeFlows records the flows of every namespace that opted in (label eagleeye.io/enabled) and of
+// every tenant found (syncTenants): their Pipelines become Flows, their PipelineRuns Runs and
+// StepRuns.
 func observeFlows(ctx context.Context, c client.Client, console, secretsNS string, trust live.Trust) {
-	var nss corev1.NamespaceList
-	if err := c.List(ctx, &nss, client.MatchingLabels{v1alpha1.LabelEnabled: "true"}); err != nil {
+	var labelled corev1.NamespaceList
+	if err := c.List(ctx, &labelled, client.MatchingLabels{v1alpha1.LabelEnabled: "true"}); err != nil {
 		slog.Error("flows", "err", err)
 		return
 	}
-	enabled := map[string]bool{}
-	for _, ns := range nss.Items {
-		enabled[ns.Name] = true
+	var names []string
+	for _, ns := range labelled.Items {
+		names = append(names, ns.Name)
 	}
+	tenantNamespaces.Range(func(k, _ any) bool {
+		if !slices.Contains(names, k.(string)) {
+			names = append(names, k.(string))
+		}
+		return true
+	})
 	var apps v1alpha1.AppList
 	if err := c.List(ctx, &apps); err != nil {
 		slog.Error("apps", "err", err)
 	}
-	// namespaces in parallel, AO beside them: a cycle takes as long as the slowest, not their sum
+	// namespaces in parallel: a cycle takes as long as the slowest, not their sum
 	var wg sync.WaitGroup
 	timed := func(what string, f func()) {
 		defer wg.Done()
@@ -181,13 +202,9 @@ func observeFlows(ctx context.Context, c client.Client, console, secretsNS strin
 			slog.Warn("slow", "reader", what, "took", d.Round(time.Millisecond))
 		}
 	}
-	wg.Add(1)
-	go timed("ao", func() { observeAO(ctx, c, secretsNS, trust, enabled) })
-	wg.Add(1)
-	go timed("ao flows", func() { conductAO(ctx, c, secretsNS, trust) })
-	for _, ns := range nss.Items {
+	for _, ns := range names {
 		wg.Add(1)
-		go timed("namespace "+ns.Name, func() { observeNamespace(ctx, c, ns.Name, apps.Items, console) })
+		go timed("namespace "+ns, func() { observeNamespace(ctx, c, ns, apps.Items, console) })
 	}
 	wg.Wait()
 }
@@ -195,7 +212,11 @@ func observeFlows(ctx context.Context, c client.Client, console, secretsNS strin
 // observeNamespace records one namespace's flows, runs, builds and checks.
 func observeNamespace(ctx context.Context, c client.Client, ns string, apps []v1alpha1.App, console string) {
 	{
-		flows, err := flowsource.Flows(ctx, c, ns)
+		var extra map[string]map[string]string
+		if v, ok := tenantPipelines.Load(ns); ok {
+			extra = v.(map[string]map[string]string)
+		}
+		flows, err := flowsource.Flows(ctx, c, ns, extra)
 		if err == nil {
 			err = syncFlows(ctx, c, ns, flows)
 		}
@@ -227,77 +248,6 @@ func observeNamespace(ctx context.Context, c client.Client, ns string, apps []v1
 			return
 		}
 		slog.Debug("flows", "namespace", ns, "flows", len(flows), "objects", len(objs))
-	}
-}
-
-// observeAO records the AO runs that are delegated phases (Secret eagleeye-ao: url, client_id,
-// client_secret; no Secret, no AO).
-func observeAO(ctx context.Context, c client.Client, secretsNS string, trust live.Trust, enabled map[string]bool) {
-	var sec corev1.Secret
-	if err := c.Get(ctx, client.ObjectKey{Namespace: secretsNS, Name: "eagleeye-ao"}, &sec); err != nil {
-		return
-	}
-	hc, err := trust(ctx, "ao")
-	if err != nil {
-		slog.Error("ao", "err", err)
-		return
-	}
-	a := &aobridge.Client{BaseURL: string(sec.Data["url"]), ClientID: string(sec.Data["client_id"]),
-		ClientSecret: string(sec.Data["client_secret"]), HTTP: hc}
-	objs, err := a.Observe(ctx, enabled)
-	if err == nil {
-		err = apply(ctx, c, aobridge.Name, objs)
-	}
-	if err != nil {
-		slog.Error("ao", "err", err)
-		return
-	}
-	slog.Info("ao", "objects", len(objs))
-}
-
-// conductAO records the flows AO conducts: one ConfigMap per AO project in the secrets namespace
-// (label eagleeye.io/conductor=ao, key flow.yaml) maps its workflows to a Flow, Runs and StepRuns.
-func conductAO(ctx context.Context, c client.Client, secretsNS string, trust live.Trust) {
-	var cms corev1.ConfigMapList
-	if err := c.List(ctx, &cms, client.InNamespace(secretsNS), client.MatchingLabels{aobridge.LabelConductor: "ao"}); err != nil {
-		slog.Error("ao flows", "err", err)
-		return
-	}
-	for _, cm := range cms.Items {
-		cfg, err := aobridge.ParseFlowConfig(cm.Data["flow.yaml"])
-		if err != nil {
-			slog.Error("ao flows", "config", cm.Name, "err", err)
-			continue
-		}
-		cfg.Mapping = cm.Namespace + "/" + cm.Name
-		var sec corev1.Secret
-		if err := c.Get(ctx, client.ObjectKey{Namespace: secretsNS, Name: cfg.Credentials}, &sec); err != nil {
-			slog.Error("ao flows", "config", cm.Name, "err", err)
-			continue
-		}
-		hc, err := trust(ctx, "ao")
-		if err != nil {
-			slog.Error("ao flows", "err", err)
-			return
-		}
-		a := &aobridge.Client{BaseURL: string(sec.Data["url"]), ClientID: string(sec.Data["client_id"]),
-			ClientSecret: string(sec.Data["client_secret"]), HTTP: hc}
-		t0 := time.Now()
-		o, err := a.Read(ctx, cfg)
-		t1 := time.Now()
-		if err != nil {
-			slog.Error("ao flows", "config", cm.Name, "err", err)
-			continue
-		}
-		objs := append([]client.Object{aobridge.ProjectFlow(cfg, o, a.BaseURL)}, aobridge.Conduct(cfg, o, a.BaseURL)...)
-		if err := apply(ctx, c, aobridge.ConductorName, objs); err != nil {
-			slog.Error("ao flows", "config", cm.Name, "err", err)
-			continue
-		}
-		if time.Since(t0) > 5*time.Second {
-			slog.Warn("slow", "ao config", cm.Name, "read", t1.Sub(t0).Round(time.Millisecond), "apply", time.Since(t1).Round(time.Millisecond), "objects", len(objs))
-		}
-		slog.Debug("ao flows", "config", cm.Name, "objects", len(objs))
 	}
 }
 

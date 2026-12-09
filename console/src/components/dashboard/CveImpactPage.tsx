@@ -31,9 +31,9 @@ import {
 } from '@patternfly/react-icons';
 import { ExpandableRowContent, Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { FC, ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import { advanceCampaign, deleteCampaign, fetchCve, startCampaign, usePolled } from './api';
 import { BOXED, Ext, When, envTitle } from './EnvironmentView';
@@ -214,14 +214,15 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
       title: 'Publish', key: 'publish', href: t.start.url,
       variant: pub === 'Succeeded' ? 'success' : pub === 'Failed' ? 'danger' : 'info',
       current: pub !== 'Succeeded' && pub !== 'Failed',
-      description: pub === 'Failed' ? t.message : pub !== 'Succeeded' ? <Spinner size="md" aria-label="publishing the remediated build" /> : undefined,
+      description: pub === 'Failed' ? 'failed' : pub !== 'Succeeded' ? <Spinner size="md" aria-label="publishing the remediated build" /> : undefined,
       descHref: t.start.url,
     } as Step] : []),
     {
+      // Prepare is the flow's own run (the tickets it opens are in the traceability chain); a plan is its issue
       title: (t.order || []).includes('prepare') ? 'Prepare' : 'Plan', key: (t.order || []).includes('prepare') ? 'prepare' : 'plan',
-      href: issueUrl || job('plan'),
+      href: (t.order || []).includes('prepare') ? job('plan') || issueUrl : issueUrl || job('plan'),
       variant: issueUrl || legacy ? 'success' : ph === 'failed' ? 'danger' : ph === 'planning' ? 'info' : 'pending',
-      current: ph === 'planning', description: ph === 'planning' ? t.message || 'the agent is writing the plan' : undefined, descHref: job('plan'),
+      current: ph === 'planning', description: ph === 'planning' ? <Spinner size="md" aria-label="preparing" /> : undefined, descHref: job('plan'),
     },
     {
       // approved on the plan issue, or in the tool the flow delegates the approval to (AO)
@@ -233,23 +234,25 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
       descHref: t.approval?.url || issueUrl,
     },
     {
-      title: 'Change', href: mr?.url || job('code'),
+      // the commit that makes the change (the merge request is the Merge step's)
+      title: 'Change', href: mr?.commitUrl || (mr ? `${mr.url}/diffs` : job('code')),
       variant: mr ? 'success' : ph === 'coding' ? 'info' : ph === 'failed' && t.approval ? 'danger' : 'pending',
-      current: ph === 'coding', description: ph === 'coding' ? t.message || 'the agent is making the change' : undefined, descHref: job('code'),
+      current: ph === 'coding', description: ph === 'coding' ? <Spinner size="md" aria-label="making the change" /> : undefined, descHref: job('code'),
     },
     {
       title: 'Checks', href: mr ? `${mr.url}/pipelines` : undefined,
       variant: merged || checks === 'success' ? 'success' : ph === 'retrying' ? 'info' : ph === 'needs-person' || checks === 'failed'
         ? 'danger' : mr ? 'info' : 'pending',
       current: ['checks', 'retrying', 'needs-person'].includes(ph),
-      description: ph === 'retrying' ? 'a check failed: the agent is fixing it' : ph === 'needs-person' ? t.message
-        : ph === 'checks' ? t.message || 'app pipeline and cve-verify running' : undefined,
+      description: ph === 'needs-person' ? 'failed'
+        : ph === 'checks' || ph === 'retrying' ? <Spinner size="md" aria-label="checks running" /> : undefined,
       descHref: ph === 'retrying' ? jobPath(lastRetry?.name) : mr ? `${mr.url}/pipelines` : undefined,
     },
     {
-      title: 'Merge', href: mr?.url,
+      // the merge request to merge while it waits, then the merge commit it made
+      title: 'Merge', href: merged && mr?.mergeCommitUrl ? mr.mergeCommitUrl : mr?.url,
       variant: merged ? 'success' : ph === 'review' ? 'warning' : 'pending',
-      current: ph === 'review', description: ph === 'review' ? 'waiting for a maintainer to merge' : undefined, descHref: mr?.url,
+      current: ph === 'review', descHref: mr?.url,
     },
     {
       title: 'Build', href: t.build?.url,
@@ -268,9 +271,7 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
           : isNext && kind === 'merge' ? t.next?.url || undefined : chain,
         variant: e.state === 'patched' ? 'success' : isNext ? (kind === 'merge' ? 'warning' : 'info') : 'pending',
         current: isNext,
-        description: isNext ? (kind === 'merge' ? 'merge the promotion' : kind === 'verify' ? 'verifying the deployment'
-          : kind === 'deploy' ? 'deploying' : 'promoting')
-          : undefined,
+        description: isNext && kind !== 'merge' ? <Spinner size="md" aria-label="deploying" /> : undefined,
         descHref: isNext && (kind === 'merge' || kind === 'deploy') ? t.next?.url || undefined : chain,
         key: 'deploy',
       };
@@ -282,7 +283,10 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
     const i = order.indexOf(st.key || st.title.toLowerCase());
     return i < 0 ? order.length : i;
   };
-  const ordered = order.length ? [...steps].sort((a, b) => rank(a) - rank(b)) : steps;
+  // a flow's order names its steps: those it does not name are not part of it
+  const ordered = order.length
+    ? steps.filter((st) => order.includes(st.key || st.title.toLowerCase())).sort((a, b) => rank(a) - rank(b))
+    : steps;
   // each conductor run (an Ansible Orchestrator workflow) on the step where it happens: the first
   // step of its phase (deploy: the first environment)
   const runs = t.runs || [];
@@ -648,6 +652,9 @@ const PatchModal: FC<{
   );
 };
 
+/** The page anchor of a campaign, by one of its runs (namespace/name). */
+const campaignAnchor = (run: string) => `campaign-${run.replace('/', '-')}`;
+
 /** CVE Remediation: which apps and environments run a vulnerable version, patch them, follow the fix. */
 export const CveImpactPage: FC = () => {
   // every 3 seconds: steps and statuses show as they happen
@@ -674,6 +681,18 @@ export const CveImpactPage: FC = () => {
     || c.spec.advisories.some((a) => sel.includes(a) || selAdvs.some((x) => x.id.toLowerCase() === a.toLowerCase())));
   const toggleAdv = (name: string, on: boolean) => setPicked(on ? [...sel, name] : sel.filter((n) => n !== name));
   // an advisory's impact: select it and go to its apps (vulnerable) or its campaigns (fixed)
+  // ?run=<namespace>/<run> (from a flow page): that run's campaign, its CVEs selected and scrolled to
+  const [search] = useSearchParams();
+  const fromRun = search.get('run');
+  const [opened, setOpened] = useState<string | null>(null);
+  useEffect(() => {
+    const run = fromRun;
+    const c = run && run !== opened ? recorded.find((x) => x.status.runs?.includes(run)) : undefined;
+    if (!run || !c) return;
+    setOpened(run);
+    setPicked(advisories.filter((a) => c.spec.advisories.some((x) => x === a.name || x.toLowerCase() === a.id.toLowerCase())).map((a) => a.name));
+    setTimeout(() => document.getElementById(campaignAnchor(run))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+  }, [fromRun, opened, recorded, advisories]);
   const focus = (name: string, section: string) => {
     setPicked([name]);
     setTimeout(() => document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
@@ -777,7 +796,12 @@ export const CveImpactPage: FC = () => {
               Remediation campaigns<Help text="Each campaign patches the selected applications for the selected CVEs. Per application: the issue, the bot's patch and tests, the merge request and who merged it, then each environment turning patched once its running image carries the fixed version." />
             </Title>
             {campaigns.length === 0 && <Muted>{sel.length ? 'No campaign for the selected CVEs.' : 'No campaign yet.'}</Muted>}
-            {campaigns.map((c) => <CampaignCard key={c.status.runs?.[0] || c.name} c={c} apps={v.apps} canPatch={v.canPatch} onChange={view.reload} />)}
+            {campaigns.map((c) => (
+              <div key={c.status.runs?.[0] || c.name} id={c.status.runs?.[0] ? campaignAnchor(c.status.runs[0]) : undefined}>
+                {(c.status.runs || []).map((x) => <span key={x} id={campaignAnchor(x)} />)}
+                <CampaignCard c={c} apps={v.apps} canPatch={v.canPatch} onChange={view.reload} />
+              </div>
+            ))}
           </>
         )}
       </PageSection>

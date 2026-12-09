@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -111,103 +112,129 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	// environments in parallel (a few at a time): each one is several reads of the cluster
+	ebs := a.bindings(res)
+	ds := make([]client.Object, len(ebs))
+	errs := make([]error, len(ebs))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, eb := range ebs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			ds[i], errs[i] = a.observeEnv(ctx, eb)
+		}()
+	}
+	wg.Wait()
 	var out []client.Object
-	for _, eb := range a.bindings(res) {
-		name, ns := eb.binding.Ref["application"], a.appNamespace(eb.binding)
-		app, err := kube.Get(ctx, a.C, Application, ns, name)
-		if err != nil {
-			continue // not deployed (yet), or not visible
+	for i := range ebs {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
-		links, err := a.links(ctx, eb.app.Namespace)
-		if err != nil {
-			return nil, err
+		if ds[i] != nil {
+			out = append(out, ds[i])
 		}
-		d := kube.Deployment(eb.app.Namespace, eb.app.Name+"-"+eb.env)
-		d.Spec.App, d.Spec.Environment = eb.app.Name, eb.env
-		health, sync := kube.Str(app.Object, "status", "health", "status"), kube.Str(app.Object, "status", "sync", "status")
-		d.Status.State, d.Status.Sync, d.Status.Health = State(health), sync, health
-		d.Status.Identifiers = map[string]string{"revision": short(kube.Str(app.Object, "status", "sync", "revision"))}
-		d.Status.Links = []v1alpha1.Link{{Kind: "argoApp", URL: fmt.Sprintf("%s/applications/%s/%s", strings.TrimRight(a.ArgoURL, "/"), ns, name), Label: "Argo CD"}}
-		if dest := kube.Str(app.Object, "spec", "destination", "namespace"); dest != "" && a.ConsoleURL != "" {
-			d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "consoleProject",
-				URL: strings.TrimRight(a.ConsoleURL, "/") + "/k8s/cluster/projects/" + dest, Label: "Project"})
-		}
-		d.Status.Image = links.image(app.Object, eb.app.Name)
-		if w := eb.binding.Ref["workload"]; w != "" {
-			// an Application deploying several apps: the app is its workload, with the health Argo CD
-			// reports for that resource
-			for _, r := range kube.Slice(app.Object, "status", "resources") {
-				m, _ := r.(map[string]any)
-				if kube.Str(m, "kind") == "Deployment" && kube.Str(m, "name") == w {
-					if h := kube.Str(m, "health", "status"); h != "" {
-						d.Status.State, d.Status.Health = State(h), h
-					}
-				}
-			}
-			if img := a.workloadImage(ctx, kube.Str(app.Object, "spec", "destination", "namespace"), w, eb.app.Name, links); img != nil {
-				d.Status.Image = img
-			}
-		}
-
-		hist := kube.Slice(app.Object, "status", "history")
-		for i := len(hist) - 1; i >= 0; i-- { // Argo CD lists oldest first
-			h, _ := hist[i].(map[string]any)
-			rev := kube.Str(h, "revision")
-			at := kube.Time(h, "deployedAt")
-			if at == nil {
-				continue
-			}
-			// an environment branch commit made by a promotion stands for the release it carries
-			src := short(rev)
-			if dry := links.dry[eb.env+"/"+src]; dry != "" {
-				src = dry
-			}
-			r := v1alpha1.Rollout{At: *at, Revision: src, Health: "", Change: links.change[src],
-				Build: links.build[src], Promotion: links.promotion[eb.env+"/"+src], Run: links.run[src]}
-			if i == len(hist)-1 {
-				r.Health, r.Image = health, d.Status.Image
-			}
-			d.Status.History = append(d.Status.History, r)
-		}
-		// a workload of an Application deploying several apps: the Application's revisions are the
-		// shared deployment repo's; the app's release is the commit its running image was built from
-		if eb.binding.Ref["workload"] != "" {
-			var at *metav1.Time
-			if len(d.Status.History) > 0 {
-				at = &d.Status.History[0].At
-			}
-			d.Status.History = nil
-			// the deployed workload, the running app (its Route) and the deployment repo's commits
-			dest := kube.Str(app.Object, "spec", "destination", "namespace")
-			if dest != "" && a.ConsoleURL != "" {
-				d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "workload", Label: eb.binding.Ref["workload"],
-					URL: strings.TrimRight(a.ConsoleURL, "/") + "/k8s/ns/" + dest + "/deployments/" + eb.binding.Ref["workload"]})
-			}
-			if rt, err := kube.Get(ctx, a.C, schema.GroupVersionKind{Group: "route.openshift.io", Version: "v1", Kind: "Route"}, dest, eb.binding.Ref["workload"]); err == nil {
-				if h := kube.Str(rt.Object, "spec", "host"); h != "" {
-					d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "app", URL: "https://" + h, Label: h})
-				}
-			}
-			if repo := strings.TrimSuffix(kube.Str(app.Object, "spec", "source", "repoURL"), ".git"); strings.HasPrefix(repo, "http") {
-				ref := kube.Str(app.Object, "spec", "source", "targetRevision")
-				if ref == "" || ref == "HEAD" {
-					ref = "main"
-				}
-				d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "deployRepo", URL: repo + "/-/commits/" + ref, Label: lastPath(repo)})
-			}
-			if img := d.Status.Image; img != nil && links.commit[img.Digest] != "" && at != nil {
-				src := short(links.commit[img.Digest])
-				d.Status.Identifiers["revision"] = src
-				d.Status.History = []v1alpha1.Rollout{{At: *at, Revision: src, Health: d.Status.Health, Image: img,
-					Change: links.change[src], Build: links.build[src], Run: links.run[src]}}
-			}
-		}
-		if d.Status.Events, err = a.events(ctx, ns, name); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
 	}
 	return out, nil
+}
+
+// observeEnv reads one app's environment: its Argo CD Application, workload, image and history.
+func (a *Adapter) observeEnv(ctx context.Context, eb envBinding) (client.Object, error) {
+	name, ns := eb.binding.Ref["application"], a.appNamespace(eb.binding)
+	app, err := kube.Get(ctx, a.C, Application, ns, name)
+	if err != nil {
+		return nil, nil // not deployed (yet), or not visible
+	}
+	links, err := a.links(ctx, eb.app.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	d := kube.Deployment(eb.app.Namespace, eb.app.Name+"-"+eb.env)
+	d.Spec.App, d.Spec.Environment = eb.app.Name, eb.env
+	health, sync := kube.Str(app.Object, "status", "health", "status"), kube.Str(app.Object, "status", "sync", "status")
+	d.Status.State, d.Status.Sync, d.Status.Health = State(health), sync, health
+	d.Status.Identifiers = map[string]string{"revision": short(kube.Str(app.Object, "status", "sync", "revision"))}
+	d.Status.Links = []v1alpha1.Link{{Kind: "argoApp", URL: fmt.Sprintf("%s/applications/%s/%s", strings.TrimRight(a.ArgoURL, "/"), ns, name), Label: "Argo CD"}}
+	if dest := kube.Str(app.Object, "spec", "destination", "namespace"); dest != "" && a.ConsoleURL != "" {
+		d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "consoleProject",
+			URL: strings.TrimRight(a.ConsoleURL, "/") + "/k8s/cluster/projects/" + dest, Label: "Project"})
+	}
+	d.Status.Image = links.image(app.Object, eb.app.Name)
+	if w := eb.binding.Ref["workload"]; w != "" {
+		// an Application deploying several apps: the app is its workload, with the health Argo CD
+		// reports for that resource
+		for _, r := range kube.Slice(app.Object, "status", "resources") {
+			m, _ := r.(map[string]any)
+			if kube.Str(m, "kind") == "Deployment" && kube.Str(m, "name") == w {
+				if h := kube.Str(m, "health", "status"); h != "" {
+					d.Status.State, d.Status.Health = State(h), h
+				}
+			}
+		}
+		if img := a.workloadImage(ctx, kube.Str(app.Object, "spec", "destination", "namespace"), w, eb.app.Name, links); img != nil {
+			d.Status.Image = img
+		}
+	}
+
+	hist := kube.Slice(app.Object, "status", "history")
+	for i := len(hist) - 1; i >= 0; i-- { // Argo CD lists oldest first
+		h, _ := hist[i].(map[string]any)
+		rev := kube.Str(h, "revision")
+		at := kube.Time(h, "deployedAt")
+		if at == nil {
+			continue
+		}
+		// an environment branch commit made by a promotion stands for the release it carries
+		src := short(rev)
+		if dry := links.dry[eb.env+"/"+src]; dry != "" {
+			src = dry
+		}
+		r := v1alpha1.Rollout{At: *at, Revision: src, Health: "", Change: links.change[src],
+			Build: links.build[src], Promotion: links.promotion[eb.env+"/"+src], Run: links.run[src]}
+		if i == len(hist)-1 {
+			r.Health, r.Image = health, d.Status.Image
+		}
+		d.Status.History = append(d.Status.History, r)
+	}
+	// a workload of an Application deploying several apps: the Application's revisions are the
+	// shared deployment repo's; the app's release is the commit its running image was built from
+	if eb.binding.Ref["workload"] != "" {
+		var at *metav1.Time
+		if len(d.Status.History) > 0 {
+			at = &d.Status.History[0].At
+		}
+		d.Status.History = nil
+		// the deployed workload, the running app (its Route) and the deployment repo's commits
+		dest := kube.Str(app.Object, "spec", "destination", "namespace")
+		if dest != "" && a.ConsoleURL != "" {
+			d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "workload", Label: eb.binding.Ref["workload"],
+				URL: strings.TrimRight(a.ConsoleURL, "/") + "/k8s/ns/" + dest + "/deployments/" + eb.binding.Ref["workload"]})
+		}
+		if rt, err := kube.Get(ctx, a.C, schema.GroupVersionKind{Group: "route.openshift.io", Version: "v1", Kind: "Route"}, dest, eb.binding.Ref["workload"]); err == nil {
+			if h := kube.Str(rt.Object, "spec", "host"); h != "" {
+				d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "app", URL: "https://" + h, Label: h})
+			}
+		}
+		if repo := strings.TrimSuffix(kube.Str(app.Object, "spec", "source", "repoURL"), ".git"); strings.HasPrefix(repo, "http") {
+			ref := kube.Str(app.Object, "spec", "source", "targetRevision")
+			if ref == "" || ref == "HEAD" {
+				ref = "main"
+			}
+			d.Status.Links = append(d.Status.Links, v1alpha1.Link{Kind: "deployRepo", URL: repo + "/-/commits/" + ref, Label: lastPath(repo)})
+		}
+		if img := d.Status.Image; img != nil && links.commit[img.Digest] != "" && at != nil {
+			src := short(links.commit[img.Digest])
+			d.Status.Identifiers["revision"] = src
+			d.Status.History = []v1alpha1.Rollout{{At: *at, Revision: src, Health: d.Status.Health, Image: img,
+				Change: links.change[src], Build: links.build[src], Run: links.run[src]}}
+		}
+	}
+	if d.Status.Events, err = a.events(ctx, ns, name); err != nil {
+		return nil, err
+	}
+	return d, nil
 }
 
 // links indexes, by short revision, the EagleEye change, build, run and promotion behind a rollout.
