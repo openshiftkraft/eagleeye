@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,12 +81,26 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 	if ui == "" {
 		ui = strings.TrimRight(a.BaseURL, "/")
 	}
+	// comment counts, a few incidents at a time: one call each, the slow part of a round
+	counts := make([]int, len(list.Result))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, in := range list.Result {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			var comments struct {
+				Result []json.RawMessage `json:"result"`
+			}
+			_ = a.get(ctx, "/api/v1/incidents/"+url.PathEscape(in.Number)+"/comments", &comments)
+			counts[i] = len(comments.Result)
+		}()
+	}
+	wg.Wait()
 	var out []client.Object
-	for _, in := range list.Result {
-		var comments struct {
-			Result []json.RawMessage `json:"result"`
-		}
-		_ = a.get(ctx, "/api/v1/incidents/"+url.PathEscape(in.Number)+"/comments", &comments)
+	for i, in := range list.Result {
 		w := &v1alpha1.WorkItem{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "WorkItem"},
 			ObjectMeta: metav1.ObjectMeta{Name: strings.ToLower(in.Number), Namespace: a.Namespace},
 			Spec:       v1alpha1.WorkItemSpec{Provider: "servicenow"}}
@@ -95,7 +110,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		if in.Parent != "" {
 			s.Role = "child"
 		}
-		s.Comments = int32(len(comments.Result))
+		s.Comments = int32(counts[i])
 		s.State = v1alpha1.Running
 		switch strings.ToLower(in.State) {
 		case "resolved", "closed":

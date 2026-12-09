@@ -4,7 +4,10 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -35,7 +38,7 @@ func load(ctx context.Context, c client.Reader, ns string) (*index, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := c.List(ctx, l, client.InNamespace(ns)); err != nil {
+			if err := listRetried(ctx, c, l, ns); err != nil {
 				errs <- err
 			}
 		}()
@@ -234,4 +237,25 @@ func gateKey(g *v1alpha1.Gate) string {
 		}
 	}
 	return g.Name
+}
+
+// listRetried lists one kind, again (twice at most) when the API server dropped the connection
+// (GOAWAY, a reset): a refused or unknown read is not retried.
+func listRetried(ctx context.Context, c client.Reader, l client.ObjectList, ns string) error {
+	var err error
+	for try := 0; try < 3; try++ {
+		if err = c.List(ctx, l, client.InNamespace(ns)); err == nil || !transient(err) || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(time.Duration(try+1) * 200 * time.Millisecond)
+	}
+	return err
+}
+
+func transient(err error) bool {
+	if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) || apierrors.IsNotFound(err) || meta.IsNoMatchError(err) ||
+		apierrors.IsBadRequest(err) || apierrors.IsInvalid(err) {
+		return false
+	}
+	return true
 }

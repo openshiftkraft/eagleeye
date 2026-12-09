@@ -64,6 +64,27 @@ spec:
             type: object
           status:
             properties:
+              commands:
+                description: 'Commands are the slash commands people commented on
+                  it (GitLab: /approve-plan...), oldest first.'
+                items:
+                  description: Command is a slash command someone commented on a work
+                    item.
+                  properties:
+                    at:
+                      format: date-time
+                      type: string
+                    by:
+                      type: string
+                    command:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - at
+                  - command
+                  type: object
+                type: array
               comments:
                 format: int32
                 type: integer
@@ -94,6 +115,12 @@ spec:
                 x-kubernetes-list-map-keys:
                 - url
                 x-kubernetes-list-type: map
+              mentionedIn:
+                description: 'MentionedIn are the merge requests that mention it (GitLab:
+                  !iid).'
+                items:
+                  type: string
+                type: array
               number:
                 type: string
               parent:

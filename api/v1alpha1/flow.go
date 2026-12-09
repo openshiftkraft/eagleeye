@@ -39,8 +39,12 @@ type FlowStage struct {
 	// JoinsOn is the id joining this stage to the run of the earlier ones.
 	JoinsOn string `json:"joinsOn,omitempty"`
 	// Startable: EagleEye may start this stage on a user's request.
-	Startable bool        `json:"startable,omitempty"`
-	Params    []FlowParam `json:"params,omitempty"`
+	Startable bool `json:"startable,omitempty"`
+	// Refs name where a run of this stage says what it works on: ref -> param, or param.field
+	// for a JSON param (eagleeye.io/refs, e.g. project: bundle.project_path; change: bundle.mr_iid;
+	// issue: bundle.issue_iid; mode: mode).
+	Refs   map[string]string `json:"refs,omitempty"`
+	Params []FlowParam       `json:"params,omitempty"`
 }
 
 type FlowParam struct {

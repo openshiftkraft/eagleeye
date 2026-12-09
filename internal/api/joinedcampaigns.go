@@ -20,6 +20,10 @@ import (
 // shows only these). The merge is the approval: no separate approval step.
 var campaignSteps = []string{"publish", "prepare", "change", "checks", "merge", "build", "deploy"}
 
+// adaptSteps are a change's steps when its checks failed: the agent's plan, its approval on the
+// plan issue, the agent's fix and the checks of the fix come before the merge.
+var adaptSteps = []string{"publish", "prepare", "change", "checks", "plan", "approval", "fix", "rechecks", "merge", "build", "deploy"}
+
 // joinedFlow: a flow of the namespace joining the startable flow sf (nil when there is none).
 func (ix *index) joinedFlow(ns string, sf *v1alpha1.Flow) *v1alpha1.Flow {
 	flows := all[*v1alpha1.Flow](ix, "Flow")
@@ -167,6 +171,9 @@ func (ix *index) joinedCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, v string, sta
 			t.Start = st
 		}
 		t.Order = campaignSteps
+		if t.Adapt != nil {
+			t.Order = adaptSteps
+		}
 		c.Spec["targets"] = append(c.Spec["targets"].([]map[string]string), map[string]string{"app": t.App})
 		switch {
 		case t.Phase == "failed":
@@ -296,8 +303,12 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 		}
 		t.Branch = ch.Status.SourceBranch
 		checks = "none"
+		var prCheck *v1alpha1.Check
 		for _, k := range all[*v1alpha1.Check](ix, "Check") {
 			if k.Namespace == app.Namespace && k.Spec.Change == ch.Name {
+				if k.Spec.Kind == "prPipeline" {
+					prCheck = k
+				}
 				st := checkStatus(k.Status.State)
 				mr.Checks[checkName(k.Spec.Kind)] = dCheck{Status: st, Description: k.Status.Summary, URL: firstURL(k.Status.Links)}
 				switch {
@@ -311,6 +322,7 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 			}
 		}
 		t.MergeRequest = mr
+		t.Adapt = ix.adaptOf(app, t.Project, mr.IID, prCheck)
 	}
 	merged := t.MergeRequest != nil && t.MergeRequest.State == "merged"
 	built := false
@@ -383,6 +395,14 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 		t.Phase, t.Message = "failed", "the merge request was closed"
 	case merged:
 		t.Phase = "delivering"
+	case t.Adapt != nil && len(t.Adapt.Fixes) > 0 && t.Adapt.Fixes[len(t.Adapt.Fixes)-1].State == string(v1alpha1.Running):
+		t.Phase = "fixing" // the agent pushes its fix onto the merge request
+	case t.Adapt != nil && len(t.Adapt.Fixes) == 0 && t.Adapt.Plan != nil && t.Adapt.Plan.State == string(v1alpha1.Running):
+		t.Phase = "agent-planning"
+	case t.Adapt != nil && len(t.Adapt.Fixes) == 0 && t.Adapt.Issue != nil:
+		t.Phase = "plan-review" // a person approves the plan on its issue
+	case t.Adapt != nil && len(t.Adapt.Fixes) > 0 && t.Adapt.Checks == nil:
+		t.Phase = "checks" // the fix's pipeline has not started yet
 	case checks == "failed":
 		t.Phase, t.Message = "needs-person", "a check failed"
 	case checks == "success":

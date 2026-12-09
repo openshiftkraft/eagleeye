@@ -104,27 +104,49 @@ func syncTenants(ctx context.Context, c client.Client, secretsNS string) {
 	kinds := map[schema.GroupVersionKind]bool{}
 	failed := map[string]bool{}
 	seen := map[string]bool{}
+	// tenants in parallel; an object is written only when its rendering changed (or every
+	// reapplyAfter, in case it was changed behind EagleEye's back)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for _, t := range found {
 		seen[t.ID] = true
 		tenantNamespaces.Store(t.Namespace, t.ID)
 		tenantPipelines.Store(t.Namespace, cfg.PipelineAnnotations(t))
-		objs, err := cfg.Render(t, lk)
-		if err != nil {
-			failed[t.ID] = true
-			slog.Error("tenant", "id", t.ID, "err", err)
-			continue
-		}
-		for _, o := range objs {
-			kinds[o.GroupVersionKind()] = true
-			kept[key(o)] = true
-			o.SetManagedFields(nil)
-			if err := c.Patch(ctx, o, client.Apply, client.FieldOwner("eagleeye-tenants"), client.ForceOwnership); err != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			objs, err := cfg.Render(t, lk)
+			if err != nil {
+				mu.Lock()
 				failed[t.ID] = true
-				slog.Error("tenant", "id", t.ID, "object", key(o), "err", err)
+				mu.Unlock()
+				slog.Error("tenant", "id", t.ID, "err", err)
+				return
 			}
-		}
-		slog.Info("tenant", "id", t.ID, "home", t.Home, "namespace", t.Namespace, "settings", len(t.Vars), "objects", len(objs))
+			written := 0
+			for _, o := range objs {
+				mu.Lock()
+				kinds[o.GroupVersionKind()] = true
+				kept[key(o)] = true
+				mu.Unlock()
+				o.SetManagedFields(nil)
+				err := applyOnce("eagleeye-tenants", o, func() error {
+					written++
+					return c.Patch(ctx, o.DeepCopy(), client.Apply, client.FieldOwner("eagleeye-tenants"), client.ForceOwnership)
+				})
+				if err != nil {
+					mu.Lock()
+					failed[t.ID] = true
+					mu.Unlock()
+					slog.Error("tenant", "id", t.ID, "object", key(o), "err", err)
+				}
+			}
+			if written > 0 {
+				slog.Info("tenant", "id", t.ID, "home", t.Home, "namespace", t.Namespace, "settings", len(t.Vars), "objects", len(objs), "written", written)
+			}
+		}()
 	}
+	wg.Wait()
 	tenantNamespaces.Range(func(k, v any) bool {
 		if !seen[v.(string)] {
 			tenantNamespaces.Delete(k)

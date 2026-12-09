@@ -39,7 +39,7 @@ import { advanceCampaign, deleteCampaign, fetchCve, startCampaign, usePolled } f
 import { BOXED, Ext, When, envTitle } from './EnvironmentView';
 import { chainPath } from './TraceabilityChainPage';
 import { BASE, SBOM } from './plugin';
-import type { Campaign, CampaignTarget, CveAdvisory, CveApp, CveImpactRow, CveView } from './types';
+import type { Adapt, AdaptRun, Campaign, CampaignTarget, CveAdvisory, CveApp, CveImpactRow, CveView } from './types';
 
 const Muted: FC<{ children: ReactNode }> = ({ children }) => <Content component="small">{children}</Content>;
 
@@ -193,6 +193,43 @@ const To: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
 // the run in its own tool (an AAP job, an AO execution: a URL)
 const jobPath = (name?: string) => (!name ? undefined : /^(\/|https?:\/\/)/.test(name) ? name : `/k8s/ns/cve-response/jobs/${name}/pods`);
 
+/** A change's red path, each step linking to where it happens: the checks that failed (their
+ *  pipeline run), the agent's plan (its issue), the approval (the comment), the agent's fix (its
+ *  run), the checks of the fix. */
+const adaptSteps = (ad: Adapt, ph: string, lastFix: AdaptRun | undefined, runVariant: (s?: string) => Step['variant'],
+  mr?: CampaignTarget['mergeRequest']): Step[] => {
+  const spin = (label: string) => <Spinner size="md" aria-label={label} />;
+  return [
+    {
+      title: 'Checks', key: 'checks', href: ad.failed?.url || (mr ? `${mr.url}/pipelines` : undefined),
+      variant: ad.failed ? 'danger' : 'info', current: ph === 'needs-person' && !ad.plan,
+      description: ad.failed ? 'failed' : undefined, descHref: ad.failed?.url,
+    },
+    {
+      title: 'Plan', key: 'plan', href: ad.issue?.url || ad.plan?.url,
+      variant: ad.issue ? 'success' : runVariant(ad.plan?.state), current: ph === 'agent-planning',
+      description: ph === 'agent-planning' ? spin('the agent is writing the plan') : undefined, descHref: ad.plan?.url,
+    },
+    {
+      title: 'Approval', key: 'approval', manual: true, href: ad.approval?.url || ad.issue?.url,
+      variant: ad.approval ? 'success' : ph === 'plan-review' ? 'warning' : 'pending', current: ph === 'plan-review',
+      descHref: ad.approval?.url || ad.issue?.url,
+    },
+    {
+      title: 'Fix', key: 'fix', href: lastFix?.url,
+      variant: runVariant(lastFix?.state), current: ph === 'fixing',
+      description: ph === 'fixing' ? spin('the agent is fixing the change') : lastFix?.state === 'Failed' ? 'failed' : undefined,
+      descHref: lastFix?.url,
+    },
+    {
+      title: 'Checks', key: 'rechecks', href: ad.checks?.url,
+      variant: runVariant(ad.checks?.state), current: !!ad.checks && ad.checks.state !== 'Succeeded',
+      description: ad.checks?.state === 'Running' ? spin('checks running') : ad.checks?.state === 'Failed' ? 'failed' : undefined,
+      descHref: ad.checks?.url,
+    },
+  ];
+};
+
 /** The steps of one app's remediation, each one real action with a link to its evidence:
  *  plan (issue) -> approval (comment) -> change (MR) -> checks -> merge -> build -> each environment. */
 const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
@@ -208,6 +245,9 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
   const built = merged && (t.next?.kind !== 'build' || envs.some((e) => e.state === 'patched'));
   const ph = t.phase;
   const pub = t.start?.state;
+  const ad = t.adapt;
+  const lastFix = ad?.fixes?.[(ad.fixes?.length || 0) - 1];
+  const runVariant = (s?: string) => (s === 'Succeeded' ? 'success' : s === 'Failed' ? 'danger' : s ? 'info' : 'pending');
   const steps: Step[] = [
     // the publication that starts the flow (a PipelineRun the person started), when there is one
     ...(t.start ? [{
@@ -224,7 +264,7 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
       variant: issueUrl || legacy ? 'success' : ph === 'failed' ? 'danger' : ph === 'planning' ? 'info' : 'pending',
       current: ph === 'planning', description: ph === 'planning' ? <Spinner size="md" aria-label="preparing" /> : undefined, descHref: job('plan'),
     },
-    {
+    ...(!ad ? [{
       // approved on the plan issue, or in the tool the flow delegates the approval to (AO)
       title: 'Approval', manual: true, href: t.approval?.url || issueUrl,
       variant: t.approval && !t.approval.waiting ? 'success' : ph === 'plan-review' || t.approval?.waiting ? 'warning' : 'pending',
@@ -232,14 +272,14 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
       description: ph === 'plan-review' ? (t.approval?.where ? `approve the plan in ${t.approval.where}` : 'comment "Approved" on the plan issue')
         : undefined,
       descHref: t.approval?.url || issueUrl,
-    },
+    } as Step] : []),
     {
       // the commit that makes the change (the merge request is the Merge step's)
       title: 'Change', href: mr?.commitUrl || (mr ? `${mr.url}/diffs` : job('code')),
       variant: mr ? 'success' : ph === 'coding' ? 'info' : ph === 'failed' && t.approval ? 'danger' : 'pending',
       current: ph === 'coding', description: ph === 'coding' ? <Spinner size="md" aria-label="making the change" /> : undefined, descHref: job('code'),
     },
-    {
+    ...(ad ? adaptSteps(ad, ph, lastFix, runVariant, mr) : [{
       title: 'Checks', href: mr ? `${mr.url}/pipelines` : undefined,
       variant: merged || checks === 'success' ? 'success' : ph === 'retrying' ? 'info' : ph === 'needs-person' || checks === 'failed'
         ? 'danger' : mr ? 'info' : 'pending',
@@ -247,7 +287,7 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
       description: ph === 'needs-person' ? 'failed'
         : ph === 'checks' || ph === 'retrying' ? <Spinner size="md" aria-label="checks running" /> : undefined,
       descHref: ph === 'retrying' ? jobPath(lastRetry?.name) : mr ? `${mr.url}/pipelines` : undefined,
-    },
+    } as Step]),
     {
       // the merge request to merge while it waits, then the merge commit it made
       title: 'Merge', href: merged && mr?.mergeCommitUrl ? mr.mergeCommitUrl : mr?.url,
@@ -413,8 +453,8 @@ const byPromotionOrder = (lists: string[][]) => {
 /** A campaign's applications: one row per app, its environments, and its traceability (collapsed). */
 const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targets, apps }) => {
   const envs = byPromotionOrder(targets.map((t) => (t.environments || []).map((e) => e.name)));
-  // each app's steps shown until closed
-  const [closed, setClosed] = useState<string[]>([]);
+  // each app's steps hidden until opened
+  const [opened, setOpened] = useState<string[]>([]);
   const cols = 4 + envs.length;
   return (
     <Table aria-label="applications in this campaign" variant="compact">
@@ -434,12 +474,12 @@ const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targe
         const app = apps.find((a) => a.name === t.app);
         const mr = t.mergeRequest;
         const [color, text] = TARGET_PHASE[t.phase] || ['blue', t.phase];
-        const isOpen = !closed.includes(t.app) && t.phase !== 'skipped';
+        const isOpen = opened.includes(t.app) && t.phase !== 'skipped';
         return (
           <Tbody key={t.app} isExpanded={isOpen}>
             <Tr>
               {t.phase === 'skipped' ? <Td /> : <Td expand={{ rowIndex: i, isExpanded: isOpen,
-                onToggle: () => setClosed(isOpen ? [...closed, t.app] : closed.filter((x) => x !== t.app)) }} />}
+                onToggle: () => setOpened(isOpen ? opened.filter((x) => x !== t.app) : [...opened, t.app]) }} />}
               <Td dataLabel="Application">{app?.displayName || t.app}</Td>
               <Td dataLabel="Library">
                 {(t.patch || []).map((p) => (

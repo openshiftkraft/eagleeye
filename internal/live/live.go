@@ -8,8 +8,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -262,15 +264,26 @@ func Engines(ctx context.Context, c client.Client, secretsNS string, secrets Sec
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	// built in parallel: each reads its Secrets and trust over the network
 	out := map[string]adapter.Source{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	for _, n := range names {
-		e, err := Build(ctx, n, specs[n], c, secrets, trust, resolve)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		out[n] = e
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e, err := Build(ctx, n, specs[n], c, secrets, trust, resolve)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, err)
+				return
+			}
+			out[n] = e
+		}()
 	}
+	wg.Wait()
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	return out, errs
 }
 

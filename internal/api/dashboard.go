@@ -1378,10 +1378,10 @@ type dTargetMR struct {
 	MergedAt    string            `json:"mergedAt,omitempty"`
 	MergeCommit string            `json:"mergeCommit,omitempty"`
 	// CommitURL is the change's last commit; MergeCommitURL the merge it made on the target branch.
-	CommitURL      string `json:"commitUrl,omitempty"`
-	MergeCommitURL string `json:"mergeCommitUrl,omitempty"`
-	Author      string            `json:"author,omitempty"`
-	Labels      []string          `json:"labels"`
+	CommitURL      string   `json:"commitUrl,omitempty"`
+	MergeCommitURL string   `json:"mergeCommitUrl,omitempty"`
+	Author         string   `json:"author,omitempty"`
+	Labels         []string `json:"labels"`
 }
 
 type dPatch struct {
@@ -1422,6 +1422,8 @@ type dTarget struct {
 	Runs []map[string]string `json:"runs,omitempty"`
 	// Note says why the status is what it is (a skip, a lost fix), with where to see it.
 	Note *dNote `json:"note,omitempty"`
+	// Adapt is the change's red path: failed checks, the agent's plan, its approval, the fixes.
+	Adapt *dAdapt `json:"adapt,omitempty"`
 }
 
 type dNote struct {

@@ -31,6 +31,7 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
+	"github.com/openshiftkraft/eagleeye/internal/adapter"
 	"github.com/openshiftkraft/eagleeye/internal/adapter/mcp"
 	bridge "github.com/openshiftkraft/eagleeye/internal/bridge/tekton"
 	promoterflows "github.com/openshiftkraft/eagleeye/internal/flowsource/promoter"
@@ -60,6 +61,12 @@ func main() {
 // runLive observes every engine the cluster's workflows and promotion flows declare, and applies
 // what each one knows under its own field manager. Engines are rebuilt every round, so a new or
 // changed workflow is picked up; an engine that fails is logged and the others still run.
+// enginesEvery is how often the readers are built again from their Secrets.
+const enginesEvery = time.Minute
+
+// tenantsLooping: tenants are set up on their own loop (after the first round).
+var tenantsLooping bool
+
 // flowsInterval is how often runs are recorded (the other readers follow --interval).
 const flowsInterval = time.Second
 
@@ -77,7 +84,11 @@ func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.D
 			return err
 		}
 	}
-	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	// a request that gets no answer (a connection the API server dropped) fails after this, instead
+	// of holding the loop; watches (the Tekton cache) use cfg, without it
+	reqCfg := rest.CopyConfig(cfg)
+	reqCfg.Timeout = 30 * time.Second
+	c, err := client.New(reqCfg, client.Options{Scheme: scheme})
 	if err != nil {
 		return err
 	}
@@ -107,19 +118,55 @@ func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.D
 			}
 		}()
 	}
+	var engines map[string]adapter.Source
+	var enginesAt time.Time
 	for {
 		// tenants first: their tool Secrets and Apps are what the readers below use
-		syncTenants(ctx, c, secretsNS)
+		phase := time.Now()
+		lap := func(what string) {
+			if d := time.Since(phase); d > 2*time.Second {
+				slog.Warn("slow", "loop", what, "took", d.Round(time.Millisecond))
+			}
+			phase = time.Now()
+		}
+		if once || !tenantsLooping {
+			syncTenants(ctx, c, secretsNS)
+			lap("tenants")
+			if !once {
+				// then on their own loop: setting tenants up (reading their Secrets and Routes) does
+				// not hold back the readers; a new tenant is set up within a round of that loop
+				tenantsLooping = true
+				go func() {
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-time.After(interval):
+						}
+						syncTenants(ctx, c, secretsNS)
+					}
+				}()
+			}
+		}
 		if once {
 			observeFlows(ctx, c, console, secretsNS, trust) // once: after the tenants, so theirs are read too
 		}
 		if err := syncTemplateFlows(ctx, c, templatesNS); err != nil {
 			slog.Error("template flows", "err", err)
 		}
+		lap("template flows")
 		onboardApps(ctx, c, secrets, trust)
-		engines, errs := live.Engines(ctx, c, secretsNS, secrets, trust)
-		for _, err := range errs {
-			slog.Error("engine", "err", err)
+		lap("onboard")
+		// the readers are built from their Secrets about once a minute (building one reads its
+		// Secrets and trust over the network); in between, the same readers read again
+		if engines == nil || time.Since(enginesAt) > enginesEvery {
+			var errs []error
+			engines, errs = live.Engines(ctx, c, secretsNS, secrets, trust)
+			enginesAt = time.Now()
+			lap("engines")
+			for _, err := range errs {
+				slog.Error("engine", "err", err)
+			}
 		}
 		// each engine on its own: a slow tool (Argo CD, TPA) does not hold back the others; one
 		// still reading is not started again
@@ -158,6 +205,7 @@ func runLive(ctx context.Context, secretsNS, templatesNS string, interval time.D
 		if err := rollup(ctx, c); err != nil {
 			slog.Error("rollup", "err", err)
 		}
+		lap("rollup")
 		if once {
 			return nil
 		}

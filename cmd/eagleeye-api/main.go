@@ -98,9 +98,11 @@ func main() {
 }
 
 // fast lifts client-go's default rate limit (5 requests/s, bursts of 10): a view lists its
-// kinds in parallel, about twenty requests at once.
+// kinds in parallel, about twenty requests at once. A request with no answer (a connection the API
+// server dropped) fails after 30 s, and is retried (listRetried), instead of hanging the view.
 func fast(cfg *rest.Config) {
 	cfg.QPS, cfg.Burst = 50, 100
+	cfg.Timeout = 30 * time.Second
 }
 
 // readTokens reads "source token" lines; blank lines and # comments are skipped.

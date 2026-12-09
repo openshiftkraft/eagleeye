@@ -35,6 +35,7 @@ const (
 	AnnRoles       = "eagleeye.io/roles"
 	AnnStartable   = "eagleeye.io/startable"
 	AnnParams      = "eagleeye.io/params"
+	AnnRefs        = "eagleeye.io/refs"
 	LabelPhase     = "eagleeye.io/phase"
 	AnnDelegates   = "eagleeye.io/delegates"
 	AnnDelegateRef = "eagleeye.io/delegate-ref"
@@ -213,6 +214,15 @@ func project(name string, pls []*unstructured.Unstructured, tasks Tasks) *v1alph
 			Startable: ann[AnnStartable] == "true", Title: kube.Str(p.Object, "spec", "displayName")}
 		if st.Title == "" {
 			st.Title = Words(p.GetName())
+		}
+		// what a run of this stage works on (project, change, issue...): where its params say it
+		if refKeys, refs := ParseList(ann[AnnRefs]); len(refKeys) > 0 {
+			st.Refs = map[string]string{}
+			for _, k := range refKeys {
+				if len(refs[k]) > 0 {
+					st.Refs[k] = refs[k][0]
+				}
+			}
 		}
 		_, fills := ParseList(ann[AnnParams])
 		for _, x := range kube.Slice(p.Object, "spec", "params") {

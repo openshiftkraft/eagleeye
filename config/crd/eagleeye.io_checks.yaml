@@ -97,6 +97,39 @@ spec:
                 x-kubernetes-list-type: map
               reason:
                 type: string
+              runs:
+                description: Runs are every run of the check, oldest first (the status
+                  above is the latest's).
+                items:
+                  description: CheckRun is one run of a check.
+                  properties:
+                    finishedAt:
+                      format: date-time
+                      type: string
+                    name:
+                      type: string
+                    sha:
+                      type: string
+                    startedAt:
+                      format: date-time
+                      type: string
+                    state:
+                      description: State is the one UI vocabulary every adapter maps
+                        its tool's states to (metamodel §3).
+                      enum:
+                      - Pending
+                      - Running
+                      - Waiting
+                      - Succeeded
+                      - Failed
+                      - Skipped
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
               source:
                 description: Source records which adapter last wrote an object and
                   when.

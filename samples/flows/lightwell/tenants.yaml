@@ -17,7 +17,7 @@ vars:
   SHOWROOM: ${route:user-${TENANT}-showroom}
   # the advisories the CVE view shows (the workshop's: commons-text for benefits-mgmt-app, h2 for
   # wire-transfer-svc...); "true" shows every high and critical one affecting the apps
-  ADVISORIES: CVE-2022-42889,CVE-2022-23221,CVE-2022-45868,CVE-2019-14379,CVE-2024-1597
+  ADVISORIES: CVE-2022-42889,CVE-2022-23221,CVE-2022-45868,CVE-2019-14379,CVE-2024-1597,CVE-2022-45688
 # the Pipelines people start from EagleEye (as themselves) and what they need
 # the lab's own Pipelines (its GitOps owns them: never written), read as EagleEye flows
 pipelines:
@@ -31,6 +31,9 @@ pipelines:
   adapt-plan:
     eagleeye.io/flow: lightwell-adapt-plan
     eagleeye.io/phases: "adapt: run-sandbox-session"
+    # remIQ: a failed MR pipeline starts it (mode plan, the MR) and a /approve-plan or /tweak-plan
+    # comment on the plan issue (mode apply/tweak, the issue)
+    eagleeye.io/refs: "project: bundle-json.project_path; change: bundle-json.mr_iid; issue: bundle-json.issue_iid; mode: mode"
 include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml]
 manifests: |
   # The tenant's Trusted Profile Analyzer: SBOMs named after the apps, the advisories affecting them

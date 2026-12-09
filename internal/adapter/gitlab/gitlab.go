@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,8 +74,9 @@ type user struct {
 }
 
 type project struct {
-	DefaultBranch string `json:"default_branch"`
-	WebURL        string `json:"web_url"`
+	DefaultBranch     string `json:"default_branch"`
+	WebURL            string `json:"web_url"`
+	PathWithNamespace string `json:"path_with_namespace"`
 }
 
 type mergeRequest struct {
@@ -225,6 +227,11 @@ func (a *Adapter) observeApp(ctx context.Context, app correlate.AppRef) ([]clien
 		o.Status.Policy = pol
 		out = append(out, o)
 	}
+	items, err := a.issues(ctx, app, p, prj.PathWithNamespace)
+	if err != nil {
+		return nil, err
+	}
+	out = mergeIssues(out, items)
 	rel, err := a.releases(ctx, app, p, prj.WebURL)
 	if err != nil {
 		return nil, err
@@ -513,6 +520,86 @@ func Objects(app correlate.AppRef, projectURL, defaultBranch string, mr mergeReq
 			wi.Status.State = v1alpha1.Succeeded
 		}
 		out = append(out, wi)
+	}
+	return out
+}
+
+// note is a comment on an issue (system notes are GitLab's own: "mentioned in merge request !2").
+type note struct {
+	ID        int64     `json:"id"`
+	Body      string    `json:"body"`
+	System    bool      `json:"system"`
+	CreatedAt time.Time `json:"created_at"`
+	Author    user      `json:"author"`
+}
+
+var (
+	// mentionedIn is GitLab's system note when a merge request mentions an issue.
+	mentionedIn = regexp.MustCompile(`mentioned in merge request (\S*)!(\d+)`)
+	// slashCommand is a comment that is a command (/approve-plan, /tweak-plan ...), as people type them.
+	slashCommand = regexp.MustCompile(`^\s*/([a-z][a-z0-9-]*)`)
+)
+
+// issues are the project's recently updated issues, with the merge requests that mention them and
+// the slash commands people commented on them.
+func (a *Adapter) issues(ctx context.Context, app correlate.AppRef, p, project string) ([]*v1alpha1.WorkItem, error) {
+	var list []issue
+	q := url.Values{"state": {"all"}, "order_by": {"updated_at"}, "per_page": {fmt.Sprint(Recent)}}
+	if err := a.get(ctx, p+"/issues?"+q.Encode(), &list); err != nil {
+		return nil, err
+	}
+	var out []*v1alpha1.WorkItem
+	for _, is := range list {
+		var notes []note
+		if err := a.get(ctx, fmt.Sprintf("%s/issues/%d/notes?sort=asc&per_page=100", p, is.IID), &notes); err != nil {
+			return nil, err
+		}
+		wi := &v1alpha1.WorkItem{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "WorkItem"},
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-issue-%d", app.Name, is.IID), Namespace: app.Namespace,
+				Labels: map[string]string{v1alpha1.LabelApp: app.Name}},
+			Spec: v1alpha1.WorkItemSpec{Provider: "gitlab"}}
+		at := metav1.NewTime(is.CreatedAt)
+		s := &wi.Status
+		s.Number, s.Role, s.Title, s.TicketState, s.StartedAt = fmt.Sprintf("#%d", is.IID), "child", is.Title, is.State, &at
+		s.Links = []v1alpha1.Link{{Kind: "issue", URL: is.WebURL, Label: fmt.Sprintf("#%d", is.IID)}}
+		s.Identifiers = map[string]string{"author": is.Author.Username}
+		s.State = v1alpha1.Running
+		if is.State == "closed" {
+			s.State = v1alpha1.Succeeded
+		}
+		for _, n := range notes {
+			if n.System {
+				// a merge request of this project ("!2"), or of another ("group/project!2")
+				if m := mentionedIn.FindStringSubmatch(n.Body); m != nil && (m[1] == "" || m[1] == project) && !slices.Contains(s.MentionedIn, "!"+m[2]) {
+					s.MentionedIn = append(s.MentionedIn, "!"+m[2])
+				}
+				continue
+			}
+			s.Comments++
+			if m := slashCommand.FindStringSubmatch(n.Body); m != nil {
+				s.Commands = append(s.Commands, v1alpha1.Command{Command: m[1], By: n.Author.Username, At: metav1.NewTime(n.CreatedAt),
+					URL: fmt.Sprintf("%s#note_%d", is.WebURL, n.ID)})
+			}
+		}
+		out = append(out, wi)
+	}
+	return out, nil
+}
+
+// mergeIssues adds the project's issues to what its merge requests made: an issue a merge request
+// closes is already there (with its change), and gains what the issue's notes say.
+func mergeIssues(out []client.Object, items []*v1alpha1.WorkItem) []client.Object {
+	for _, wi := range items {
+		found := false
+		for _, o := range out {
+			if w, ok := o.(*v1alpha1.WorkItem); ok && w.Name == wi.Name && w.Namespace == wi.Namespace {
+				w.Status.MentionedIn, w.Status.Commands, w.Status.Comments = wi.Status.MentionedIn, wi.Status.Commands, wi.Status.Comments
+				found = true
+			}
+		}
+		if !found {
+			out = append(out, wi)
+		}
 	}
 	return out
 }

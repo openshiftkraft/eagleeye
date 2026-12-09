@@ -336,6 +336,18 @@ type WorkItemStatus struct {
 	Title       string `json:"title,omitempty"`
 	TicketState string `json:"ticketState,omitempty"`
 	Comments    int32  `json:"comments,omitempty"`
+	// MentionedIn are the merge requests that mention it (GitLab: !iid).
+	MentionedIn []string `json:"mentionedIn,omitempty"`
+	// Commands are the slash commands people commented on it (GitLab: /approve-plan...), oldest first.
+	Commands []Command `json:"commands,omitempty"`
+}
+
+// Command is a slash command someone commented on a work item.
+type Command struct {
+	Command string      `json:"command"`
+	By      string      `json:"by,omitempty"`
+	At      metav1.Time `json:"at"`
+	URL     string      `json:"url,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -521,6 +533,18 @@ type CheckSpec struct {
 type CheckStatus struct {
 	Status  `json:",inline"`
 	Summary string `json:"summary,omitempty"`
+	// Runs are every run of the check, oldest first (the status above is the latest's).
+	Runs []CheckRun `json:"runs,omitempty"`
+}
+
+// CheckRun is one run of a check.
+type CheckRun struct {
+	Name       string       `json:"name"`
+	State      State        `json:"state,omitempty"`
+	SHA        string       `json:"sha,omitempty"`
+	StartedAt  *metav1.Time `json:"startedAt,omitempty"`
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
+	URL        string       `json:"url,omitempty"`
 }
 
 // +kubebuilder:object:root=true

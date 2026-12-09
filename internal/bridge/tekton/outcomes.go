@@ -134,6 +134,12 @@ func RecordOutcomes(ctx context.Context, c client.Reader, ns string, apps []v1al
 			ch.Status.State, ch.Status.StartedAt, ch.Status.FinishedAt, ch.Status.Links = state, start, end, link
 			ch.Status.Summary = result(byRun[pr.GetName()], resultSummary)
 			ch.Status.Identifiers = map[string]string{"sha": l[pacSHA]}
+			// every run of it, oldest first (runs are sorted so): a later one replaces the status, not the history
+			if prev, ok := out["Check/"+ch.Name].(*v1alpha1.Check); ok {
+				ch.Status.Runs = prev.Status.Runs
+			}
+			ch.Status.Runs = append(ch.Status.Runs, v1alpha1.CheckRun{Name: pr.GetName(), State: state, SHA: l[pacSHA],
+				StartedAt: start, FinishedAt: end, URL: link[0].URL})
 			out["Check/"+ch.Name] = ch
 		}
 	}

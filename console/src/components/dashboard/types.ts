@@ -281,7 +281,21 @@ export type CveApp = {
   /** who remediates it when not EagleEye's flows (renovate), and its policy file */
   owner?: string; policyUrl?: string;
 };
+/** A run of the agent, or of a check, on a change's red path. */
+export type AdaptRun = { name: string; url?: string; state: string; mode?: string; at?: string };
+
+/** A change's red path: failed checks, the agent's plan (issue), its approval (a command), the fixes. */
+export type Adapt = {
+  failed?: AdaptRun;
+  plan?: AdaptRun;
+  issue?: { iid: string; title?: string; url: string; state?: string };
+  approval?: { command: string; by?: string; at: string; url?: string };
+  fixes?: AdaptRun[];
+  checks?: AdaptRun;
+};
+
 export type CampaignTarget = {
+  adapt?: Adapt;
   app: string; project?: string; phase: string; message?: string; branch?: string; tests?: string;
   /** why the status is what it is (a skip, a lost fix), and where to see it */
   note?: { text: string; url?: string };
