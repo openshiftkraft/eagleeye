@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -101,7 +102,6 @@ func syncTenants(ctx context.Context, c client.Client, secretsNS string) {
 		found[i].Vars["EAGLEEYE_NAMESPACE"] = secretsNS
 	}
 	kept := map[string]bool{}
-	kinds := map[schema.GroupVersionKind]bool{}
 	failed := map[string]bool{}
 	seen := map[string]bool{}
 	// tenants in parallel; an object is written only when its rendering changed (or every
@@ -126,7 +126,10 @@ func syncTenants(ctx context.Context, c client.Client, secretsNS string) {
 			written := 0
 			for _, o := range objs {
 				mu.Lock()
-				kinds[o.GroupVersionKind()] = true
+				if madeIn[o.GroupVersionKind()] == nil {
+					madeIn[o.GroupVersionKind()] = map[string]bool{}
+				}
+				madeIn[o.GroupVersionKind()][o.GetNamespace()] = true
 				kept[key(o)] = true
 				mu.Unlock()
 				o.SetManagedFields(nil)
@@ -156,13 +159,27 @@ func syncTenants(ctx context.Context, c client.Client, secretsNS string) {
 	})
 	// what was made for a tenant and is no longer rendered (the tenant is gone, or the configuration
 	// changed); a tenant that failed this round keeps its objects
-	for gvk := range kinds {
-		list := &unstructured.UnstructuredList{}
-		list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
-		if err := c.List(ctx, list, client.MatchingLabels{tenants.LabelManaged: tenants.Managed}); err != nil {
-			slog.Error("tenants", "prune", gvk.Kind, "err", err)
+	// listed in the namespaces it made them in (cluster-wide only for cluster-scoped objects): the
+	// operator may read Secrets only in its own namespace
+	for gvk, nss := range madeIn {
+		var items []unstructured.Unstructured
+		listed := true
+		for ns := range nss {
+			list := &unstructured.UnstructuredList{}
+			list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+			if err := c.List(ctx, list, client.InNamespace(ns), client.MatchingLabels{tenants.LabelManaged: tenants.Managed}); err != nil {
+				if !apierrors.IsNotFound(err) {
+					slog.Error("tenants", "prune", gvk.Kind, "namespace", ns, "err", err)
+					listed = false
+				}
+				continue
+			}
+			items = append(items, list.Items...)
+		}
+		if !listed {
 			continue
 		}
+		list := &unstructured.UnstructuredList{Items: items}
 		for i := range list.Items {
 			o := &list.Items[i]
 			if kept[key(o)] || failed[o.GetLabels()[tenants.LabelTenant]] {
@@ -176,6 +193,10 @@ func syncTenants(ctx context.Context, c client.Client, secretsNS string) {
 		}
 	}
 }
+
+// madeIn: the namespaces each kind of tenant object was written in, since the operator started (where
+// the prune looks).
+var madeIn = map[schema.GroupVersionKind]map[string]bool{}
 
 func key(o *unstructured.Unstructured) string {
 	return strings.Join([]string{o.GetAPIVersion(), o.GetKind(), o.GetNamespace(), o.GetName()}, "/")
