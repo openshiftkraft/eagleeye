@@ -36,6 +36,9 @@ spec:
         group=${coords%%/*}; artifact=${coords#*/}; artifact=${artifact%%@*}
         group_path=${group//.//}
         since=$(date -u +%FT%TZ)
+        # an app already running a backport (1.4.200.rhlw-00001) gets the next one of the same
+        # upstream version (1.4.200.rhlw-00002), not a backport of the backport
+        VERSION=${VERSION%%.rhlw-*}
         # the next free rhlw-NNNNN for this version in the remediated repository
         ns=lightwell-nexus-$GUID
         host=$(oc get route nexus -n "$ns" -o jsonpath='{.spec.host}' 2>/dev/null || oc get route -n "$ns" -o jsonpath='{.items[0].spec.host}')

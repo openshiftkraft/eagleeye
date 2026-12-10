@@ -344,7 +344,7 @@ func (ix *index) flowRunOfChange(project, iid string) *flowRun {
 				for _, k := range []string{"incident", "issue"} {
 					if n := o.Status.IDs[k]; n != "" && fr.ticket == nil {
 						for _, w := range all[*v1alpha1.WorkItem](ix, "WorkItem") {
-							if w.Status.Number == n {
+							if w.Namespace == o.Namespace && w.Status.Number == n {
 								fr.ticket = w
 							}
 						}

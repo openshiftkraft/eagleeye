@@ -100,6 +100,56 @@ func (ix *index) joinedCampaigns() []dCampaign {
 			out = append(out, c)
 		}
 	}
+	return mergeCampaigns(out)
+}
+
+// mergeCampaigns: one campaign per name and namespace. A campaign whose apps run different
+// versions of the package is several publications (one per version), each joined by its own run;
+// people started one campaign. Its targets keep their own runs and links.
+func mergeCampaigns(cs []dCampaign) []dCampaign {
+	var out []dCampaign
+	at := map[string]int{}
+	for _, c := range cs {
+		runs, _ := c.Status["runs"].([]string)
+		ns := ""
+		if len(runs) > 0 {
+			ns, _, _ = strings.Cut(runs[0], "/")
+		}
+		k := ns + "/" + c.Name
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(out)
+			out = append(out, c)
+			continue
+		}
+		m := &out[i]
+		mt, _ := m.Status["targets"].([]dTarget)
+		ct, _ := c.Status["targets"].([]dTarget)
+		m.Status["targets"] = append(mt, ct...)
+		st, _ := m.Spec["targets"].([]map[string]string)
+		cst, _ := c.Spec["targets"].([]map[string]string)
+		m.Spec["targets"] = append(st, cst...)
+		mr, _ := m.Status["runs"].([]string)
+		m.Status["runs"] = append(mr, runs...)
+		if c.Created < m.Created {
+			m.Created = c.Created
+		}
+		rank := map[any]int{"Failed": 2, "Remediating": 1}
+		if rank[c.Status["phase"]] > rank[m.Status["phase"]] {
+			m.Status["phase"] = c.Status["phase"]
+		}
+		if msg, _ := c.Status["message"].(string); msg != "" {
+			m.Status["message"] = msg
+		}
+		done, all := 0, 0
+		for _, t := range m.Status["targets"].([]dTarget) {
+			all++
+			if t.Phase == "patched" {
+				done++
+			}
+		}
+		m.Status["progress"] = fmt.Sprintf("%d/%d", done, all)
+	}
 	return out
 }
 
@@ -209,7 +259,8 @@ func parentTicket(steps []*v1alpha1.StepRun, tickets []*v1alpha1.WorkItem) *v1al
 	for _, s := range steps {
 		for _, out := range s.Status.Outputs {
 			for _, w := range tickets {
-				if out != "" && w.Status.Role == "parent" && w.Status.Number == strings.TrimSpace(out) {
+				// a tenant's tool numbers its own tickets: another tenant's INC0001 is not this one
+				if out != "" && w.Namespace == s.Namespace && w.Status.Role == "parent" && w.Status.Number == strings.TrimSpace(out) {
 					return w
 				}
 			}
