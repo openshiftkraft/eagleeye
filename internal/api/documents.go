@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
@@ -51,14 +51,17 @@ func RunDocuments(ctx context.Context, c client.Reader, ns, name string) ([]Docu
 			if kind != "configmap" || !ok || strings.Contains(where, "${") {
 				continue // another store, or a param the run does not have
 			}
-			var m corev1.ConfigMap
-			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: cm}, &m); err != nil {
+			// read generically: the API's scheme holds only EagleEye's kinds
+			m := &unstructured.Unstructured{}
+			m.SetAPIVersion("v1")
+			m.SetKind("ConfigMap")
+			if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: cm}, m); err != nil {
 				if apierrors.IsNotFound(err) {
 					continue
 				}
 				return nil, err
 			}
-			if md, ok := m.Data[key]; ok {
+			if md, ok, _ := unstructured.NestedString(m.Object, "data", key); ok {
 				out = append(out, DocumentView{Title: title, Name: key, Markdown: md})
 			}
 		}

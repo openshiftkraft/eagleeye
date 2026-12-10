@@ -34,6 +34,9 @@ func Mapper() meta.RESTMapper {
 	for _, k := range []string{"PipelineRun", "PipelineRunList"} {
 		m.AddSpecific(tekton.WithKind(k), tekton.WithResource("pipelineruns"), tekton.WithResource("pipelinerun"), meta.RESTScopeNamespace)
 	}
+	// what the API reads for people: the documents a flow run wrote (ConfigMaps)
+	core := schema.GroupVersion{Version: "v1"}
+	m.AddSpecific(core.WithKind("ConfigMap"), core.WithResource("configmaps"), core.WithResource("configmap"), meta.RESTScopeNamespace)
 	authn := schema.GroupVersion{Group: "authentication.k8s.io", Version: "v1"}
 	m.AddSpecific(authn.WithKind("SelfSubjectReview"), authn.WithResource("selfsubjectreviews"), authn.WithResource("selfsubjectreview"), meta.RESTScopeRoot)
 	return m
