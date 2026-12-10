@@ -43,8 +43,12 @@ type FlowStage struct {
 	// Refs name where a run of this stage says what it works on: ref -> param, or param.field
 	// for a JSON param (eagleeye.io/refs, e.g. project: bundle.project_path; change: bundle.mr_iid;
 	// issue: bundle.issue_iid; mode: mode).
-	Refs   map[string]string `json:"refs,omitempty"`
-	Params []FlowParam       `json:"params,omitempty"`
+	Refs map[string]string `json:"refs,omitempty"`
+	// Documents a run of this stage writes, for people: title -> where it is, with ${param}
+	// filled from the run's params (eagleeye.io/documents, e.g.
+	// Backport brief: configmap/briefs/${group}_${artifact}_${version}.md).
+	Documents map[string]string `json:"documents,omitempty"`
+	Params    []FlowParam       `json:"params,omitempty"`
 }
 
 type FlowParam struct {

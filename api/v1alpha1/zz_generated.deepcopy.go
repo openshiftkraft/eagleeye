@@ -1281,6 +1281,13 @@ func (in *FlowStage) DeepCopyInto(out *FlowStage) {
 			(*out)[key] = val
 		}
 	}
+	if in.Documents != nil {
+		in, out := &in.Documents, &out.Documents
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.Params != nil {
 		in, out := &in.Params, &out.Params
 		*out = make([]FlowParam, len(*in))

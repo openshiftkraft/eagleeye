@@ -35,7 +35,9 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { FC, ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
-import { advanceCampaign, deleteCampaign, fetchCve, startCampaign, usePolled } from './api';
+import { advanceCampaign, deleteCampaign, fetchCve, fetchRunDocuments, startCampaign, usePolled } from './api';
+import type { RunDocument } from './api';
+import { Markdown } from './Markdown';
 import { BOXED, Ext, When, envTitle } from './EnvironmentView';
 import { chainPath } from './TraceabilityChainPage';
 import { BASE, SBOM } from './plugin';
@@ -592,6 +594,22 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
   };
   const title = c.spec.advisories.map((a) => a.toUpperCase()).join(', ');
   const key = (c.status.runs?.[0] || c.name).replace('/', '-');
+  // the documents its runs wrote (the backport brief of each version published), read once per runs
+  const runs = (c.status.runs || []).join(',');
+  const [docs, setDocs] = useState<RunDocument[]>([]);
+  const [shown, setShown] = useState<RunDocument>();
+  useEffect(() => {
+    let live = true;
+    Promise.all((runs ? runs.split(',') : []).map((r) => fetchRunDocuments(r).catch(() => [] as RunDocument[])))
+      .then((all) => live && setDocs(all.flat()));
+    return () => { live = false; };
+  }, [runs]);
+  const docTitles = docs.map((d) => d.title).filter((t, i, all) => all.indexOf(t) === i);
+  // a document's name without its extension and package prefix: com.h2database_h2_2.1.214.rhlw-00001.md → 2.1.214.rhlw-00001
+  const docLabel = (d: RunDocument) => {
+    const base = d.name.replace(/\.md$/, '');
+    return docs.filter((x) => x.title === d.title).length > 1 ? base.split('_').pop() || base : base.split('_').slice(1).join(' ');
+  };
   return (
     <Card isCompact style={{ ...BOXED, marginBottom: 'var(--pf-t--global--spacer--md)' }}>
       <CardHeader actions={{
@@ -616,6 +634,16 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
           <Field name="Started"><When at={c.created} /></Field>
           <Field name="Campaign"><Link to={runLink}>{c.name}</Link></Field>
           {c.spec.stepMode && <Field name="Mode">step by step</Field>}
+          {docTitles.map((t) => (
+            <Field key={t} name={t}>
+              {docs.filter((d) => d.title === t).map((d, i) => (
+                <Fragment key={d.name}>
+                  {i > 0 && ', '}
+                  <Button variant="link" isInline onClick={() => setShown(d)}>{docLabel(d)}</Button>
+                </Fragment>
+              ))}
+            </Field>
+          ))}
         </Flex>
       </CardHeader>
       <CardBody>
@@ -624,6 +652,10 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
         <TargetsTable apps={apps}
           targets={c.status.targets || c.spec.targets.map((t) => ({ app: t.app, phase: 'pending' } as CampaignTarget))} />
       </CardBody>
+      <Modal variant="large" isOpen={!!shown} onClose={() => setShown(undefined)} aria-labelledby={`doc-${key}`}>
+        <ModalHeader title={shown ? `${shown.title}: ${shown.name.replace(/\.md$/, '').split('_').slice(1).join(' ')}` : ''} labelId={`doc-${key}`} />
+        <ModalBody>{shown && <Markdown text={shown.markdown} />}</ModalBody>
+      </Modal>
       <Modal variant="small" isOpen={confirm} onClose={() => setConfirm(false)} aria-labelledby={`delete-${key}`}>
         <ModalHeader title={`Delete campaign ${title}?`} labelId={`delete-${key}`} titleIconVariant="warning" />
         <ModalBody>{c.name} · <When at={c.created} /></ModalBody>

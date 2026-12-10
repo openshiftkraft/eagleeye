@@ -36,6 +36,7 @@ const (
 	AnnStartable   = "eagleeye.io/startable"
 	AnnParams      = "eagleeye.io/params"
 	AnnRefs        = "eagleeye.io/refs"
+	AnnDocuments   = "eagleeye.io/documents"
 	LabelPhase     = "eagleeye.io/phase"
 	AnnDelegates   = "eagleeye.io/delegates"
 	AnnDelegateRef = "eagleeye.io/delegate-ref"
@@ -221,6 +222,15 @@ func project(name string, pls []*unstructured.Unstructured, tasks Tasks) *v1alph
 			for _, k := range refKeys {
 				if len(refs[k]) > 0 {
 					st.Refs[k] = refs[k][0]
+				}
+			}
+		}
+		// the documents a run of this stage writes (a brief, a report...): title -> where
+		if keys, docs := ParseList(ann[AnnDocuments]); len(keys) > 0 {
+			st.Documents = map[string]string{}
+			for _, k := range keys {
+				if len(docs[k]) > 0 {
+					st.Documents[k] = docs[k][0]
 				}
 			}
 		}

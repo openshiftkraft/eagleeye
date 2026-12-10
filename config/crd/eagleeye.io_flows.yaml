@@ -64,6 +64,14 @@ spec:
                   event and joins the run of the earlier stages by a shared id.
                 items:
                   properties:
+                    documents:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Documents a run of this stage writes, for people: title -> where it is, with ${param}
+                        filled from the run's params (eagleeye.io/documents, e.g.
+                        Backport brief: configmap/briefs/${group}_${artifact}_${version}.md).
+                      type: object
                     joinsOn:
                       description: JoinsOn is the id joining this stage to the run
                         of the earlier ones.

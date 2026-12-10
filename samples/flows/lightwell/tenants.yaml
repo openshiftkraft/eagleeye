@@ -27,6 +27,8 @@ pipelines:
     eagleeye.io/flow: lightwell-intake
     eagleeye.io/joins-on: version
     eagleeye.io/phases: "intake: create-parent, query-tpa, generate-brief, create-children, create-renovate"
+    # the backport brief generate-brief attaches to the incidents (one per published version)
+    eagleeye.io/documents: "Backport brief: configmap/lightwell-backport-briefs/${group}_${artifact}_${version}.md"
   # the agent adapting the code when the MR's checks fail (/approve-plan or /tweak-plan on the plan issue)
   adapt-plan:
     eagleeye.io/flow: lightwell-adapt-plan

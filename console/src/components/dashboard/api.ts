@@ -29,6 +29,12 @@ export const deleteCampaign = (run: string): Promise<{ run: string }> =>
 export const advanceCampaign = (name: string): Promise<{ advance: number }> =>
   consoleFetchJSON.post(`${API}/cve/campaigns/${encodeURIComponent(name)}/advance`, {});
 
+export type RunDocument = { title: string; name: string; markdown: string };
+
+/** The documents a flow run wrote for people (its flow's eagleeye.io/documents); run: namespace/name. */
+export const fetchRunDocuments = (run: string): Promise<RunDocument[]> =>
+  consoleFetchJSON(`/api/proxy/plugin/${PLUGIN}/api/api/flowruns/${run.split('/').map(encodeURIComponent).join('/')}/documents`);
+
 /** Loads data, refreshes every `intervalMs`, and exposes a manual reload. */
 export const usePolled = <T,>(load: (() => Promise<T>) | null, intervalMs = 3000) => {
   const [data, setData] = useState<T>();
