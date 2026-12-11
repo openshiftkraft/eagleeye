@@ -15,6 +15,7 @@ import {
   Label,
   LabelGroup,
   Modal,
+  Pagination,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -22,12 +23,18 @@ import {
   SearchInput,
   Spinner,
   Switch,
+  Tab,
+  TabTitleIcon,
+  TabTitleText,
+  Tabs,
   Title,
+  ToggleGroup,
+  ToggleGroupItem,
   Tooltip,
 } from '@patternfly/react-core';
 import {
   AnsibleTowerIcon, CheckCircleIcon, ExclamationCircleIcon, ExclamationTriangleIcon, EyeIcon, HandPaperIcon, InProgressIcon, LongArrowAltRightIcon,
-  OutlinedCircleIcon, OutlinedQuestionCircleIcon, ShieldAltIcon, SyncAltIcon, TrashIcon,
+  OutlinedCircleIcon, OutlinedQuestionCircleIcon, BriefcaseMedicalIcon, ShieldAltIcon, SyncAltIcon, TrashIcon,
 } from '@patternfly/react-icons';
 import { ExpandableRowContent, Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
@@ -41,6 +48,7 @@ import { AgentSandbox } from './AgentSandbox';
 import { AgentLive } from './AgentLive';
 import { Markdown } from './Markdown';
 import { BOXED, Ext, When, envTitle } from './EnvironmentView';
+import { MultiPicker } from './SearchSelect';
 import { chainPath } from './TraceabilityChainPage';
 import { BASE, SBOM } from './plugin';
 import type { Adapt, AdaptRun, Campaign, CampaignTarget, CveAdvisory, CveApp, CveImpactRow, CveView } from './types';
@@ -757,6 +765,51 @@ const PatchModal: FC<{
 /** The page anchor of a campaign, by one of its runs (namespace/name). */
 const campaignAnchor = (run: string) => `campaign-${run.replace('/', '-')}`;
 
+const SEV_ORDER = ['CRITICAL', 'HIGH', 'MODERATE', 'LOW'];
+type Scope = 'vulnerable' | 'fixed' | 'unaffected';
+const SCOPES: { key: Scope; label: string }[] = [
+  { key: 'vulnerable', label: 'Vulnerable' }, { key: 'fixed', label: 'Fixed' }, { key: 'unaffected', label: 'Not affected' },
+];
+const scopeOf = (a: CveAdvisory): Scope =>
+  (a.summaryCounts.vulnerable || 0) > 0 ? 'vulnerable' : (a.summaryCounts.fixed || 0) > 0 ? 'fixed' : 'unaffected';
+
+/** Most urgent first: vulnerable with no campaign fixing it, then severity, then the furthest environment it
+ *  runs in (an app's last environment, prod, first), then the number of apps, then the newest. */
+export const byUrgency = (apps: CveApp[], fixing: Set<string>) => {
+  const tier = (a: CveAdvisory) => ({ vulnerable: fixing.has(a.name) ? 1 : 0, fixed: 2, unaffected: 3 })[scopeOf(a)];
+  const sev = (a: CveAdvisory) => { const i = SEV_ORDER.indexOf((a.severity || '').toUpperCase()); return i < 0 ? SEV_ORDER.length : i; };
+  // 0 = the app's last environment (prod), 1 = the one before...
+  const depth = (a: CveAdvisory) => Math.min(99, ...a.impact.filter((r) => r.state === 'vulnerable').map((r) => {
+    const envs = apps.find((app) => app.name === r.app)?.environments || [];
+    const i = envs.findIndex((e) => e.name === r.environment);
+    return i < 0 ? 99 : envs.length - 1 - i;
+  }));
+  const key = (a: CveAdvisory) => [tier(a), sev(a), depth(a), -(a.summaryCounts.affectedApps?.length || 0)];
+  return (x: CveAdvisory, y: CveAdvisory) => {
+    const kx = key(x), ky = key(y);
+    for (let i = 0; i < kx.length; i++) if (kx[i] !== ky[i]) return kx[i] - ky[i];
+    return (y.received || y.published || '').localeCompare(x.received || x.published || '');
+  };
+};
+
+// phases where a person has to act (approve the plan, review, merge)
+const WAITING = ['AwaitingApproval', 'NeedsPerson', 'AwaitingReview'];
+type CState = 'waiting' | 'moving' | 'failed' | 'completed';
+const CSTATES: { key: CState; label: string }[] = [
+  { key: 'waiting', label: 'Waiting' }, { key: 'moving', label: 'Moving' },
+  { key: 'failed', label: 'Failed' }, { key: 'completed', label: 'Completed' },
+];
+// target phases where a person has to act (approve the agent's plan, review and merge)
+const WAITING_TARGET = ['plan-review', 'review'];
+const cstateOf = (c: Campaign): CState => {
+  const p = c.status.phase || '';
+  if (p === 'Failed') return 'failed';
+  if (p === 'Completed') return 'completed';
+  return WAITING.includes(p) || (c.status.targets || []).some((t) => WAITING_TARGET.includes(t.phase || '')) ? 'waiting' : 'moving';
+};
+/** Campaigns needing a person first, then moving, then failed, then completed. */
+const campaignRank = (c: Campaign) => CSTATES.findIndex((s) => s.key === cstateOf(c));
+
 /** CVE Remediation: which apps and environments run a vulnerable version, patch them, follow the fix. */
 export const CveImpactPage: FC = () => {
   // every 3 seconds: steps and statuses show as they happen
@@ -764,15 +817,59 @@ export const CveImpactPage: FC = () => {
   const v = view.data;
   const [picked, setPicked] = useState<string[] | null>(null);
   const [targets, setTargets] = useState<string[]>([]);
-  const [q, setQ] = useState('');
+  // filters live in the URL: a filtered list can be shared
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') || '';
+  const list = (k: string) => (params.get(k) || '').split(',').filter(Boolean);
+  // states: vulnerable by default; none selected (state=all) shows every advisory
+  const states = params.get('state') === 'all' ? [] : params.has('state') ? list('state') : ['vulnerable'];
+  const sevs = list('severity');
+  const envs = list('env');
+  const appsF = list('app');
+  const setParam = (k: string, val: string) => setParams((p) => {
+    if (val) p.set(k, val); else p.delete(k);
+    return p;
+  }, { replace: true });
+  const toggleIn = (k: string, cur: string[], x: string, on: boolean) =>
+    setParam(k, (on ? [...cur, x] : cur.filter((y) => y !== x)).join(','));
+  const toggleState = (x: Scope, on: boolean) => {
+    const next = on ? [...states, x] : states.filter((y) => y !== x);
+    setParam('state', next.length === 1 && next[0] === 'vulnerable' ? '' : next.join(',') || 'all');
+  };
   const [modal, setModal] = useState(false);
   const [started, setStarted] = useState<string>();
   // the campaign just started, shown at once until EagleEye has recorded it (a few seconds)
   const [optimistic, setOptimistic] = useState<Campaign>();
+  const tab = params.get('tab') === 'campaigns' ? 'campaigns' : 'advisories';
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
+  // campaign filters: every state but completed by default; cstate=all shows them all
+  const cq = params.get('cq') || '';
+  const cstates = params.get('cstate') === 'all' ? [] : params.has('cstate') ? list('cstate') : ['waiting', 'moving', 'failed'];
+  const capps = list('capp');
+  const toggleCState = (x: CState, on: boolean) => {
+    const next = on ? [...cstates, x] : cstates.filter((y) => y !== x);
+    setParam('cstate', next.length === 3 && !next.includes('completed') ? '' : next.join(',') || 'all');
+  };
 
   const advisories = v?.advisories || [];
   const sel = picked ?? [];  // nothing selected until the user picks CVEs
-  const shown = advisories.filter((a) => !q || JSON.stringify([a.id, a.summary, a.packages, a.severity, a.source]).toLowerCase().includes(q.toLowerCase()));
+  const fixing = new Set((v?.campaigns || []).filter((c) => ['waiting', 'moving'].includes(cstateOf(c))).flatMap((c) => c.spec.advisories));
+  const envNames = Array.from(new Set((v?.apps || []).flatMap((app) => app.environments.map((e) => e.name))));
+  const inScope = advisories.filter((a) => !states.length || states.includes(scopeOf(a)));
+  // an environment or app filter keeps the advisories with a row there (in a chosen state)
+  const rowsMatch = (a: CveAdvisory) => (!envs.length && !appsF.length) || a.impact.some((r) =>
+    (!states.length || states.includes(r.state)) && (!envs.length || envs.includes(r.environment)) &&
+    (!appsF.length || appsF.includes(r.app)));
+  const matching = inScope.filter((a) => rowsMatch(a) &&
+    (!q || JSON.stringify([a.id, a.summary, a.packages, a.severity, a.source]).toLowerCase().includes(q.toLowerCase())));
+  const sevCount = (s: string) => matching.filter((a) => (a.severity || '').toUpperCase() === s).length;
+  const shown = matching.filter((a) => !sevs.length || sevs.includes((a.severity || '').toUpperCase()))
+    .sort(byUrgency(v?.apps || [], fixing));
+  const filtered = !!(q || sevs.length || envs.length || appsF.length || params.has('state'));
+  const pages = Math.max(1, Math.ceil(shown.length / perPage));
+  const pageNo = Math.min(page, pages); // filters can shrink the list under the current page
+  const pageRows = shown.slice((pageNo - 1) * perPage, pageNo * perPage);
   const selAdvs = advisories.filter((a) => sel.includes(a.name));
   const rows = selAdvs.flatMap((a) => a.impact.map((r) => ({ ...r, cve: a.id })));
   // impacted = still runs a vulnerable version somewhere; an app fixed everywhere is no longer listed
@@ -780,7 +877,15 @@ export const CveImpactPage: FC = () => {
   // every campaign until CVEs are selected, then only theirs
   const recorded = v?.campaigns || [];
   const campaigns = (optimistic && !recorded.some((c) => c.name === optimistic.name) ? [optimistic, ...recorded] : recorded).filter((c) => !sel.length
-    || c.spec.advisories.some((a) => sel.includes(a) || selAdvs.some((x) => x.id.toLowerCase() === a.toLowerCase())));
+    || c.spec.advisories.some((a) => sel.includes(a) || selAdvs.some((x) => x.id.toLowerCase() === a.toLowerCase())))
+    .sort((x, y) => campaignRank(x) - campaignRank(y) || (y.created || '').localeCompare(x.created || ''));
+  const cveIds = (c: Campaign) => c.spec.advisories.map((n) => advisories.find((a) => a.name === n)?.id || n);
+  const cMatching = campaigns.filter((c) => (!capps.length || c.spec.targets.some((t) => capps.includes(t.app))) &&
+    (!cq || JSON.stringify([c.name, cveIds(c), c.spec.targets, c.spec.requestedBy]).toLowerCase().includes(cq.toLowerCase())));
+  const cShown = cMatching.filter((c) => !cstates.length || cstates.includes(cstateOf(c)));
+  const cFiltered = !!(cq || capps.length || params.has('cstate'));
+  const clearCampaignFilters = () => setParams((p) => { ['cq', 'cstate', 'capp'].forEach((k) => p.delete(k)); return p; }, { replace: true });
+  const setTab = (t: string) => setParam('tab', t === 'campaigns' ? t : '');
   const toggleAdv = (name: string, on: boolean) => setPicked(on ? [...sel, name] : sel.filter((n) => n !== name));
   // an advisory's impact: select it and go to its apps (vulnerable) or its campaigns (fixed)
   // ?run=<namespace>/<run> (from a flow page): that run's campaign, its CVEs selected and scrolled to
@@ -793,11 +898,14 @@ export const CveImpactPage: FC = () => {
     if (!run || !c) return;
     setOpened(run);
     setPicked(advisories.filter((a) => c.spec.advisories.some((x) => x === a.name || x.toLowerCase() === a.id.toLowerCase())).map((a) => a.name));
-    setTimeout(() => document.getElementById(campaignAnchor(run))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+    setTab('campaigns');
+    // once the tab has rendered
+    setTimeout(() => document.getElementById(campaignAnchor(run))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
   }, [fromRun, opened, recorded, advisories]);
   const focus = (name: string, section: string) => {
     setPicked([name]);
-    setTimeout(() => document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+    setTab(section === 'remediation-campaigns' ? 'campaigns' : 'advisories');
+    setTimeout(() => document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
   };
 
   return (
@@ -818,17 +926,50 @@ export const CveImpactPage: FC = () => {
         {started && <Alert variant="success" isInline title={`Remediation campaign ${started} started`} style={{ marginBottom: 16 }}
           actionClose={<Button variant="plain" onClick={() => setStarted(undefined)}>×</Button>} />}
         {v && (
-          <>
-            <Title headingLevel="h2" size="lg">
+          <Tabs activeKey={tab} onSelect={(_e, k) => setTab(String(k))} aria-label="CVE Remediation" mountOnEnter>
+          <Tab eventKey="advisories" title={<><TabTitleIcon><ShieldAltIcon /></TabTitleIcon><TabTitleText>Advisories</TabTitleText></>}>
+            <Title headingLevel="h2" size="lg" style={{ marginTop: 'var(--pf-t--global--spacer--md)' }}>
               Advisories<Help text="Vulnerabilities received from Lightwell (or entered by the security team), in OSV form: affected package, versions, and the fixed versions, including Lightwell backports for older release lines." />
             </Title>
-            <SearchInput placeholder="Search CVE, package, severity" value={q} onChange={(_e, x) => setQ(x)} onClear={() => setQ('')}
-              style={{ maxWidth: 360, margin: '8px 0' }} />
+            <Flex spaceItems={{ default: 'spaceItemsMd' }} alignItems={{ default: 'alignItemsCenter' }} style={{ margin: '8px 0' }}>
+              <SearchInput placeholder="Search CVE, package, severity" value={q} onChange={(_e, x) => setParam('q', x)}
+                onClear={() => setParam('q', '')} style={{ width: 300 }} />
+              <ToggleGroup isCompact aria-label="State">
+                {SCOPES.map((s) => (
+                  <ToggleGroupItem key={s.key} isSelected={states.includes(s.key)}
+                    text={`${s.label} (${advisories.filter((a) => scopeOf(a) === s.key).length})`}
+                    onChange={(_e, on) => toggleState(s.key, on)} />
+                ))}
+              </ToggleGroup>
+              <ToggleGroup isCompact aria-label="Severity">
+                {SEV_ORDER.map((s) => (
+                  <ToggleGroupItem key={s} isSelected={sevs.includes(s)} isDisabled={!sevCount(s) && !sevs.includes(s)}
+                    text={`${s[0]}${s.slice(1).toLowerCase()} (${sevCount(s)})`} onChange={(_e, on) => toggleIn('severity', sevs, s, on)} />
+                ))}
+              </ToggleGroup>
+              {envNames.length > 1 && (
+                <ToggleGroup isCompact aria-label="Environment">
+                  {envNames.map((e) => (
+                    <ToggleGroupItem key={e} isSelected={envs.includes(e)} text={envTitle(e)}
+                      onChange={(_e, on) => toggleIn('env', envs, e, on)} />
+                  ))}
+                </ToggleGroup>
+              )}
+              {(v.apps.length > 1 || appsF.length > 0) && (
+                <MultiPicker ariaLabel="Applications" placeholder="All applications" values={appsF}
+                  onChange={(x) => setParam('app', x.join(','))}
+                  items={v.apps.map((app) => ({ value: app.name, text: app.displayName, label: app.displayName, description: app.project }))} />
+              )}
+              {filtered && <Button variant="link" isInline onClick={() => setParams((p) => { ['q', 'state', 'severity', 'env', 'app'].forEach((k) => p.delete(k)); return p; }, { replace: true })}>Clear filters</Button>}
+            </Flex>
             {advisories.length === 0 ? (
               <EmptyState titleText="No advisories yet" headingLevel="h3">
                 <EmptyStateBody>Lightwell has not sent any advisory.</EmptyStateBody>
               </EmptyState>
+            ) : shown.length === 0 ? (
+              <Muted>No advisory matches.</Muted>
             ) : (
+              <>
               <Table aria-label="advisories" variant="compact">
                 <Thead>
                   <Tr>
@@ -837,7 +978,7 @@ export const CveImpactPage: FC = () => {
                   </Tr>
                 </Thead>
                 <Tbody>
-                  {shown.map((a, i) => (
+                  {pageRows.map((a, i) => (
                     <Tr key={a.name}>
                       <Td select={{ rowIndex: i, isSelected: sel.includes(a.name), onSelect: (_e, on) => toggleAdv(a.name, on) }} />
                       <Td>
@@ -868,6 +1009,12 @@ export const CveImpactPage: FC = () => {
                   ))}
                 </Tbody>
               </Table>
+              {shown.length > 10 && (
+                <Pagination itemCount={shown.length} perPage={perPage} page={pageNo} variant="bottom" isCompact
+                  perPageOptions={[{ title: '20', value: 20 }, { title: '50', value: 50 }, { title: '100', value: 100 }]}
+                  onSetPage={(_e, n) => setPage(n)} onPerPageSelect={(_e, n) => { setPerPage(n); setPage(1); }} />
+              )}
+              </>
             )}
 
             <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginTop: 'var(--pf-t--global--spacer--xl)' }}>
@@ -893,18 +1040,38 @@ export const CveImpactPage: FC = () => {
                 selected={targets.includes(app.name)}
                 onSelect={(on) => setTargets(on ? [...targets, app.name] : targets.filter((t) => t !== app.name))} />
             ))}
-
-            <Title headingLevel="h2" size="lg" id="remediation-campaigns" style={{ marginTop: 'var(--pf-t--global--spacer--xl)' }}>
-              Remediation campaigns<Help text="Each campaign patches the selected applications for the selected CVEs. Per application: the issue, the bot's patch and tests, the merge request and who merged it, then each environment turning patched once its running image carries the fixed version." />
+          </Tab>
+          <Tab eventKey="campaigns" title={<><TabTitleIcon><BriefcaseMedicalIcon /></TabTitleIcon><TabTitleText>Campaigns</TabTitleText></>}>
+            <Title headingLevel="h2" size="lg" id="remediation-campaigns" style={{ marginTop: 'var(--pf-t--global--spacer--md)' }}>
+              Remediation campaigns{selAdvs.length ? `: ${selAdvs.map((a) => a.id).join(', ')}` : ''}<Help text="Each campaign patches the selected applications for the selected CVEs. Per application: the issue, the bot's patch and tests, the merge request and who merged it, then each environment turning patched once its running image carries the fixed version." />
             </Title>
-            {campaigns.length === 0 && <Muted>{sel.length ? 'No campaign for the selected CVEs.' : 'No campaign yet.'}</Muted>}
-            {campaigns.map((c) => (
+            <Flex spaceItems={{ default: 'spaceItemsMd' }} alignItems={{ default: 'alignItemsCenter' }} style={{ margin: '8px 0' }}>
+              <SearchInput placeholder="Search campaign, CVE, application, requester" value={cq}
+                onChange={(_e, x) => setParam('cq', x)} onClear={() => setParam('cq', '')} style={{ width: 340 }} />
+              <ToggleGroup isCompact aria-label="Campaign state">
+                {CSTATES.map((s) => (
+                  <ToggleGroupItem key={s.key} isSelected={cstates.includes(s.key)}
+                    text={`${s.label} (${cMatching.filter((c) => cstateOf(c) === s.key).length})`}
+                    onChange={(_e, on) => toggleCState(s.key, on)} />
+                ))}
+              </ToggleGroup>
+              {(v.apps.length > 1 || capps.length > 0) && (
+                <MultiPicker ariaLabel="Campaign applications" placeholder="All applications" values={capps}
+                  onChange={(x) => setParam('capp', x.join(','))}
+                  items={v.apps.map((app) => ({ value: app.name, text: app.displayName, label: app.displayName, description: app.project }))} />
+              )}
+              {cFiltered && <Button variant="link" isInline onClick={clearCampaignFilters}>Clear filters</Button>}
+            </Flex>
+            {campaigns.length === 0 ? <Muted>{sel.length ? 'No campaign for the selected CVEs.' : 'No campaign yet.'}</Muted>
+              : cShown.length === 0 && <Muted>No campaign matches.</Muted>}
+            {cShown.map((c) => (
               <div key={c.status.runs?.[0] || c.name} id={c.status.runs?.[0] ? campaignAnchor(c.status.runs[0]) : undefined}>
                 {(c.status.runs || []).map((x) => <span key={x} id={campaignAnchor(x)} />)}
                 <CampaignCard c={c} apps={v.apps} canPatch={v.canPatch} onChange={view.reload} />
               </div>
             ))}
-          </>
+          </Tab>
+          </Tabs>
         )}
       </PageSection>
       {v && (
@@ -921,6 +1088,7 @@ export const CveImpactPage: FC = () => {
                 order, start: order?.includes('publish') ? { run: '', state: 'Running' } : undefined })) },
             });
             setTargets([]);
+            setTab('campaigns');
             view.reload();
           }} />
       )}
