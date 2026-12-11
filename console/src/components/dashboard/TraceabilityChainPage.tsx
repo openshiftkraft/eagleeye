@@ -24,11 +24,11 @@ import {
   Tooltip,
 } from '@patternfly/react-core';
 import {
-  ArrowRightIcon, CogIcon, ShieldAltIcon, ExclamationTriangleIcon, ExternalLinkAltIcon, OutlinedQuestionCircleIcon, RobotIcon,
+  ArrowDownIcon, ArrowRightIcon, CogIcon, ShieldAltIcon, ExclamationTriangleIcon, ExternalLinkAltIcon, OutlinedQuestionCircleIcon, RobotIcon,
   SyncAltIcon, UserIcon,
 } from '@patternfly/react-icons';
 import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { FC, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
@@ -119,15 +119,15 @@ const HELP = {
  *  accent border, a "now" label and what it is doing. */
 const Node: FC<{
   n: number; title: string; help: string; actor?: ChainActor; traces?: TracesConfig | null; inner?: boolean;
-  now?: ChainStep; stopped?: boolean; children: ReactNode;
-}> = ({ n, title, help, actor, traces, inner, now, stopped, children }) => {
+  now?: ChainStep; stopped?: boolean; width?: number | string; children: ReactNode;
+}> = ({ n, title, help, actor, traces, inner, now, stopped, width = 270, children }) => {
   const accent = now?.failed ? '--pf-t--global--color--status--danger--default'
     : now?.action ? '--pf-t--global--color--status--warning--default' : '--pf-t--global--color--brand--default';
   return (
     // inner: a step inside an environment card, in the secondary colour so it stands out within it
     <Card isCompact variant={inner ? 'secondary' : 'default'}
       style={{
-        width: 270, height: '100%',
+        width, height: '100%',
         // its own box whatever the console's card style (bounding boxes on the steps)
         border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)',
         background: `var(--pf-t--global--background--color--${inner ? 'primary' : 'secondary'}--default)`,
@@ -159,22 +159,66 @@ const Node: FC<{
 
 /** A lane: nodes left to right with arrows between them, wrapping on narrow screens (or on one
  *  line, scrolling sideways, when oneLine). */
-const Lane: FC<{ title: string; subtitle: string; tail?: ReactNode; oneLine?: boolean; children: ReactNode[] }> = ({
-  title, subtitle, tail, oneLine, children,
-}) => (
-  <div style={{ marginBottom: 'var(--pf-t--global--spacer--xl)', ...(oneLine ? { overflowX: 'auto' } : {}) }}>
+/** The chain going on at the next line: rows stay aligned on the first box. */
+const Down: FC<{ x?: number }> = ({ x }) => (
+  <div style={{
+    padding: 'var(--pf-t--global--spacer--xs) 0',
+    ...(x !== undefined ? { marginLeft: x - 8 } : { paddingLeft: 'var(--pf-t--global--spacer--lg)' }),
+  }}>
+    <ArrowDownIcon />
+  </div>
+);
+
+const Lane: FC<{
+  title: string; subtitle: string; tail?: ReactNode; oneLine?: boolean;
+  // a box on a line of its own after the nodes, then the nodes that follow it on another line
+  below?: ReactNode; then?: ReactNode[]; children: ReactNode[];
+}> = ({ title, subtitle, tail, oneLine, below, then, children }) => {
+  // the arrow down to the next line leaves from the row's last box
+  const row = useRef<HTMLDivElement>(null);
+  const last = useRef<HTMLDivElement>(null);
+  const [x, setX] = useState<number>();
+  useLayoutEffect(() => {
+    if (!below) return undefined;
+    const place = () => {
+      if (!row.current || !last.current) return;
+      const a = row.current.getBoundingClientRect();
+      const b = last.current.getBoundingClientRect();
+      setX(b.left - a.left + b.width / 2);
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [below, children.length]);
+  return (
+  <div ref={row} style={{ marginBottom: 'var(--pf-t--global--spacer--xl)', ...(oneLine ? { overflowX: 'auto' } : {}) }}>
     <Title headingLevel="h2" size="lg">{title}</Title>
     <Content component="p"><Muted>{subtitle}</Muted></Content>
     <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsStretch' }}
       flexWrap={oneLine ? { default: 'nowrap' } : undefined}>
       {children.flatMap((c, i) => [
         ...(i ? [<FlexItem key={`a${i}`} alignSelf={{ default: 'alignSelfCenter' }}><ArrowRightIcon /></FlexItem>] : []),
-        <FlexItem key={`n${i}`}>{c}</FlexItem>,
+        <FlexItem key={`n${i}`}>
+          {below && i === children.length - 1 ? <div ref={last} style={{ height: '100%' }}>{c}</div> : c}
+        </FlexItem>,
       ])}
       {tail && <FlexItem alignSelf={{ default: 'alignSelfCenter' }}>{tail}</FlexItem>}
     </Flex>
+    {below && <><Down x={x} />{below}</>}
+    {then && then.length > 0 && (
+      <>
+        <Down />
+        <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsStretch' }}>
+          {then.flatMap((c, i) => [
+            ...(i ? [<FlexItem key={`a${i}`} alignSelf={{ default: 'alignSelfCenter' }}><ArrowRightIcon /></FlexItem>] : []),
+            <FlexItem key={`n${i}`}>{c}</FlexItem>,
+          ])}
+        </Flex>
+      </>
+    )}
   </div>
-);
+  );
+};
 
 /** One environment: a card like the other steps, holding its promotion and, once started, its deployment. */
 const EnvGroup: FC<{ env: string; namespace?: string; children: ReactNode[] }> = ({ env, namespace, children }) => (
@@ -254,34 +298,62 @@ const AdaptRunLine: FC<{ r?: AdaptRun; what: string }> = ({ r, what }) => {
   return <div>{link} <Label isCompact color={color}>{word}</Label> <Muted><When at={r.at} /></Muted>{log}</div>;
 };
 
-/** The red path between the merge request and main: failed checks, the agent's plan (issue), who
- *  approved it, the agent's fix, the checks of the fix. */
-const AgentFixNode: FC<{ n: number; a: Adapt; traces?: TracesConfig | null }> = ({ n, a, traces }) => (
-  <Node n={n} title="Agent fix" help={HELP.agent} traces={traces}
-    actor={a.issue?.author ? { kind: 'agent', who: a.issue.author } : undefined}>
-    <AdaptRunLine r={a.failed} what="checks" />
-    {a.issue && (
-      <div>
-        <Ext href={a.issue.url}>{a.issue.iid}</Ext> {a.issue.title}
-        {a.plan && (
-          <div>
-            <Muted><Link to={a.plan.url || ''}>plan run</Link> <When at={a.plan.at} /></Muted>
-            {a.plan.run && <> · <AgentLive key={a.plan.run} run={a.plan.run} inline
-              label="Agent Sandbox logs" /></>}
-          </div>
-        )}
-      </div>
-    )}
-    {a.approval ? (
-      <div>
-        {a.approval.url ? <Ext href={a.approval.url}>{a.approval.command}</Ext> : a.approval.command}
-        <Muted> by {a.approval.by || '?'} <When at={a.approval.at} /></Muted>
-      </div>
-    ) : a.issue && <div><Label isCompact color="orange">waiting for approval</Label></div>}
-    {(a.fixes || []).map((f) => <AdaptRunLine key={f.name} r={f} what={`fix${f.mode && f.mode !== 'apply' ? ` (${f.mode})` : ''}`} />)}
-    <AdaptRunLine r={a.checks} what="checks" />
-  </Node>
+/** One part of the red path: a short title, then its lines. */
+const RedPathSection: FC<{ title: string; children: ReactNode }> = ({ title, children }) => (
+  <div style={{ padding: 'var(--pf-t--global--spacer--sm) 0' }}>
+    <Content component="small" style={{ fontWeight: 'var(--pf-t--global--font--weight--body--bold)' }}>{title}</Content>
+    <div style={{ display: 'grid', gap: 'var(--pf-t--global--spacer--xs)', marginTop: 'var(--pf-t--global--spacer--xs)' }}>
+      {children}
+    </div>
+  </div>
 );
+
+/** The red path between the merge request and main: failed checks, the agent's plan (issue), who
+ *  approved it, the agent's fix runs, the checks of the fix; one section each, separated. */
+const AgentFixNode: FC<{ n: number; a: Adapt; traces?: TracesConfig | null }> = ({ n, a, traces }) => {
+  const sections: { key: string; title: string; body: ReactNode }[] = [];
+  if (a.failed) sections.push({ key: 'failed', title: 'Checks', body: <AdaptRunLine r={a.failed} what="run" /> });
+  if (a.issue) {
+    sections.push({
+      key: 'plan', title: 'Plan', body: (
+        <>
+          <div><Ext href={a.issue.url}>{a.issue.iid}</Ext> {a.issue.title}</div>
+          {a.plan && <AdaptRunLine r={a.plan} what="plan run" />}
+        </>
+      ),
+    });
+    sections.push({
+      key: 'approval', title: 'Approval', body: a.approval ? (
+        <div>
+          {a.approval.url ? <Ext href={a.approval.url}>{a.approval.command}</Ext> : a.approval.command}
+          <Muted> by {a.approval.by || '?'} <When at={a.approval.at} /></Muted>
+        </div>
+      ) : <div><Label isCompact color="orange">waiting for approval</Label></div>,
+    });
+  }
+  if (a.fixes?.length) {
+    sections.push({
+      key: 'fix', title: a.fixes.length > 1 ? `Fix (${a.fixes.length} runs)` : 'Fix',
+      body: a.fixes.map((f) => <AdaptRunLine key={f.name} r={f} what={f.mode && f.mode !== 'apply' ? `run (${f.mode})` : 'run'} />),
+    });
+  }
+  if (a.checks) sections.push({ key: 'checks', title: 'Checks of the fix', body: <AdaptRunLine r={a.checks} what="run" /> });
+  return (
+    <Node n={n} title="Agent fix" help={HELP.agent} traces={traces} width="fit-content"
+      actor={a.issue?.author ? { kind: 'agent', who: a.issue.author } : undefined}>
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${sections.length}, minmax(180px, max-content))` }}>
+        {sections.map((sec, i) => (
+          <div key={sec.key} style={{
+            padding: '0 var(--pf-t--global--spacer--lg)',
+            ...(i > 0 ? { borderLeft: '2px solid var(--pf-t--global--border--color--hover)' } : { paddingLeft: 0 }),
+          }}>
+            <RedPathSection title={sec.title}>{sec.body}</RedPathSection>
+          </div>
+        ))}
+      </div>
+    </Node>
+  );
+};
 
 /** A commit that reached main without issue or merge request: one warning instead of four empty boxes. */
 const DirectCommitBox: FC<{ c: Chain }> = ({ c }) => (
@@ -365,8 +437,9 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> =
         </>
       )}
     </Node>,
-    ...(c.adapt ? [<AgentFixNode key="agent" n={++n} a={c.adapt} traces={traces} />] : []),
   ];
+  // the red path on a line of its own, under the change
+  const agent = c.adapt ? <AgentFixNode n={++n} a={c.adapt} traces={traces} /> : undefined;
 
   const mainN = ++n;
   // Build and sign ends the change: Delivery holds only the environments, on one line
@@ -406,18 +479,19 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> =
     );
   }
 
+  const merged: ReactNode[] = [
+    <Node key="main" n={mainN} title="Merged into main" help={HELP.main} actor={c.main.actor}>
+      <Ext href={c.main.url}>{c.main.short}</Ext> {c.main.title}
+      <div><Muted>{mr?.mergedAt ? <>merged <When at={mr.mergedAt} /></> : <When at={c.main.at} />}</Muted></div>
+    </Node>,
+    ...built,
+  ];
+
   return (
     <>
-      <Lane title="The change"
+      <Lane title="The change" below={agent} then={agent ? merged : undefined}
         subtitle="Who asked, what the agent and the developer did, who approved the merge into main, what the platform built from it.">
-        {[
-          ...change,
-          <Node key="main" n={mainN} title="Merged into main" help={HELP.main} actor={c.main.actor}>
-            <Ext href={c.main.url}>{c.main.short}</Ext> {c.main.title}
-            <div><Muted>{mr?.mergedAt ? <>merged <When at={mr.mergedAt} /></> : <When at={c.main.at} />}</Muted></div>
-          </Node>,
-          ...built,
-        ]}
+        {agent ? change : [...change, ...merged]}
       </Lane>
 
       <Lane title="Delivery" oneLine tail={!stopped && <NextHint steps={c.steps} />}
