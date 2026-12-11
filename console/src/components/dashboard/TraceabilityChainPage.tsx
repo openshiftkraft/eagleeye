@@ -33,6 +33,7 @@ import type { FC, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
 import { fetchApps, fetchChain, usePolled } from './api';
+import { AgentLive } from './AgentLive';
 import { ARGO_ICON } from './argoIcon';
 import { BOXED, Ext, GateChips, RunLine, TraceLink, When, attestationUrl, digest, envTitle } from './EnvironmentView';
 import { BASE, CHAIN, CVE } from './plugin';
@@ -248,7 +249,9 @@ const AdaptRunLine: FC<{ r?: AdaptRun; what: string }> = ({ r, what }) => {
   const color = r.state === 'Succeeded' ? 'green' : r.state === 'Failed' ? 'red' : 'blue';
   const word = r.state === 'Succeeded' ? 'passed' : r.state === 'Failed' ? 'failed' : 'running';
   const link = r.url?.startsWith('/') ? <Link to={r.url}>{what}</Link> : <Ext href={r.url || ''}>{what}</Ext>;
-  return <div>{link} <Label isCompact color={color}>{word}</Label> <Muted><When at={r.at} /></Muted></div>;
+  // an agent's run: what it did, live while it goes on
+  const log = r.run ? <> · <AgentLive key={r.run} run={r.run} inline label="Agent Sandbox logs" /></> : null;
+  return <div>{link} <Label isCompact color={color}>{word}</Label> <Muted><When at={r.at} /></Muted>{log}</div>;
 };
 
 /** The red path between the merge request and main: failed checks, the agent's plan (issue), who
@@ -260,7 +263,13 @@ const AgentFixNode: FC<{ n: number; a: Adapt; traces?: TracesConfig | null }> = 
     {a.issue && (
       <div>
         <Ext href={a.issue.url}>{a.issue.iid}</Ext> {a.issue.title}
-        {a.plan && <div><Muted><Link to={a.plan.url || ''}>plan run</Link> <When at={a.plan.at} /></Muted></div>}
+        {a.plan && (
+          <div>
+            <Muted><Link to={a.plan.url || ''}>plan run</Link> <When at={a.plan.at} /></Muted>
+            {a.plan.run && <> · <AgentLive key={a.plan.run} run={a.plan.run} inline
+              label="Agent Sandbox logs" /></>}
+          </div>
+        )}
       </div>
     )}
     {a.approval ? (

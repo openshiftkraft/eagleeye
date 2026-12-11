@@ -164,9 +164,10 @@ func (c *Config) Find(labels map[string]map[string]string, settings map[string]m
 	return out
 }
 
-// Render gives a tenant's objects, labelled with its id. A lookup that fails is an error: the tenant
-// is not set up half-way.
-func (c *Config) Render(t Tenant, lk Lookups) ([]*unstructured.Unstructured, error) {
+// Render gives a tenant's objects, labelled with its id, and resolves its variables in t (what they
+// look up in the cluster included, for its Pipelines' annotations). A lookup that fails is an
+// error: the tenant is not set up half-way.
+func (c *Config) Render(t *Tenant, lk Lookups) ([]*unstructured.Unstructured, error) {
 	var errs []string
 	resolve := func(kind, arg string) string {
 		v, err := lookup(lk, kind, arg)

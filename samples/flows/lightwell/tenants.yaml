@@ -15,6 +15,16 @@ settings: tenant-integration
 namespace: build-${TENANT}
 vars:
   SHOWROOM: ${route:user-${TENANT}-showroom}
+  # the OpenShell dashboard and CLI image (hack/openshell/deploy.sh): the agent's sandboxes
+  OPENSHELL: ${secret:${EAGLEEYE_NAMESPACE}/eagleeye-engine-openshell/consoleUrl}
+  OPENSHELL_CLI: ${secret:${EAGLEEYE_NAMESPACE}/eagleeye-engine-openshell/cliImage}
+  # what the lab gives its remediation agent (as the lab's own adapt-plan did), in the tenant's
+  # adapt-plan Pipeline; the agent's sandbox may reach these and nothing else but its providers
+  AGENT_IMAGE: image-registry.openshift-image-registry.svc:5000/lightwell-images/sdlc-opencode:v2-main
+  MAVEN_MIRROR: http://nexus.${NEXUS_NAMESPACE}.svc.cluster.local:8081/repository/maven-public
+  TELEMETRY: http://lightwell-collector.lightwell-observability.svc.cluster.local:4318
+  DEVSPACES_WORKSPACE: acme-labs
+  DEVSPACES_NAMESPACE: user-${TENANT}-devspaces
   # the advisories the CVE view shows (the workshop's: commons-text for benefits-mgmt-app, h2 for
   # wire-transfer-svc...); "true" shows every high and critical one affecting the apps
   ADVISORIES: CVE-2022-42889,CVE-2022-23221,CVE-2022-45868,CVE-2019-14379,CVE-2024-1597,CVE-2022-45688
@@ -36,7 +46,17 @@ pipelines:
     # remIQ: a failed MR pipeline starts it (mode plan, the MR) and a /approve-plan or /tweak-plan
     # comment on the plan issue (mode apply/tweak, the issue)
     eagleeye.io/refs: "project: bundle-json.project_path; change: bundle-json.mr_iid; issue: bundle-json.issue_iid; mode: mode"
-include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml]
+    # the agent's conversation with the model, written by the OpenShell variant (adapt-plan.yaml)
+    eagleeye.io/documents: "Agent conversation: configmap/adapt-transcript-adapt-${run-id}/transcript.md"
+    eagleeye.io/live: "Agent: AGENT"
+    eagleeye.io/links: "OpenShell: ${OPENSHELL}/workspaces/${TENANT}/sandboxes/adapt-${run-id}?tab=logs"
+    # the agent's sandbox (labelled eagleeye.io/sandbox=<run-id>), and how a run it was blocked in
+    # continues once people approved the rules it proposed
+    eagleeye.io/sandbox: "${run-id}"
+    eagleeye.io/resume: "resume: true"
+# adapt-plan.yaml replaces the lab's adapt-plan (its agent in an OpenShell sandbox); drop it from
+# this list and re-sync the lab's tenant app to put the lab's back
+include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml, adapt-plan.yaml]
 manifests: |
   # The tenant's Trusted Profile Analyzer: SBOMs named after the apps, the advisories affecting them
   apiVersion: v1

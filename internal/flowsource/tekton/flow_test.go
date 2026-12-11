@@ -138,3 +138,30 @@ func TestProjectShapes(t *testing.T) {
 		t.Errorf("phases = %v", f.Spec.Phases)
 	}
 }
+
+func TestProjectDocumentsAndLive(t *testing.T) {
+	p := unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "tekton.dev/v1", "kind": "Pipeline",
+		"metadata": map[string]any{"name": "adapt", "namespace": "b", "annotations": map[string]any{
+			AnnFlow:      "adapt",
+			AnnDocuments: "Agent conversation: configmap/adapt-transcript-${run-id}/transcript.md",
+			AnnLive:      "Agent: AGENT",
+			AnnLinks:     "OpenShell: https://os.example.com/workspaces/t1/sandboxes/adapt-${run-id}?tab=logs",
+			AnnSandbox:   "${run-id}",
+			AnnResume:    "resume: true"}},
+		"spec": map[string]any{"tasks": []any{map[string]any{"name": "run", "taskSpec": map[string]any{}}}},
+	}}
+	st := Project([]unstructured.Unstructured{p}, noTasks)[0].Spec.Stages[0]
+	if !reflect.DeepEqual(st.Live, map[string]string{"Agent": "AGENT"}) {
+		t.Errorf("live = %v", st.Live)
+	}
+	if st.Links["OpenShell"] != "https://os.example.com/workspaces/t1/sandboxes/adapt-${run-id}?tab=logs" {
+		t.Errorf("links = %v", st.Links)
+	}
+	if st.Documents["Agent conversation"] != "configmap/adapt-transcript-${run-id}/transcript.md" {
+		t.Errorf("documents = %v", st.Documents)
+	}
+	if st.Sandbox != "${run-id}" || !reflect.DeepEqual(st.Resume, map[string]string{"resume": "true"}) {
+		t.Errorf("sandbox = %q, resume = %v", st.Sandbox, st.Resume)
+	}
+}

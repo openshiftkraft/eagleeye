@@ -115,7 +115,9 @@ func syncTenants(ctx context.Context, c client.Client, secretsNS string) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			objs, err := cfg.Render(t, lk)
+			objs, err := cfg.Render(&t, lk)
+			// its Pipelines' annotations with every variable resolved (cluster lookups included)
+			tenantPipelines.Store(t.Namespace, cfg.PipelineAnnotations(t))
 			if err != nil {
 				mu.Lock()
 				failed[t.ID] = true

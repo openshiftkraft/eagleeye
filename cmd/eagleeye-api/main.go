@@ -36,6 +36,8 @@ func main() {
 	templatesNS := flag.String("templates-namespace", "eagleeye-templates", "namespace of the onboarding template catalog")
 	platformNS := flag.String("platform-namespace", "eagleeye-system", "namespace of the platform's Secrets (onboarding bot, shareable settings)")
 	advisoriesNS := flag.String("advisories-namespace", "eagleeye-security", "namespace of the Advisories received on POST /advisories")
+	ownKubeconfig := flag.String("own-kubeconfig", "", "development, with --kubeconfig: EagleEye's own identity (its tool Secrets, event intake) instead of the viewer's")
+	openshellAddr := flag.String("openshell-address", "", "development: the OpenShell gateway's address (host:port of a port-forward) instead of its tool Secret's url")
 	flag.Parse()
 
 	var readerFor api.ReaderFor
@@ -58,6 +60,12 @@ func main() {
 		onb.WriterFor = api.UserTokenWriter(cfg)
 		onb.ConfigFor = api.UserConfig(cfg)
 	}
+	if *ownKubeconfig != "" {
+		cfg, err := clientcmd.BuildConfigFromFlags("", *ownKubeconfig)
+		must(err)
+		fast(cfg)
+		own = cfg
+	}
 	// onboarding reads its catalog and the platform's Secrets, and processes templates, as EagleEye
 	// (a discovery-based client: templates, routes, secrets)
 	ownClient, cerr := client.New(own, client.Options{})
@@ -65,6 +73,8 @@ func main() {
 	dyn, derr := dynamic.NewForConfig(own)
 	must(derr)
 	onb.Own, onb.Processor = ownClient, onboarding.APIProcessor{Client: dyn}
+	// agents' sandboxes, on the OpenShell gateway a cluster-wide tool Secret describes (type openshell)
+	onb.Sandboxes = &api.GatewaySandboxes{Own: ownClient, Namespace: *platformNS, Address: *openshellAddr}
 
 	mux := http.NewServeMux()
 	mux.Handle("/", api.HandlerWith(readerFor, onb))

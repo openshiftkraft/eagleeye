@@ -37,6 +37,10 @@ const (
 	AnnParams      = "eagleeye.io/params"
 	AnnRefs        = "eagleeye.io/refs"
 	AnnDocuments   = "eagleeye.io/documents"
+	AnnLive        = "eagleeye.io/live"
+	AnnLinks       = "eagleeye.io/links"
+	AnnSandbox     = "eagleeye.io/sandbox"
+	AnnResume      = "eagleeye.io/resume"
 	LabelPhase     = "eagleeye.io/phase"
 	AnnDelegates   = "eagleeye.io/delegates"
 	AnnDelegateRef = "eagleeye.io/delegate-ref"
@@ -170,6 +174,21 @@ func ParseList(s string) (keys []string, values map[string][]string) {
 	return keys, values
 }
 
+// titled reads "title: value; title: value" (a value may hold colons, not commas), nil when empty.
+func titled(s string) map[string]string {
+	keys, values := ParseList(s)
+	if len(keys) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for _, k := range keys {
+		if len(values[k]) > 0 {
+			out[k] = values[k][0]
+		}
+	}
+	return out
+}
+
 // invert maps each value of a parsed list to its key.
 func invert(s string) (keys []string, of map[string]string) {
 	keys, values := ParseList(s)
@@ -225,15 +244,12 @@ func project(name string, pls []*unstructured.Unstructured, tasks Tasks) *v1alph
 				}
 			}
 		}
-		// the documents a run of this stage writes (a brief, a report...): title -> where
-		if keys, docs := ParseList(ann[AnnDocuments]); len(keys) > 0 {
-			st.Documents = map[string]string{}
-			for _, k := range keys {
-				if len(docs[k]) > 0 {
-					st.Documents[k] = docs[k][0]
-				}
-			}
-		}
+		// the documents a run of this stage writes (a brief, a report...): title -> where; what it
+		// reports as it happens: title -> the prefix of its log lines; where it is seen in other
+		// tools: title -> URL, each with ${param} filled from the run's params
+		st.Documents, st.Live, st.Links = titled(ann[AnnDocuments]), titled(ann[AnnLive]), titled(ann[AnnLinks])
+		// the sandbox its agent works in (its key), and how a run blocked there is continued
+		st.Sandbox, st.Resume = strings.TrimSpace(ann[AnnSandbox]), titled(ann[AnnResume])
 		_, fills := ParseList(ann[AnnParams])
 		for _, x := range kube.Slice(p.Object, "spec", "params") {
 			m, _ := x.(map[string]any)

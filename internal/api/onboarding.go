@@ -46,6 +46,8 @@ type Onboarding struct {
 	ConfigFor ConfigFor
 	Own       client.Reader
 	Processor onboarding.Processor
+	// Sandboxes finds agents' sandboxes (nil: none shown)
+	Sandboxes SandboxReader
 	// TemplatesNamespace holds the catalog; PlatformNamespace the platform's Secrets.
 	TemplatesNamespace string
 	PlatformNamespace  string

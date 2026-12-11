@@ -31,7 +31,7 @@ func TestLightwellSample(t *testing.T) {
 		map[string]map[string]string{"lightwell-tenant-abcde": {"GUID": "abcde", "TPA_URL": "https://tpa-abcde", "SNOW_URL": "https://snow",
 			"KEYCLOAK_URL": "https://sso", "KEYCLOAK_TPA_REALM": "sso", "TPA_OAUTH_CLIENT_ID": "tpa-cli", "GITLAB_URL": "https://gitlab"}})
 	ts[0].Vars["EAGLEEYE_NAMESPACE"] = "eagleeye-system"
-	objs, err := c.Render(ts[0], Lookups{
+	objs, err := c.Render(&ts[0], Lookups{
 		Secret: func(ns, name, key string) (string, error) { return "s", nil },
 		Route:  func(ns, name string) (string, error) { return "https://showroom", nil },
 		List: func(apiVersion, kind, ns string) ([]unstructured.Unstructured, error) {

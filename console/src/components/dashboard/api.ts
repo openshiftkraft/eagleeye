@@ -35,6 +35,33 @@ export type RunDocument = { title: string; name: string; markdown: string };
 export const fetchRunDocuments = (run: string): Promise<RunDocument[]> =>
   consoleFetchJSON(`/api/proxy/plugin/${PLUGIN}/api/api/flowruns/${run.split('/').map(encodeURIComponent).join('/')}/documents`);
 
+/** A line of what a run reports as it happens (an agent: its prompt, text, tool calls...). */
+export type LiveLine = {
+  at?: string; kind?: string; text?: string; tool?: string; state?: string; exit?: number; seconds?: number; output?: string;
+};
+export type RunLive = { title?: string; lines: LiveLine[]; next: number; running: boolean };
+
+/** What run (namespace/name) reported from line `from` on (its flow's eagleeye.io/live). */
+export const fetchRunLive = (run: string, from: number): Promise<RunLive> =>
+  consoleFetchJSON(`/api/proxy/plugin/${PLUGIN}/api/api/flowruns/${run.split('/').map(encodeURIComponent).join('/')}/live?from=${from}`);
+
+const runPath = (run: string) => `/api/proxy/plugin/${PLUGIN}/api/api/flowruns/${run.split('/').map(encodeURIComponent).join('/')}`;
+
+export type SandboxRule = {
+  name: string; binary?: string; endpoints?: string[]; rationale?: string; status: string; hits?: number; at: string; decidedAt?: string;
+};
+export type RunSandbox = {
+  sandbox?: { name: string; workspace: string; phase?: string; url?: string; proposalsUrl?: string; rules: SandboxRule[] };
+  pending: number; approved: number; resumable: boolean;
+};
+
+/** The sandbox run (namespace/name)'s agent works in, and the rules it proposed (its flow's eagleeye.io/sandbox). */
+export const fetchRunSandbox = (run: string): Promise<RunSandbox> => consoleFetchJSON(`${runPath(run)}/sandbox`);
+
+/** Continues run (namespace/name) where it stopped, as the user (its flow's eagleeye.io/resume). */
+export const resumeRun = (run: string): Promise<{ name: string; namespace: string }> =>
+  consoleFetchJSON.post(`${runPath(run)}/resume`, {});
+
 /** Loads data, refreshes every `intervalMs`, and exposes a manual reload. */
 export const usePolled = <T,>(load: (() => Promise<T>) | null, intervalMs = 3000) => {
   const [data, setData] = useState<T>();

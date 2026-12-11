@@ -37,6 +37,8 @@ import { Link, useSearchParams } from 'react-router';
 
 import { advanceCampaign, deleteCampaign, fetchCve, fetchRunDocuments, startCampaign, usePolled } from './api';
 import type { RunDocument } from './api';
+import { AgentSandbox } from './AgentSandbox';
+import { AgentLive } from './AgentLive';
 import { Markdown } from './Markdown';
 import { BOXED, Ext, When, envTitle } from './EnvironmentView';
 import { chainPath } from './TraceabilityChainPage';
@@ -198,12 +200,23 @@ const jobPath = (name?: string) => (!name ? undefined : /^(\/|https?:\/\/)/.test
 /** A change's red path, each step linking to where it happens: the checks that failed (their
  *  pipeline run), the agent's plan (its issue), the approval (the comment), the agent's fix (its
  *  run), the checks of the fix. */
+/** Where an MR's checks are seen: a check's own run (the conductor reports one per check), else
+ *  the MR (its checks are not GitLab pipelines). */
+const checksUrl = (mr?: CampaignTarget['mergeRequest']) => {
+  if (!mr) return undefined;
+  const runs = typeof mr.checks === 'object' && mr.checks ? Object.values(mr.checks).map((c) => c.url).filter(Boolean) : [];
+  return runs[0] || mr.url;
+};
+
 const adaptSteps = (ad: Adapt, ph: string, lastFix: AdaptRun | undefined, runVariant: (s?: string) => Step['variant'],
   mr?: CampaignTarget['mergeRequest']): Step[] => {
   const spin = (label: string) => <Spinner size="md" aria-label={label} />;
+  // what an agent's run does: live while it goes on, its log after
+  const live = (r?: AdaptRun) => !!r?.run;
+  const going = (r?: AdaptRun) => r?.state === 'Running' || r?.state === 'Pending';
   return [
     {
-      title: 'Checks', key: 'checks', href: ad.failed?.url || (mr ? `${mr.url}/pipelines` : undefined),
+      title: 'Checks', key: 'checks', href: ad.failed?.url || checksUrl(mr),
       variant: ad.failed ? 'danger' : 'info', current: ph === 'needs-person' && !ad.plan,
       description: ad.failed ? 'failed' : undefined, descHref: ad.failed?.url,
     },
@@ -218,10 +231,16 @@ const adaptSteps = (ad: Adapt, ph: string, lastFix: AdaptRun | undefined, runVar
       descHref: ad.approval?.url || ad.issue?.url,
     },
     {
-      title: 'Fix', key: 'fix', href: lastFix?.url,
+      // the agent's run where it happens (its sandbox), else its flow run
+      title: 'Fix', key: 'fix', href: lastFix?.links?.[0]?.url || lastFix?.url,
+      // and the rules its sandbox proposed, which a person approves before it is resumed
+      extra: live(lastFix) ? <>
+        <AgentLive key={`live-${lastFix!.run}`} run={lastFix!.run!} label={going(lastFix) ? 'Live' : 'Log'} />
+        <AgentSandbox key={`sandbox-${lastFix!.run}`} run={lastFix!.run!} />
+      </> : undefined,
       variant: runVariant(lastFix?.state), current: ph === 'fixing',
       description: ph === 'fixing' ? spin('the agent is fixing the change') : lastFix?.state === 'Failed' ? 'failed' : undefined,
-      descHref: lastFix?.url,
+      descHref: lastFix?.links?.[0]?.url || lastFix?.url,
     },
     {
       title: 'Checks', key: 'rechecks', href: ad.checks?.url,
@@ -282,13 +301,13 @@ const stepsOf = (t: CampaignTarget, app?: CveApp): Step[] => {
       current: ph === 'coding', description: ph === 'coding' ? <Spinner size="md" aria-label="making the change" /> : undefined, descHref: job('code'),
     },
     ...(ad ? adaptSteps(ad, ph, lastFix, runVariant, mr) : [{
-      title: 'Checks', href: mr ? `${mr.url}/pipelines` : undefined,
+      title: 'Checks', href: checksUrl(mr),
       variant: merged || checks === 'success' ? 'success' : ph === 'retrying' ? 'info' : ph === 'needs-person' || checks === 'failed'
         ? 'danger' : mr ? 'info' : 'pending',
       current: ['checks', 'retrying', 'needs-person'].includes(ph),
       description: ph === 'needs-person' ? 'failed'
         : ph === 'checks' || ph === 'retrying' ? <Spinner size="md" aria-label="checks running" /> : undefined,
-      descHref: ph === 'retrying' ? jobPath(lastRetry?.name) : mr ? `${mr.url}/pipelines` : undefined,
+      descHref: ph === 'retrying' ? jobPath(lastRetry?.name) : checksUrl(mr),
     } as Step]),
     {
       // the merge request to merge while it waits, then the merge commit it made
@@ -574,6 +593,9 @@ const Field: FC<{ name: string; children: ReactNode }> = ({ name, children }) =>
   <FlexItem><Muted>{name}</Muted> {children}</FlexItem>
 );
 
+/** A document of a run, named by its run when an agent's run wrote it. */
+type Doc = RunDocument & { label?: string };
+
 const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChange: () => void }> = ({ c, apps, canPatch, onChange }) => {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
@@ -594,19 +616,27 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
   };
   const title = c.spec.advisories.map((a) => a.toUpperCase()).join(', ');
   const key = (c.status.runs?.[0] || c.name).replace('/', '-');
-  // the documents its runs wrote (the backport brief of each version published), read once per runs
-  const runs = (c.status.runs || []).join(',');
-  const [docs, setDocs] = useState<RunDocument[]>([]);
-  const [shown, setShown] = useState<RunDocument>();
+  // the documents its runs wrote (the backport brief of each version published) and those of the
+  // agent's runs on its changes (their conversation), read once per runs
+  const agentRuns = (c.status.targets || []).flatMap((t) => [t.adapt?.plan, ...(t.adapt?.fixes || [])]
+    .filter((r): r is AdaptRun => !!r?.run && (r.state === 'Succeeded' || r.state === 'Failed'))
+    .map((r) => `${r.run}|${t.app.split('~')[0]} ${r.mode || ''}`.trim()));
+  const runs = [...(c.status.runs || []), ...agentRuns].join(',');
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [shown, setShown] = useState<Doc>();
   useEffect(() => {
     let live = true;
-    Promise.all((runs ? runs.split(',') : []).map((r) => fetchRunDocuments(r).catch(() => [] as RunDocument[])))
-      .then((all) => live && setDocs(all.flat()));
+    Promise.all((runs ? runs.split(',') : []).map((r) => {
+      const [run, label] = r.split('|');
+      return fetchRunDocuments(run).then((ds) => ds.map((d) => ({ ...d, label } as Doc))).catch(() => [] as Doc[]);
+    })).then((all) => live && setDocs(all.flat()));
     return () => { live = false; };
   }, [runs]);
   const docTitles = docs.map((d) => d.title).filter((t, i, all) => all.indexOf(t) === i);
-  // a document's name without its extension and package prefix: com.h2database_h2_2.1.214.rhlw-00001.md → 2.1.214.rhlw-00001
-  const docLabel = (d: RunDocument) => {
+  // a document's name without its extension and package prefix: com.h2database_h2_2.1.214.rhlw-00001.md → 2.1.214.rhlw-00001;
+  // an agent run's document is named by its app and mode: wire-transfer-svc plan
+  const docLabel = (d: Doc) => {
+    if (d.label) return d.label;
     const base = d.name.replace(/\.md$/, '');
     return docs.filter((x) => x.title === d.title).length > 1 ? base.split('_').pop() || base : base.split('_').slice(1).join(' ');
   };
@@ -653,7 +683,7 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
           targets={c.status.targets || c.spec.targets.map((t) => ({ app: t.app, phase: 'pending' } as CampaignTarget))} />
       </CardBody>
       <Modal variant="large" isOpen={!!shown} onClose={() => setShown(undefined)} aria-labelledby={`doc-${key}`}>
-        <ModalHeader title={shown ? `${shown.title}: ${shown.name.replace(/\.md$/, '').split('_').slice(1).join(' ')}` : ''} labelId={`doc-${key}`} />
+        <ModalHeader title={shown ? `${shown.title}: ${shown.label || shown.name.replace(/\.md$/, '').split('_').slice(1).join(' ')}` : ''} labelId={`doc-${key}`} />
         <ModalBody>{shown && <Markdown text={shown.markdown} />}</ModalBody>
       </Modal>
       <Modal variant="small" isOpen={confirm} onClose={() => setConfirm(false)} aria-labelledby={`delete-${key}`}>

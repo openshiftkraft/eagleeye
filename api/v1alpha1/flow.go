@@ -48,7 +48,23 @@ type FlowStage struct {
 	// filled from the run's params (eagleeye.io/documents, e.g.
 	// Backport brief: configmap/briefs/${group}_${artifact}_${version}.md).
 	Documents map[string]string `json:"documents,omitempty"`
-	Params    []FlowParam       `json:"params,omitempty"`
+	// Live is what a run of this stage reports as it happens, for people: title -> the prefix of
+	// its log lines that say it (eagleeye.io/live, e.g. Agent: AGENT), each line after the prefix
+	// a JSON object (at, kind, text...) or plain text.
+	Live map[string]string `json:"live,omitempty"`
+	// Links are where a run of this stage is seen in other tools: title -> URL, with ${param}
+	// filled from the run's params (eagleeye.io/links, e.g.
+	// OpenShell: https://openshell.example.com/workspaces/t1/sandboxes/adapt-${run-id}?tab=logs).
+	Links map[string]string `json:"links,omitempty"`
+	// Sandbox is the key a run of this stage gives the sandbox its agent works in, with ${param}
+	// filled from the run's params (eagleeye.io/sandbox, e.g. ${run-id}): the sandbox runtime's
+	// sandbox labelled eagleeye.io/sandbox=<key> and eagleeye.io/namespace=<the run's namespace>.
+	Sandbox string `json:"sandbox,omitempty"`
+	// Resume continues a run of this stage once people decided what it was blocked on (rules its
+	// sandbox proposed): a new run with the run's params and these set (eagleeye.io/resume, e.g.
+	// resume: true).
+	Resume map[string]string `json:"resume,omitempty"`
+	Params []FlowParam       `json:"params,omitempty"`
 }
 
 type FlowParam struct {

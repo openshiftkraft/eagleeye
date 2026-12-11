@@ -71,6 +71,8 @@ func HandlerWith(readerFor ReaderFor, o *Onboarding) http.Handler {
 	dashboardRoutes(mux, readerFor, o.WriterFor)
 	flowRoutes(mux, readerFor)
 	documentRoutes(mux, readerFor)
+	liveRoutes(mux, readerFor, o.ConfigFor)
+	sandboxRoutes(mux, readerFor, o.WriterFor, o.Sandboxes)
 	return mux
 }
 

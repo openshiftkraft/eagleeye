@@ -31,6 +31,15 @@ type dAdaptRun struct {
 	State string `json:"state"`
 	Mode  string `json:"mode,omitempty"`
 	At    string `json:"at,omitempty"`
+	// Run is the flow run (namespace/name) whose documents can be read, for an agent's run
+	Run string `json:"run,omitempty"`
+	// Links are where the run is seen in other tools (its flow's eagleeye.io/links), by title
+	Links []dLink `json:"links,omitempty"`
+}
+
+type dLink struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
 }
 
 type dAdaptIssue struct {
@@ -95,9 +104,33 @@ func (ix *index) refsOf(r *v1alpha1.Run) map[string]string {
 	return nil
 }
 
-func adaptRun(r *v1alpha1.Run, refs map[string]string) dAdaptRun {
+func (ix *index) adaptRun(r *v1alpha1.Run) dAdaptRun {
 	return dAdaptRun{Name: r.Name, URL: flowRunPath(r.Namespace, r.Spec.Flow, r.Name), State: string(r.Status.State),
-		Mode: refOf(r, refs, "mode"), At: ts(r.Status.StartedAt)}
+		Mode: refOf(r, ix.refsOf(r), "mode"), At: ts(r.Status.StartedAt), Run: r.Namespace + "/" + r.Name, Links: ix.linksOf(r)}
+}
+
+// linksOf are where run r is seen in other tools: its flow's links, with its params filled in (a
+// link naming a param the run does not have is left out).
+func (ix *index) linksOf(r *v1alpha1.Run) []dLink {
+	var out []dLink
+	for _, f := range all[*v1alpha1.Flow](ix, "Flow") {
+		if f.Namespace != r.Namespace || f.Name != r.Spec.Flow {
+			continue
+		}
+		for _, st := range f.Spec.Stages {
+			titles := make([]string, 0, len(st.Links))
+			for t := range st.Links {
+				titles = append(titles, t)
+			}
+			slices.Sort(titles)
+			for _, t := range titles {
+				if u := withParams(st.Links[t], r.Spec.Inputs); !strings.Contains(u, "${") {
+					out = append(out, dLink{Title: t, URL: u})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // adaptOf is the red path of merge request iid of app's project, nil when its checks never failed
@@ -129,17 +162,24 @@ func (ix *index) adaptOf(app *v1alpha1.App, project, iid string, check *v1alpha1
 		}
 	}
 	if plan != nil {
-		p := adaptRun(plan, ix.refsOf(plan))
+		p := ix.adaptRun(plan)
 		a.Plan = &p
 	}
-	// the plan issue: the app's issue this merge request is mentioned in, opened since the failure
+	// the plan issue: the app's issue this merge request is mentioned in, opened since the plan
+	// started (it wrote it), else since the first failed check still kept (older runs are pruned)
+	since := ""
+	if a.Plan != nil {
+		since = a.Plan.At
+	} else if a.Failed != nil {
+		since = a.Failed.At
+	}
 	var issue *v1alpha1.WorkItem
 	for _, w := range all[*v1alpha1.WorkItem](ix, "WorkItem") {
 		if w.Namespace != app.Namespace || w.Spec.Provider != "gitlab" || w.Labels[v1alpha1.LabelApp] != app.Name ||
 			!slices.Contains(w.Status.MentionedIn, "!"+iid) {
 			continue
 		}
-		if a.Failed != nil && ts(w.Status.StartedAt) < a.Failed.At {
+		if since != "" && ts(w.Status.StartedAt) < since {
 			continue
 		}
 		if issue == nil || ts(w.Status.StartedAt) > ts(issue.Status.StartedAt) {
@@ -158,7 +198,7 @@ func (ix *index) adaptOf(app *v1alpha1.App, project, iid string, check *v1alpha1
 		}
 		slices.SortFunc(fixes, func(x, y *v1alpha1.Run) int { return strings.Compare(ts(x.Status.StartedAt), ts(y.Status.StartedAt)) })
 		for _, r := range fixes {
-			a.Fixes = append(a.Fixes, adaptRun(r, ix.refsOf(r)))
+			a.Fixes = append(a.Fixes, ix.adaptRun(r))
 		}
 		// the approval: the last command on the issue before the first fix started (the one that
 		// started it), or the last one when no fix has started yet

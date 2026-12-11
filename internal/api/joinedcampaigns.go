@@ -244,6 +244,10 @@ func (ix *index) joinedCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, v string, sta
 			phase = "Remediating"
 		}
 	}
+	if len(advs) == 0 {
+		// started elsewhere (not from an advisory): the advisories the version it joins on fixes
+		advs = ix.advisoriesFixedBy(v)
+	}
 	if len(advs) > 0 {
 		c.Spec["advisories"] = advs
 	}
@@ -498,6 +502,21 @@ func startedBy(c *dCampaign, s *v1alpha1.Run, st *v1alpha1.FlowStage) {
 		u = u[i:] // a console path opens in place
 	}
 	c.Status["start"] = map[string]any{"run": s.Name, "state": string(s.Status.State), "url": u}
+}
+
+// advisoriesFixedBy are the CVEs (lower case) of the advisories whose fixed version is v.
+func (ix *index) advisoriesFixedBy(v string) []string {
+	out := []string{}
+	if v == "" {
+		return out
+	}
+	for _, a := range all[*v1alpha1.Advisory](ix, "Advisory") {
+		if id := strings.ToLower(a.Status.CVE); id != "" && a.Status.FixedVersion == v && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func advisoriesOf(s *v1alpha1.Run, st *v1alpha1.FlowStage) []string {

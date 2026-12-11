@@ -284,7 +284,12 @@ export type CveApp = {
   owner?: string; policyUrl?: string;
 };
 /** A run of the agent, or of a check, on a change's red path. */
-export type AdaptRun = { name: string; url?: string; state: string; mode?: string; at?: string };
+/** run: the flow run (namespace/name) whose documents can be read, for an agent's run. */
+export type AdaptRun = {
+  name: string; url?: string; state: string; mode?: string; at?: string; run?: string;
+  /** where the run is seen in other tools (its sandbox in OpenShell...) */
+  links?: { title: string; url: string }[];
+};
 
 /** A change's red path: failed checks, the agent's plan (issue), its approval (a command), the fixes. */
 export type Adapt = {

@@ -75,7 +75,7 @@ func TestFindAndRender(t *testing.T) {
 			return []unstructured.Unstructured{r}, nil
 		},
 	}
-	objs, err := c.Render(ts[0], lk)
+	objs, err := c.Render(&ts[0], lk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestFindAndRender(t *testing.T) {
 	}
 	// a lookup that fails: nothing for that tenant
 	lk.Secret = func(ns, name, key string) (string, error) { return "", fmt.Errorf("no secret %s", name) }
-	if _, err := c.Render(ts[0], lk); err == nil {
+	if _, err := c.Render(&ts[0], lk); err == nil {
 		t.Fatal("want an error")
 	}
 }
