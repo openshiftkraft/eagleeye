@@ -120,6 +120,10 @@ func fail(w http.ResponseWriter, err error) {
 		code = http.StatusForbidden
 	case apierrors.IsNotFound(err):
 		code = http.StatusNotFound
+	case apierrors.IsConflict(err):
+		code = http.StatusConflict
+	case apierrors.IsBadRequest(err):
+		code = http.StatusBadRequest
 	}
 	if code == http.StatusInternalServerError {
 		slog.Error("request", "err", err)

@@ -73,13 +73,13 @@ const SEVERITY: Record<string, 'red' | 'orange' | 'yellow' | 'grey'> = {
 const PHASE: Record<string, 'blue' | 'green' | 'orange' | 'red' | 'grey' | 'purple'> = {
   Planning: 'blue', AwaitingApproval: 'orange', Coding: 'blue', Checking: 'blue', Retrying: 'purple', NeedsPerson: 'orange',
   Paused: 'grey', Remediating: 'blue', AwaitingReview: 'orange', NeedsAgent: 'purple', Delivering: 'blue',
-  Completed: 'green', Failed: 'red',
+  Completed: 'green', Failed: 'red', Superseded: 'grey',
 };
 const PHASE_TEXT: Record<string, string> = {
   Planning: 'agent planning', AwaitingApproval: 'waiting for plan approval', Coding: 'agent making the change',
   Checking: 'checks running', Retrying: 'agent fixing a check', NeedsPerson: 'needs a person',
   Paused: 'paused', Remediating: 'bot is patching', AwaitingReview: 'waiting for review', NeedsAgent: 'handed to the agent',
-  Delivering: 'being delivered', Completed: 'patched everywhere', Failed: 'failed',
+  Delivering: 'being delivered', Completed: 'patched everywhere', Failed: 'failed', Superseded: 'replaced by a newer fix',
 };
 
 /** One environment cell: the version running there, red if vulnerable, green if fixed. */
@@ -180,7 +180,7 @@ const TARGET_PHASE: Record<string, ['blue' | 'green' | 'orange' | 'red' | 'grey'
   coding: ['blue', 'In progress'], checks: ['blue', 'In progress'], retrying: ['purple', 'Agent fixing a check'],
   review: ['orange', 'Waiting for merge'], delivering: ['blue', 'In progress'], remediating: ['blue', 'In progress'],
   paused: ['grey', 'Paused'], 'needs-agent': ['purple', 'With the agent'], 'needs-person': ['orange', 'Needs a person'],
-  patched: ['green', 'Done'], failed: ['red', 'Failed'],
+  patched: ['green', 'Done'], failed: ['red', 'Failed'], superseded: ['grey', 'Superseded'],
   // done, and what runs now: not known yet, vulnerable again; an app the run left out
   deployed: ['blue', 'Deployed'], regressed: ['red', 'Vulnerable again'], skipped: ['grey', 'Skipped'],
 };
@@ -794,10 +794,10 @@ export const byUrgency = (apps: CveApp[], fixing: Set<string>) => {
 
 // phases where a person has to act (approve the plan, review, merge)
 const WAITING = ['AwaitingApproval', 'NeedsPerson', 'AwaitingReview'];
-type CState = 'waiting' | 'moving' | 'failed' | 'completed';
+type CState = 'waiting' | 'moving' | 'failed' | 'completed' | 'superseded';
 const CSTATES: { key: CState; label: string }[] = [
   { key: 'waiting', label: 'Waiting' }, { key: 'moving', label: 'Moving' },
-  { key: 'failed', label: 'Failed' }, { key: 'completed', label: 'Completed' },
+  { key: 'failed', label: 'Failed' }, { key: 'completed', label: 'Completed' }, { key: 'superseded', label: 'Superseded' },
 ];
 // target phases where a person has to act (approve the agent's plan, review and merge)
 const WAITING_TARGET = ['plan-review', 'review'];
@@ -805,9 +805,10 @@ const cstateOf = (c: Campaign): CState => {
   const p = c.status.phase || '';
   if (p === 'Failed') return 'failed';
   if (p === 'Completed') return 'completed';
+  if (p === 'Superseded') return 'superseded';
   return WAITING.includes(p) || (c.status.targets || []).some((t) => WAITING_TARGET.includes(t.phase || '')) ? 'waiting' : 'moving';
 };
-/** Campaigns needing a person first, then moving, then failed, then completed. */
+/** Campaigns needing a person first, then moving, then failed, then completed, then superseded. */
 const campaignRank = (c: Campaign) => CSTATES.findIndex((s) => s.key === cstateOf(c));
 
 /** CVE Remediation: which apps and environments run a vulnerable version, patch them, follow the fix. */

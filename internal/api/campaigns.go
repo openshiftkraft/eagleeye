@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -503,6 +505,13 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 			return nil, badRequest("the selected apps run no vulnerable version of %s", advs[0].Status.Package)
 		}
 		for _, f := range fixes {
+			for _, key := range f.apps {
+				if err := ix.runningFor(cve, f.adv.Status.Package, key); err != nil {
+					return nil, err
+				}
+			}
+		}
+		for _, f := range fixes {
 			values := map[string]string{"advisory": strings.Join(f.cves, ","), "advisory.package": f.adv.Status.Package,
 				"advisory.fixed": f.adv.Status.FixedVersion, "impact.version": f.version, "impact.apps": strings.Join(f.apps, ","),
 				"campaign": campaign}
@@ -511,6 +520,11 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 			}
 		}
 		return map[string]any{"name": campaign, "requestedBy": user, "order": ix.campaignOrder(first.Namespace)}, nil
+	}
+	for _, key := range req.Targets {
+		if err := ix.runningFor(cve, advs[0].Status.Package, key); err != nil {
+			return nil, err
+		}
 	}
 	for _, key := range req.Targets {
 		app, err := ix.appOf(key)
@@ -529,6 +543,53 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 		}
 	}
 	return map[string]any{"name": campaign, "requestedBy": user, "order": ix.campaignOrder(first.Namespace)}, nil
+}
+
+// finished are the target phases of a remediation that is over: another campaign may start.
+var finished = []string{"patched", "failed", "superseded", "skipped"}
+
+// runningFor refuses a second campaign on an app's package: the campaign already remediating pkg
+// on app (a target not finished, for an advisory on pkg) is named, with its state.
+func (ix *index) runningFor(v *dCveView, pkg, app string) error {
+	packages := map[string]string{}
+	for _, a := range all[*v1alpha1.Advisory](ix, "Advisory") {
+		packages[strings.ToLower(a.Status.CVE)] = a.Status.Package
+	}
+	for _, c := range v.Campaigns {
+		advs, _ := c.Spec["advisories"].([]string)
+		if !slices.ContainsFunc(advs, func(id string) bool { return packages[strings.ToLower(id)] == pkg }) {
+			continue
+		}
+		targets, _ := c.Status["targets"].([]dTarget)
+		for _, t := range targets {
+			if t.App == app && !slices.Contains(finished, t.Phase) {
+				return conflict("%s already has a campaign remediating %s: %s", appName(app), packageName(pkg), c.Name)
+			}
+		}
+	}
+	return nil
+}
+
+func conflict(format string, args ...any) error {
+	return &apierrors.StatusError{ErrStatus: metav1.Status{Status: metav1.StatusFailure, Code: http.StatusConflict,
+		Reason: metav1.StatusReasonConflict, Message: fmt.Sprintf(format, args...)}}
+}
+
+// appName is an app key's name (app~namespace).
+func appName(key string) string {
+	n, _, _ := strings.Cut(key, "~")
+	return n
+}
+
+// packageName is a package URL's name, for people (pkg:maven/com.h2database/h2 -> com.h2database/h2).
+func packageName(purl string) string {
+	if rest, ok := strings.CutPrefix(purl, "pkg:"); ok {
+		if _, name, ok := strings.Cut(rest, "/"); ok {
+			name, _, _ = strings.Cut(name, "@")
+			return name
+		}
+	}
+	return purl
 }
 
 func advisoryInputs(advs []*v1alpha1.Advisory) []map[string]any {

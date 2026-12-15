@@ -134,7 +134,7 @@ func mergeCampaigns(cs []dCampaign) []dCampaign {
 		if c.Created < m.Created {
 			m.Created = c.Created
 		}
-		rank := map[any]int{"Failed": 2, "Remediating": 1}
+		rank := map[any]int{"Failed": 3, "Remediating": 2, "Superseded": 1}
 		if rank[c.Status["phase"]] > rank[m.Status["phase"]] {
 			m.Status["phase"] = c.Status["phase"]
 		}
@@ -206,10 +206,10 @@ func (ix *index) joinedCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, v string, sta
 		// the apps the person chose, until the run lists its own
 		targets = ix.startTargets(start, sst, "planning")
 	}
-	phase, done := "Completed", 0
+	phase, done, superseded := "Completed", 0, false
 	for i := range targets {
 		t := &targets[i]
-		if r.Status.State == v1alpha1.Failed && t.Phase != "patched" {
+		if r.Status.State == v1alpha1.Failed && t.Phase != "patched" && t.Phase != "superseded" {
 			t.Phase, t.Message = "failed", f.Name+": "+r.Status.Reason
 		} else if t.Phase == "planning" && current != "" {
 			t.Message = current
@@ -230,9 +230,14 @@ func (ix *index) joinedCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, v string, sta
 			phase = "Failed"
 		case t.Phase == "patched":
 			done++
+		case t.Phase == "superseded":
+			superseded = true
 		case phase != "Failed":
 			phase = "Remediating"
 		}
+	}
+	if phase == "Completed" && superseded {
+		phase = "Superseded" // over: a newer fix replaced its change
 	}
 	if targets == nil {
 		targets = []dTarget{}
@@ -446,6 +451,10 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 		t.Phase, t.Next = "patched", nil
 	case t.MergeRequest == nil:
 		t.Phase, t.Message = "coding", "waiting for the dependency update's merge request"
+	case t.MergeRequest.State == "closed" && ix.supersededBy(ch, v) != nil:
+		n := ix.supersededBy(ch, v)
+		t.Phase = "superseded"
+		t.Note = &dNote{Text: "replaced by merge request !" + n.Status.Identifiers["iid"], URL: linkOf(n.Status.Links, "mr")}
 	case t.MergeRequest.State == "closed":
 		t.Phase, t.Message = "failed", "the merge request was closed"
 	case merged:
@@ -467,6 +476,24 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 		t.Phase = "checks"
 	}
 	return t
+}
+
+// supersededBy is the app's newer merge request updating the same dependency as ch, which names
+// version v (its title is ch's up to the version: the tool replaced ch with it), nil when none.
+func (ix *index) supersededBy(ch *v1alpha1.Change, v string) *v1alpha1.Change {
+	prefix, _, ok := strings.Cut(ch.Status.Title, v)
+	if v == "" || !ok || strings.TrimSpace(prefix) == "" {
+		return nil
+	}
+	var out *v1alpha1.Change
+	for _, x := range all[*v1alpha1.Change](ix, "Change") {
+		if x != ch && x.Namespace == ch.Namespace && x.Labels[v1alpha1.LabelApp] == ch.Labels[v1alpha1.LabelApp] &&
+			strings.HasPrefix(x.Status.Title, prefix) && ts(x.Status.StartedAt) > ts(ch.Status.StartedAt) &&
+			(out == nil || ts(x.Status.StartedAt) > ts(out.Status.StartedAt)) {
+			out = x
+		}
+	}
+	return out
 }
 
 func flowRunPath(ns, flow, run string) string {
