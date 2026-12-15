@@ -1286,8 +1286,32 @@ func DashboardSBOM(ctx context.Context, c client.Reader, digest string) (*dSbomV
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range all[*v1alpha1.SBOM](ix, "SBOM") {
-		if s.Spec.Subject != digest {
+	// an SBOM about the image, or (SBOMs named after the app, not the image) the one the
+	// environments running that image were matched with
+	named := map[string]bool{}
+	for _, d := range all[*v1alpha1.Deployment](ix, "Deployment") {
+		imgs := []*v1alpha1.Image{d.Status.Image}
+		for _, h := range d.Status.History {
+			imgs = append(imgs, h.Image)
+		}
+		for _, img := range imgs {
+			if img != nil && img.Digest == digest && img.SBOM != "" {
+				named[d.Namespace+"/"+img.SBOM] = true
+			}
+		}
+	}
+	sboms := all[*v1alpha1.SBOM](ix, "SBOM")
+	slices.SortStableFunc(sboms, func(x, y *v1alpha1.SBOM) int { // an SBOM about the image first
+		if (x.Spec.Subject == digest) == (y.Spec.Subject == digest) {
+			return 0
+		}
+		if x.Spec.Subject == digest {
+			return -1
+		}
+		return 1
+	})
+	for _, s := range sboms {
+		if s.Spec.Subject != digest && !named[s.Namespace+"/"+s.Name] {
 			continue
 		}
 		v := &dSbomView{ID: s.Name, Name: s.Name, Ingested: ts(s.Status.StartedAt), Packages: []dSbomPackage{},
