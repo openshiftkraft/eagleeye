@@ -843,13 +843,13 @@ export const CveImpactPage: FC = () => {
   const tab = params.get('tab') === 'campaigns' ? 'campaigns' : 'advisories';
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
-  // campaign filters: every state but completed by default; cstate=all shows them all
+  // campaign filters: every state by default (a finished campaign stays listed); cstate=all shows them all
   const cq = params.get('cq') || '';
-  const cstates = params.get('cstate') === 'all' ? [] : params.has('cstate') ? list('cstate') : ['waiting', 'moving', 'failed'];
+  const cstates: string[] = params.get('cstate') === 'all' ? [] : params.has('cstate') ? list('cstate') : CSTATES.map((s) => s.key);
   const capps = list('capp');
   const toggleCState = (x: CState, on: boolean) => {
     const next = on ? [...cstates, x] : cstates.filter((y) => y !== x);
-    setParam('cstate', next.length === 3 && !next.includes('completed') ? '' : next.join(',') || 'all');
+    setParam('cstate', next.length === CSTATES.length ? '' : next.join(',') || 'all');
   };
 
   const advisories = v?.advisories || [];
