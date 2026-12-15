@@ -226,6 +226,7 @@ const useSearch = <T,>(rows: T[], text: (r: T) => string) => {
 /** GitOps Promoter gates as labels: green passed, blue waiting, red failed; link to the run. */
 export const GateChips: FC<{ gates?: Gate[] }> = ({ gates }) =>
   gates && gates.length ? (
+    <>
     <LabelGroup numLabels={8}>
       {gates.map((g) => {
         const color = g.phase === 'success' ? 'green' : g.phase === 'failure' ? 'red' : 'blue';
@@ -243,6 +244,13 @@ export const GateChips: FC<{ gates?: Gate[] }> = ({ gates }) =>
         );
       })}
     </LabelGroup>
+    {gates.filter((g) => g.links?.length).map((g) => (
+      <div key={`l${g.key}`}>
+        <Muted>{g.key}:</Muted>{' '}
+        {g.links!.map((l, i) => <span key={l.title}>{i ? ' · ' : ''}<Ext href={l.url}>{l.title}</Ext></span>)}
+      </div>
+    ))}
+    </>
   ) : (
     <Muted>none reported</Muted>
   );

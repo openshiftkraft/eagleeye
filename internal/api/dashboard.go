@@ -667,6 +667,8 @@ type dGate struct {
 	Phase       string `json:"phase"`
 	Description string `json:"description,omitempty"`
 	URL         string `json:"url,omitempty"`
+	// Links: more about the check (what it checked, the policy it applied...), by title
+	Links []dLink `json:"links,omitempty"`
 }
 
 type dPromotion struct {

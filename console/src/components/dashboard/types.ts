@@ -42,7 +42,11 @@ export type PipelineRunSummary = {
 };
 
 /** A promotion gate (GitOps Promoter commit status): who reports it, its phase, details link. */
-export type Gate = { key: string; phase: 'success' | 'pending' | 'failure' | string; description?: string; url?: string };
+export type Gate = {
+  key: string; phase: 'success' | 'pending' | 'failure' | string; description?: string; url?: string;
+  /** more about the check: what it checked, the policy it applied... */
+  links?: { title: string; url: string }[];
+};
 
 export type Promotion = {
   iid: number;

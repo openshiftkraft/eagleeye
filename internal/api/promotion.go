@@ -140,8 +140,14 @@ func (ix *index) gatesOf(p *v1alpha1.Promotion) []dGate {
 		if t, ok := engine.TypeOf(g.Spec.Engine, flowEngines(pf)); ok && desc == "" {
 			desc = strings.TrimSpace(engineDisplay(pf, g.Spec.Engine, t.Name) + " " + g.Spec.Kind + ". " + desc)
 		}
-		out = append(out, dGate{Key: gateTitle(g, p, pf, p.Spec.App), Phase: phaseOf(g.Status.State),
-			Description: strings.TrimSuffix(desc, ". "), URL: firstURL(g.Status.Links)})
+		dg := dGate{Key: gateTitle(g, p, pf, p.Spec.App), Phase: phaseOf(g.Status.State),
+			Description: strings.TrimSuffix(desc, ". "), URL: firstURL(g.Status.Links)}
+		for _, l := range g.Status.Links {
+			if l.Kind == "evidence" {
+				dg.Links = append(dg.Links, dLink{Title: l.Label, URL: l.URL})
+			}
+		}
+		out = append(out, dg)
 	}
 	return out
 }

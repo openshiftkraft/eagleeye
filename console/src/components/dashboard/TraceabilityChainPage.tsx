@@ -171,9 +171,11 @@ const Down: FC<{ x?: number }> = ({ x }) => (
 
 const Lane: FC<{
   title: string; subtitle: string; tail?: ReactNode; oneLine?: boolean;
+  // the nodes bring their own arrows (the Delivery lane: the arrow into each environment)
+  noArrows?: boolean;
   // a box on a line of its own after the nodes, then the nodes that follow it on another line
   below?: ReactNode; then?: ReactNode[]; children: ReactNode[];
-}> = ({ title, subtitle, tail, oneLine, below, then, children }) => {
+}> = ({ title, subtitle, tail, oneLine, noArrows, below, then, children }) => {
   // the arrow down to the next line leaves from the row's last box
   const row = useRef<HTMLDivElement>(null);
   const last = useRef<HTMLDivElement>(null);
@@ -197,8 +199,8 @@ const Lane: FC<{
     <Flex spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsStretch' }}
       flexWrap={oneLine ? { default: 'nowrap' } : undefined}>
       {children.flatMap((c, i) => [
-        ...(i ? [<FlexItem key={`a${i}`} alignSelf={{ default: 'alignSelfCenter' }}><ArrowRightIcon /></FlexItem>] : []),
-        <FlexItem key={`n${i}`}>
+        ...(i && !noArrows ? [<FlexItem key={`a${i}`} alignSelf={{ default: 'alignSelfCenter' }}><ArrowRightIcon /></FlexItem>] : []),
+        <FlexItem key={`n${i}`} {...(noArrows ? { alignSelf: { default: 'alignSelfCenter' as const } } : {})}>
           {below && i === children.length - 1 ? <div ref={last} style={{ height: '100%' }}>{c}</div> : c}
         </FlexItem>,
       ])}
@@ -247,8 +249,15 @@ const PromotionNode: FC<{ n: number; p: ChainPromotion; now?: ChainStep; stopped
     {p.mr?.url && <Ext href={p.mr.url}>!{p.mr.iid}</Ext>}{' '}
     {p.repoUrl && <div><Ext href={p.repoUrl}>promote commit in {p.repo}</Ext></div>}
     {p.state === 'merged' && !p.repoUrl && <div><Muted>merged by {p.mr?.mergedBy} <When at={p.mr?.mergedAt} /></Muted></div>}
-    <div><GateChips gates={p.gates} /></div>
   </Node>
+);
+
+/** The arrow into an environment, with what the promotion into it must pass below it. */
+const GateArrow: FC<{ gates: ChainPromotion['gates'] }> = ({ gates }) => (
+  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', maxWidth: 220, textAlign: 'center' }}>
+    <ArrowRightIcon />
+    {gates.length > 0 && <div style={{ marginTop: 'var(--pf-t--global--spacer--xs)' }}><GateChips gates={gates} /></div>}
+  </div>
 );
 
 const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep; app?: string }> = ({ n, d, now, app }) => (
@@ -470,6 +479,7 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> =
     if (!shown(`promotion:${p.env}`)) continue;
     const d = c.deployments.find((x) => x.env === p.env);
     delivery.push(
+      <GateArrow key={`g${p.env}`} gates={p.gates} />,
       <EnvGroup key={p.env} env={p.env} namespace={d?.namespace}>
         {[
           <PromotionNode key="p" n={++n} p={p} now={now(`promotion:${p.env}`)} stopped={stopped} />,
@@ -494,7 +504,7 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> =
         {agent ? change : [...change, ...merged]}
       </Lane>
 
-      <Lane title="Delivery" oneLine tail={!stopped && <NextHint steps={c.steps} />}
+      <Lane title="Delivery" oneLine noArrows tail={!stopped && <NextHint steps={c.steps} />}
         subtitle="The release's promotion through each environment.">
         {delivery}
       </Lane>

@@ -21,6 +21,7 @@ import (
 var (
 	PromotionStrategy    = schema.GroupVersionKind{Group: "promoter.argoproj.io", Version: "v1alpha1", Kind: "PromotionStrategy"}
 	ChangeTransferPolicy = schema.GroupVersionKind{Group: "promoter.argoproj.io", Version: "v1alpha1", Kind: "ChangeTransferPolicy"}
+	CommitStatus         = schema.GroupVersionKind{Group: "promoter.argoproj.io", Version: "v1alpha1", Kind: "CommitStatus"}
 )
 
 type Adapter struct {
@@ -73,6 +74,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 		return nil, err
 	}
 	var out []client.Object
+	seen := map[string]*checks{}
 	for _, app := range res.Apps() {
 		if app.Flow == nil {
 			continue
@@ -94,6 +96,11 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 			if env == nil {
 				continue
 			}
+			ck := seen[ns+"/"+app.Namespace]
+			if ck == nil {
+				ck = a.checks(ctx, ns, app.Namespace)
+				seen[ns+"/"+app.Namespace] = ck
+			}
 			// health gates hold on the previous environment: their phases are its active statuses
 			var from map[string]any
 			if hop.From != "" {
@@ -112,7 +119,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				}
 				merged[dry] = kube.Map(m, "pullRequest")
 				if dry != active {
-					out = append(out, a.promotion(app, hop, dry, kube.Str(m, "active", "hydrated", "sha"),
+					out = append(out, a.promotion(ck, app, hop, dry, kube.Str(m, "active", "hydrated", "sha"),
 						phases(kube.Slice(m, "active", "commitStatuses"), nil), v1alpha1.Succeeded, merged[dry])...)
 				}
 			}
@@ -122,7 +129,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				if cur := kube.Map(ctp, "status", "pullRequest"); len(pr) == 0 && kube.Str(cur, "id") != "" && proposed == active {
 					pr = cur
 				}
-				objs := a.promotion(app, hop, active, kube.Str(env, "active", "hydrated", "sha"),
+				objs := a.promotion(ck, app, hop, active, kube.Str(env, "active", "hydrated", "sha"),
 					phases(kube.Slice(env, "active", "commitStatuses"), from), v1alpha1.Succeeded, pr)
 				if ext, _ := kube.Map(ctp, "status", "pullRequest")["externallyMergedOrClosed"].(bool); ext && !autoMerge(ps.Object, kube.Str(env, "branch")) {
 					objs[0].(*v1alpha1.Promotion).Status.Actor = &v1alpha1.Actor{Kind: "person"} // who: from the SCM (the GitLab reader)
@@ -130,7 +137,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				out = append(out, objs...)
 			}
 			if proposed != "" && proposed != active {
-				objs := a.promotion(app, hop, proposed, "", phases(kube.Slice(env, "proposed", "commitStatuses"), from), "", pr)
+				objs := a.promotion(ck, app, hop, proposed, "", phases(kube.Slice(env, "proposed", "commitStatuses"), from), "", pr)
 				// a branch the promoter does not merge itself waits for a person once its gates hold
 				if !autoMerge(ps.Object, kube.Str(env, "branch")) && allPassed(objs) {
 					objs[0].(*v1alpha1.Promotion).Status.State = v1alpha1.Waiting
@@ -200,7 +207,7 @@ func phases(statuses []any, from map[string]any) map[string]map[string]any {
 // promotion builds the Promotion of revision over hop and the gates this engine holds; state ""
 // means open (waiting while a gate is not green). hydrated is the environment branch commit the
 // release became there (what Argo CD deploys), when known.
-func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, revision, hydrated string, phases map[string]map[string]any,
+func (a *Adapter) promotion(ck *checks, app correlate.AppRef, hop v1alpha1.PromotionDef, revision, hydrated string, phases map[string]map[string]any,
 	state v1alpha1.State, pr map[string]any) []client.Object {
 	name := PromotionName(app.Name, revision, hop.To)
 	p := kube.Promotion(app.Namespace, name)
@@ -228,6 +235,17 @@ func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, rev
 		g.Status.Notes = kube.Str(cs, "description") // what the check said, as the tool shows it
 		if u := kube.Str(cs, "url"); u != "" {
 			g.Status.Links = []v1alpha1.Link{{Kind: "check", URL: u, Label: gd.Name}}
+			// more about the check, from its CommitStatus (eagleeye.io/links: "Title: url; ...")
+			g.Status.Links = append(g.Status.Links, ck.links[kube.Str(cs, "key")+"\x00"+u]...)
+		}
+		if prev := ck.gates[gname]; !reported && prev != nil {
+			// no longer reported (merged): what the check said and where, as last seen
+			if len(g.Status.Links) == 0 {
+				g.Status.Links = prev.Status.Links
+			}
+			if g.Status.Notes == "" {
+				g.Status.Notes = prev.Status.Notes
+			}
 		}
 		if !reported && state == v1alpha1.Succeeded {
 			g.Status.State = v1alpha1.Succeeded // merged: its gates held (the tool keeps only the live ones)
@@ -260,3 +278,35 @@ func (a *Adapter) promotion(app correlate.AppRef, hop v1alpha1.PromotionDef, rev
 	}
 	return out
 }
+
+// checks is what the commit statuses say beyond the promotion strategy's status: their links
+// (key and url -> the eagleeye.io/links annotation) and the gates as last written.
+type checks struct {
+	links map[string][]v1alpha1.Link
+	gates map[string]*v1alpha1.Gate
+}
+
+func (a *Adapter) checks(ctx context.Context, ns, appNamespace string) *checks {
+	ck := &checks{links: map[string][]v1alpha1.Link{}, gates: map[string]*v1alpha1.Gate{}}
+	if css, err := kube.List(ctx, a.C, CommitStatus, ns); err == nil {
+		for _, c := range css {
+			k := kube.Str(c.Object, "spec", "name") + "\x00" + kube.Str(c.Object, "spec", "url")
+			for _, part := range strings.Split(c.GetAnnotations()[annLinks], ";") {
+				title, u, ok := strings.Cut(part, ":")
+				if title, u = strings.TrimSpace(title), strings.TrimSpace(u); ok && title != "" && u != "" {
+					ck.links[k] = append(ck.links[k], v1alpha1.Link{Kind: "evidence", URL: u, Label: title})
+				}
+			}
+		}
+	}
+	var gl v1alpha1.GateList
+	if err := a.C.List(ctx, &gl, client.InNamespace(appNamespace)); err == nil {
+		for i := range gl.Items {
+			ck.gates[gl.Items[i].Name] = &gl.Items[i]
+		}
+	}
+	return ck
+}
+
+// annLinks on a CommitStatus: where else the check is seen ("Title: url; Title: url").
+const annLinks = "eagleeye.io/links"
