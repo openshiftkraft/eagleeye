@@ -144,6 +144,8 @@ kind: Deployment
 metadata:
   name: eagleeye-operator
   namespace: {{ .Values.namespaces.system }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"   # after the Jobs (wave 1): the build is started, the tools are set
 spec:
   replicas: 1
   selector:

@@ -32,6 +32,8 @@ kind: Deployment
 metadata:
   name: eagleeye-console
   namespace: {{ .Values.namespaces.console }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"   # after the Jobs (wave 1): the build is started, the tools are set
   labels:
     app: eagleeye-console
 spec:

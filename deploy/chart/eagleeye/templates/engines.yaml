@@ -66,7 +66,8 @@ metadata:
   name: eagleeye-engines
   namespace: {{ .Values.namespaces.system }}
   annotations:
-    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   backoffLimit: 30   # GitLab's token appears once the lab's GitLab is set up
