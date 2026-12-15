@@ -39,6 +39,9 @@ pipelines:
   lightwell-intake:
     eagleeye.io/flow: lightwell-intake
     eagleeye.io/joins-on: version
+    # what its params are: the package published (a campaign started outside EagleEye is titled by
+    # the advisories on it)
+    eagleeye.io/params: "group: package.namespace; artifact: package.name"
     eagleeye.io/phases: "intake: create-parent, query-tpa, generate-brief, create-children, create-renovate"
     # the backport brief generate-brief attaches to the incidents (one per published version)
     eagleeye.io/documents: "Backport brief: configmap/lightwell-backport-briefs/${group}_${artifact}_${version}.md"

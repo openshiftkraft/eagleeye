@@ -168,6 +168,17 @@ func (ix *index) joinedCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, v string, sta
 		advs = advisoriesOf(start, sst)
 		c.Status["runs"] = append(c.Status["runs"].([]string), start.Namespace+"/"+start.Name)
 	}
+	if len(advs) == 0 {
+		// started elsewhere (not from an advisory): the advisories the version it joins on fixes,
+		// else those on the package the run names (its params with roles package.namespace/name)
+		advs = ix.advisoriesFixedBy(v)
+		if st := &f.Spec.Stages[0]; len(advs) == 0 {
+			advs = ix.advisoriesOnPackage(r.Namespace, r.Spec.Inputs[paramFrom(st, "package.namespace")], r.Spec.Inputs[paramFrom(st, "package.name")])
+		}
+	}
+	if who == "" && start == nil {
+		c.Spec["requestedBy"] = f.Spec.Stages[0].Title // no person started it: the flow that did
+	}
 	runPath := flowRunPath(r.Namespace, f.Name, r.Name)
 	// the ticket the run opened: a step output naming a parent ticket
 	var steps []*v1alpha1.StepRun
@@ -248,10 +259,6 @@ func (ix *index) joinedCampaign(f *v1alpha1.Flow, r *v1alpha1.Run, v string, sta
 		default:
 			phase = "Remediating"
 		}
-	}
-	if len(advs) == 0 {
-		// started elsewhere (not from an advisory): the advisories the version it joins on fixes
-		advs = ix.advisoriesFixedBy(v)
 	}
 	if len(advs) > 0 {
 		c.Spec["advisories"] = advs
@@ -398,6 +405,22 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 		}
 	}
 	ix.targetEnvironments(&t, app, map[string]string{"CVES": strings.Join(advs, ",")})
+	// the library: the advisories' package, from what the app ran to the version joined on
+	for _, a := range all[*v1alpha1.Advisory](ix, "Advisory") {
+		if a.Namespace != app.Namespace || !slices.Contains(advs, strings.ToLower(a.Status.CVE)) || len(t.Patch) > 0 {
+			continue
+		}
+		_, ga, _ := parsePurl(a.Status.Package + "@")
+		from := ""
+		for _, e := range t.Environments {
+			for _, ver := range e.Versions {
+				if from == "" && ver != v {
+					from = ver
+				}
+			}
+		}
+		t.Patch = append(t.Patch, dPatch{Component: app.Name, Package: ga, From: from, To: v})
+	}
 	t.Next = nil
 	// delivered: each environment runs the merge commit, or the ticket was closed after the merge and
 	// the environment rolled out since the build (a ticket closed before, by a lifecycle rule, or on the
@@ -536,6 +559,28 @@ func startedBy(c *dCampaign, s *v1alpha1.Run, st *v1alpha1.FlowStage) {
 		u = u[i:] // a console path opens in place
 	}
 	c.Status["start"] = map[string]any{"run": s.Name, "state": string(s.Status.State), "url": u}
+}
+
+// advisoriesOnPackage are the CVEs (lower case) of the advisories in ns on package namespace/name
+// (a package URL's path, any ecosystem).
+func (ix *index) advisoriesOnPackage(ns, pkgNamespace, name string) []string {
+	out := []string{}
+	if name == "" {
+		return out
+	}
+	path := name
+	if pkgNamespace != "" {
+		path = pkgNamespace + "/" + name
+	}
+	for _, a := range all[*v1alpha1.Advisory](ix, "Advisory") {
+		_, rest, _ := strings.Cut(strings.TrimPrefix(a.Status.Package, "pkg:"), "/")
+		rest, _, _ = strings.Cut(rest, "@")
+		if id := strings.ToLower(a.Status.CVE); a.Namespace == ns && id != "" && rest == path && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // advisoriesFixedBy are the CVEs (lower case) of the advisories whose fixed version is v.

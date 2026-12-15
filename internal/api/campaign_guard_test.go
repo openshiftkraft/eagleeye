@@ -97,3 +97,27 @@ func TestPendingWaitsForPerson(t *testing.T) {
 		t.Errorf("pending = %+v", pd)
 	}
 }
+
+// A campaign started outside EagleEye is titled by the advisories on the package its run names.
+func TestAdvisoriesOnPackage(t *testing.T) {
+	adv := func(name, ns, cve, pkg string) *v1alpha1.Advisory {
+		a := &v1alpha1.Advisory{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
+		a.Status.CVE, a.Status.Package = cve, pkg
+		return a
+	}
+	c := fake.NewClientBuilder().WithScheme(decode.Scheme).WithObjects(
+		adv("a1", "build-t", "CVE-2022-45688", "pkg:maven/org.json/json"),
+		adv("a2", "build-t", "CVE-2022-45688", "pkg:maven/org.json/json"),
+		adv("a3", "build-t", "CVE-2022-23221", "pkg:maven/com.h2database/h2"),
+		adv("a4", "build-other", "CVE-2099-0001", "pkg:maven/org.json/json")).Build()
+	ix, err := load(context.Background(), c, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ix.advisoriesOnPackage("build-t", "org.json", "json"); len(got) != 1 || got[0] != "cve-2022-45688" {
+		t.Errorf("advisories = %v", got)
+	}
+	if got := ix.advisoriesOnPackage("build-t", "", ""); len(got) != 0 {
+		t.Errorf("no package: %v", got)
+	}
+}
