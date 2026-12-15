@@ -224,25 +224,24 @@ const useSearch = <T,>(rows: T[], text: (r: T) => string) => {
 };
 
 /** GitOps Promoter gates as labels: green passed, blue waiting, red failed; link to the run. */
+/** One gate as a label: green passed, blue waiting, red failed; links to the run that reported it. */
+export const GateLabel: FC<{ g: Gate }> = ({ g }) => {
+  const color = g.phase === 'success' ? 'green' : g.phase === 'failure' ? 'red' : 'blue';
+  const icon = g.phase === 'success' ? <CheckCircleIcon /> : g.phase === 'failure' ? <ExclamationCircleIcon /> : <InProgressIcon />;
+  const label = (
+    <Label isCompact color={color} icon={icon} href={g.url || undefined}
+      {...(g.url ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
+      {g.key}
+    </Label>
+  );
+  return g.description ? <Tooltip content={`${g.key}: ${g.phase} · ${g.description}`}>{label}</Tooltip> : label;
+};
+
 export const GateChips: FC<{ gates?: Gate[] }> = ({ gates }) =>
   gates && gates.length ? (
     <>
     <LabelGroup numLabels={8}>
-      {gates.map((g) => {
-        const color = g.phase === 'success' ? 'green' : g.phase === 'failure' ? 'red' : 'blue';
-        const icon = g.phase === 'success' ? <CheckCircleIcon /> : g.phase === 'failure' ? <ExclamationCircleIcon /> : <InProgressIcon />;
-        const label = (
-          <Label isCompact color={color} icon={icon} href={g.url || undefined}
-            {...(g.url ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
-            {g.key}
-          </Label>
-        );
-        return g.description ? (
-          <Tooltip key={g.key} content={`${g.key}: ${g.phase} · ${g.description}`}>{label}</Tooltip>
-        ) : (
-          <span key={g.key}>{label}</span>
-        );
-      })}
+      {gates.map((g) => <span key={g.key}><GateLabel g={g} /></span>)}
     </LabelGroup>
     {gates.filter((g) => g.links?.length).map((g) => (
       <div key={`l${g.key}`}>
