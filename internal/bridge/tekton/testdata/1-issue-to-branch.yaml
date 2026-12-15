@@ -1,0 +1,89 @@
+# Flow issue-to-dev, stage 1: a GitLab issue is opened -> its branch is created.
+# Started by the GitLab issue webhook (1-trigger.yaml), or from EagleEye (startable).
+# Needs: Secret gitlab-api (key token: a GitLab token with api scope) in the namespace.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: issue-to-branch
+  annotations:
+    eagleeye.io/flow: issue-to-dev
+    eagleeye.io/stage: "1"
+    eagleeye.io/phases: "plan: create-branch"
+    eagleeye.io/startable: "true"
+spec:
+  displayName: Issue to branch
+  params:
+    - {name: GITLAB_URL, description: GitLab base URL}
+    - {name: PROJECT, description: GitLab project path (group/name)}
+    - {name: ISSUE_IID, description: Issue number in the project}
+    - {name: ISSUE_TITLE, description: Issue title, default: ""}
+    - {name: ISSUE_AUTHOR, description: Who opened the issue, default: ""}
+    - {name: BASE, description: Branch to start from, default: main}
+  tasks:
+    - name: create-branch
+      displayName: Create branch
+      params:
+        - {name: GITLAB_URL, value: $(params.GITLAB_URL)}
+        - {name: PROJECT, value: $(params.PROJECT)}
+        - {name: ISSUE_IID, value: $(params.ISSUE_IID)}
+        - {name: ISSUE_TITLE, value: $(params.ISSUE_TITLE)}
+        - {name: ISSUE_AUTHOR, value: $(params.ISSUE_AUTHOR)}
+        - {name: BASE, value: $(params.BASE)}
+      taskSpec:
+        params:
+          - {name: GITLAB_URL}
+          - {name: PROJECT}
+          - {name: ISSUE_IID}
+          - {name: ISSUE_TITLE}
+          - {name: ISSUE_AUTHOR}
+          - {name: BASE}
+        results:
+          - {name: BRANCH, description: The branch name}
+          - {name: COMMIT, description: The commit the branch starts at}
+          - {name: EAGLEEYE_RECORD, description: The issue and the branch, for EagleEye}
+        steps:
+          - name: create
+            image: registry.access.redhat.com/ubi9/python-311:latest
+            env:
+              - name: GITLAB_TOKEN
+                valueFrom: {secretKeyRef: {name: gitlab-api, key: token}}
+              - {name: GITLAB_URL, value: $(params.GITLAB_URL)}
+              - {name: PROJECT, value: $(params.PROJECT)}
+              - {name: ISSUE_IID, value: $(params.ISSUE_IID)}
+              - {name: ISSUE_TITLE, value: $(params.ISSUE_TITLE)}
+              - {name: ISSUE_AUTHOR, value: $(params.ISSUE_AUTHOR)}
+              - {name: BASE, value: $(params.BASE)}
+            script: |
+              #!/usr/bin/env python3
+              # Creates <iid>-<title slug> from BASE; an existing branch is reused (re-runs).
+              import json, os, re, urllib.error, urllib.parse, urllib.request
+              api = os.environ["GITLAB_URL"].rstrip("/") + "/api/v4/projects/" + urllib.parse.quote(os.environ["PROJECT"], safe="")
+              hdr = {"PRIVATE-TOKEN": os.environ["GITLAB_TOKEN"]}
+              def call(method, path, query=None):
+                  url = api + path + ("?" + urllib.parse.urlencode(query) if query else "")
+                  with urllib.request.urlopen(urllib.request.Request(url, method=method, headers=hdr)) as r:
+                      return json.load(r)
+              iid, title = os.environ["ISSUE_IID"], os.environ["ISSUE_TITLE"]
+              if not title:
+                  title = call("GET", f"/issues/{iid}")["title"]
+              slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].rstrip("-")
+              branch = f"{iid}-{slug}" if slug else iid
+              try:
+                  b = call("GET", "/repository/branches/" + urllib.parse.quote(branch, safe=""))
+              except urllib.error.HTTPError as e:
+                  if e.code != 404:
+                      raise
+                  b = call("POST", "/repository/branches", {"branch": branch, "ref": os.environ["BASE"]})
+              issue = call("GET", f"/issues/{iid}")
+              ref = f'{os.environ["PROJECT"]}#{iid}'
+              record = [
+                  {"role": "ticket", "title": issue["title"], "url": issue["web_url"],
+                   "actor": {"kind": "person", "who": os.environ["ISSUE_AUTHOR"] or issue["author"]["username"]},
+                   "ids": {"issue": ref}},
+                  {"role": "branch", "title": branch, "url": b["web_url"],
+                   "ids": {"issue": ref, "branch": branch, "sha": b["commit"]["id"]}},
+              ]
+              for name, value in (("BRANCH", branch), ("COMMIT", b["commit"]["id"]), ("EAGLEEYE_RECORD", json.dumps(record))):
+                  with open(f"/tekton/results/{name}", "w") as f:
+                      f.write(value)
+              print("branch", branch, "at", b["commit"]["id"])

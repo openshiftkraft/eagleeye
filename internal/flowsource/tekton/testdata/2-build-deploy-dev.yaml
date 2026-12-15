@@ -1,0 +1,81 @@
+# Flow issue-to-dev, stage 2: a push on the issue's branch -> build -> release to dev.
+# Started by Pipelines as Code on push (2-push-pipelinerun.yaml, in the app repo's .tekton/).
+# Joins stage 1 by the branch name.
+# Needs in the namespace:
+#   - Secret gitops-git (basic-auth workspace: .git-credentials + .gitconfig) to push the GitOps repo;
+#   - the Argo CD Application ARGOCD_APP (auto-sync off or on) and the argocd-task-sync-and-wait
+#     task's ConfigMap argocd-env-configmap (ARGOCD_SERVER) and Secret argocd-env-secret
+#     (ARGOCD_AUTH_TOKEN, or ARGOCD_USERNAME/ARGOCD_PASSWORD);
+#   - the pipeline ServiceAccount allowed to push to IMAGE.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: build-deploy-dev
+  annotations:
+    eagleeye.io/flow: issue-to-dev
+    eagleeye.io/stage: "2"
+    eagleeye.io/joins-on: branch
+    eagleeye.io/waits-for: Push         # a developer pushes to the branch: shown as a waiting step
+    eagleeye.io/waits-on: branch
+    eagleeye.io/phases: "code: push, fetch; build: build; deploy: promote-dev, sync-dev"
+    eagleeye.io/roles: "fetch: commit; build: build; promote-dev: change; sync-dev: deployment"
+spec:
+  displayName: Build and release to dev
+  params:
+    - {name: GIT_URL, description: The app's git repository}
+    - {name: REVISION, description: The commit to build}
+    - {name: BRANCH, description: The branch pushed to}
+    - {name: IMAGE, description: Image repository, without tag}
+    - {name: GITOPS_URL, description: The GitOps repository}
+    - {name: GITOPS_PATH, description: Folder of the dev overlay, default: overlays/dev}
+    - {name: ARGOCD_APP, description: Argo CD Application of dev}
+  workspaces:
+    - name: work           # one volume: source/ for the app, gitops/ for the GitOps repo
+    - name: gitops-auth
+  tasks:
+    - name: fetch
+      displayName: Fetch
+      taskRef:
+        resolver: cluster
+        params: [{name: kind, value: task}, {name: name, value: git-clone}, {name: namespace, value: openshift-pipelines}]
+      params:
+        - {name: URL, value: $(params.GIT_URL)}
+        - {name: REVISION, value: $(params.REVISION)}
+      workspaces: [{name: output, workspace: work, subPath: source}]
+    - name: build
+      displayName: Build
+      runAfter: [fetch]
+      taskRef:
+        resolver: cluster
+        params: [{name: kind, value: task}, {name: name, value: buildah}, {name: namespace, value: openshift-pipelines}]
+      params:
+        - {name: IMAGE, value: $(params.IMAGE):$(tasks.fetch.results.COMMIT)}
+      workspaces: [{name: source, workspace: work, subPath: source}]
+    - name: promote-dev
+      displayName: Update dev
+      runAfter: [build]
+      taskRef:
+        resolver: cluster
+        params: [{name: kind, value: task}, {name: name, value: git-cli}, {name: namespace, value: openshift-pipelines}]
+      params:
+        - {name: GIT_USER_NAME, value: Tekton}
+        - {name: GIT_USER_EMAIL, value: tekton@pipelines.local}
+        - name: GIT_SCRIPT
+          value: |
+            git clone "$(params.GITOPS_URL)" .
+            sed -i "s|digest: .*|digest: $(tasks.build.results.IMAGE_DIGEST)|" "$(params.GITOPS_PATH)/kustomization.yaml"
+            git commit -am "dev: $(params.BRANCH) $(tasks.build.results.IMAGE_DIGEST)" \
+              -m "EagleEye-Run: $(context.pipelineRun.namespace)/$(context.pipelineRun.name)"
+            git push origin HEAD:main
+      workspaces:
+        - {name: source, workspace: work, subPath: gitops}   # DELETE_EXISTING empties only this folder
+        - {name: basic-auth, workspace: gitops-auth}
+    - name: sync-dev
+      displayName: Release to dev
+      runAfter: [promote-dev]
+      taskRef:
+        resolver: cluster
+        params: [{name: kind, value: task}, {name: name, value: argocd-task-sync-and-wait}, {name: namespace, value: openshift-pipelines}]
+      params:
+        - {name: application-name, value: $(params.ARGOCD_APP)}
+        - {name: revision, value: $(tasks.promote-dev.results.COMMIT)}

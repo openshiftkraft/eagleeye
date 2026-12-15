@@ -1,0 +1,51 @@
+# Stage 2 with the deploy phase delegated: "Release to dev" IS an Ansible Orchestrator run
+# (ao-run.yaml). The AO workflow updates the GitOps repo / deploys, and records its own nodes as
+# child StepRuns of this phase; EagleEye nests them in the "deploy" box.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: build-release-dev-ao
+  annotations:
+    eagleeye.io/flow: issue-to-dev-ao
+    eagleeye.io/stage: "2"
+    eagleeye.io/joins-on: branch
+    eagleeye.io/phases: "code: fetch; build: build; deploy: release-dev"
+    eagleeye.io/roles: "fetch: commit; build: build"
+spec:
+  displayName: Build, release to dev with AO
+  params:
+    - {name: GIT_URL}
+    - {name: REVISION}
+    - {name: BRANCH}
+    - {name: IMAGE}
+    - {name: DOCKERFILE, description: Path of the Containerfile, default: ./Dockerfile}
+    - {name: AO_WEBHOOK, description: Webhook path of the AO release workflow, default: release-to-dev}
+  workspaces: [{name: work}]
+  tasks:
+    - name: fetch
+      displayName: Fetch
+      taskRef:
+        resolver: cluster
+        params: [{name: kind, value: task}, {name: name, value: git-clone}, {name: namespace, value: openshift-pipelines}]
+      params:
+        - {name: URL, value: $(params.GIT_URL)}
+        - {name: REVISION, value: $(params.REVISION)}
+      workspaces: [{name: output, workspace: work, subPath: source}]
+    - name: build
+      displayName: Build
+      runAfter: [fetch]
+      taskRef:
+        resolver: cluster
+        params: [{name: kind, value: task}, {name: name, value: buildah}, {name: namespace, value: openshift-pipelines}]
+      params:
+        - {name: IMAGE, value: $(params.IMAGE):$(tasks.fetch.results.COMMIT)}
+        - {name: DOCKERFILE, value: $(params.DOCKERFILE)}
+      workspaces: [{name: source, workspace: work, subPath: source}]
+    - name: release-dev
+      displayName: Release to dev
+      runAfter: [build]
+      taskRef: {name: ao-run}
+      params:
+        - {name: WEBHOOK, value: $(params.AO_WEBHOOK)}
+        - name: EXTRA_VARS
+          value: '{"environment": "dev", "branch": "$(params.BRANCH)", "image": "$(tasks.build.results.IMAGE_URL)", "digest": "$(tasks.build.results.IMAGE_DIGEST)"}'

@@ -29,7 +29,7 @@ func load(t *testing.T, ns string, files ...string) []unstructured.Unstructured 
 	return out
 }
 
-const samples = "../../../samples/flows/issue-to-dev/"
+const samples = "testdata/"
 
 func noTasks(string, map[string]any) *TaskInfo { return nil }
 

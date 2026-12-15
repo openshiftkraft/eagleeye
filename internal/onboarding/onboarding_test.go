@@ -17,7 +17,7 @@ import (
 	"github.com/openshiftkraft/eagleeye/internal/gitlab"
 )
 
-// catalog reads the sample templates (samples/templates) as the cluster would hold them.
+// catalog reads the sample templates (testdata) as the cluster would hold them.
 type catalog map[string]*unstructured.Unstructured
 
 func (c catalog) Get(_ context.Context, k client.ObjectKey, o client.Object, _ ...client.GetOption) error {
@@ -32,7 +32,7 @@ func (c catalog) Get(_ context.Context, k client.ObjectKey, o client.Object, _ .
 func (c catalog) List(context.Context, client.ObjectList, ...client.ListOption) error { return nil }
 
 func loadCatalog(t *testing.T) catalog {
-	files, _ := filepath.Glob("../../samples/templates/*.yaml")
+	files, _ := filepath.Glob("testdata/*.yaml")
 	if len(files) == 0 {
 		t.Fatal("no sample templates")
 	}

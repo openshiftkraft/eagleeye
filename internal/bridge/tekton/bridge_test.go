@@ -11,7 +11,7 @@ import (
 	flows "github.com/openshiftkraft/eagleeye/internal/flowsource/tekton"
 )
 
-const samples = "../../../samples/flows/issue-to-dev/"
+const samples = "testdata/"
 
 func sampleFlow(t *testing.T) *v1alpha1.Flow {
 	t.Helper()

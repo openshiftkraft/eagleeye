@@ -1,9 +1,8 @@
 # (No application by default: the deployment repository has an Argo CD webhook now.)
-# Asks Argo CD to read the deployment repository as soon as a campaign's apps are built: the tenant's
-# Argo CD app has no Git webhook and polls every ~3 min, so a promoted fix would wait minutes before
-# prod runs it. Started by publish-remediation (detached: the publication does not wait for it) for
-# the campaign's apps; refreshes after each of their push builds that succeeds (the build's last task
-# commits the image to the deployment repo), until each app has one or the time is up.
+# Asks Argo CD to read the deployment repository as soon as the given apps are built, for a lab whose
+# Argo CD app has no Git webhook (it polls every ~3 min); refreshes after each of their push builds
+# that succeeds (the build's last task commits the image to the deployment repo), until each app has
+# one or the time is up.
 # Applied per tenant by the EagleEye operator (tenants.yaml include). The lab's own definitions are not changed.
 apiVersion: tekton.dev/v1
 kind: Task
