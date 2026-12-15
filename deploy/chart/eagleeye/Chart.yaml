@@ -1,0 +1,6 @@
+apiVersion: v2
+name: eagleeye
+description: EagleEye on a Lightwell lab - console plugin, read API, operator and the tenant rules
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

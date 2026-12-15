@@ -1,0 +1,183 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: testruns.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: TestRun
+    listKind: TestRunList
+    plural: testruns
+    shortNames:
+    - eetest
+    singular: testrun
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.app
+      name: App
+      type: string
+    - jsonPath: .spec.scope
+      name: Scope
+      type: string
+    - jsonPath: .spec.environment
+      name: Env
+      type: string
+    - jsonPath: .status.result
+      name: Result
+      type: string
+    - jsonPath: .status.successes
+      name: Passed
+      type: integer
+    - jsonPath: .status.failures
+      name: Failed
+      type: integer
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              TestRunSpec says what a test run tested: an app's commit, in a build, an environment or a
+              change. Joined to the rest by commit SHA (and change name for a merge request's checks).
+            properties:
+              app:
+                type: string
+              change:
+                type: string
+              commit:
+                type: string
+              environment:
+                type: string
+              scope:
+                description: |-
+                  Scope is where the tests ran: build (the commit's build), environment (a deployed
+                  environment's verification), change (a merge request's checks).
+                enum:
+                - build
+                - environment
+                - change
+                type: string
+              task:
+                description: Task is the step that ran the tests (the pipeline task's
+                  name).
+                type: string
+            required:
+            - app
+            - scope
+            type: object
+          status:
+            description: |-
+              TestRunStatus is the outcome, as the step reported it in the TEST_OUTPUT convention (Konflux:
+              a task result with JSON {result, timestamp, successes, failures, warnings, note}).
+            properties:
+              failures:
+                format: int32
+                type: integer
+              finishedAt:
+                format: date-time
+                type: string
+              identifiers:
+                additionalProperties:
+                  type: string
+                description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              links:
+                items:
+                  description: Link points to the view or tool where a state, step
+                    or event happens.
+                  properties:
+                    kind:
+                      type: string
+                    label:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
+              note:
+                type: string
+              reason:
+                type: string
+              result:
+                enum:
+                - ""
+                - SUCCESS
+                - FAILURE
+                - WARNING
+                - SKIPPED
+                - ERROR
+                type: string
+              source:
+                description: Source records which adapter last wrote an object and
+                  when.
+                properties:
+                  adapter:
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                required:
+                - adapter
+                - observedAt
+                type: object
+              startedAt:
+                format: date-time
+                type: string
+              state:
+                description: State is the one UI vocabulary every adapter maps its
+                  tool's states to (metamodel §3).
+                enum:
+                - Pending
+                - Running
+                - Waiting
+                - Succeeded
+                - Failed
+                - Skipped
+                type: string
+              successes:
+                format: int32
+                type: integer
+              warnings:
+                format: int32
+                type: integer
+            required:
+            - failures
+            - successes
+            - warnings
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -1,0 +1,38 @@
+# The images, built on the cluster from source.repoURL at source.ref (Job eagleeye-build starts the
+# builds when the tag is new). eagleeye-api holds every Go binary (API and operator).
+{{- $tag := include "eagleeye.tag" . }}
+{{- range $name, $b := dict "eagleeye-console" (dict "context" "console" "file" "Containerfile" "memory" "4Gi") "eagleeye-api" (dict "context" "" "file" "Containerfile.api" "memory" "2Gi") }}
+---
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.namespaces.console }}
+spec:
+  lookupPolicy: {local: true}
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Values.namespaces.console }}
+spec:
+  runPolicy: Serial
+  successfulBuildsHistoryLimit: 2
+  failedBuildsHistoryLimit: 2
+  source:
+    type: Git
+    git:
+      uri: {{ $.Values.source.repoURL | quote }}
+      ref: {{ $.Values.source.ref | quote }}
+    {{- if $b.context }}
+    contextDir: {{ $b.context }}
+    {{- end }}
+  strategy:
+    type: Docker
+    dockerStrategy: {dockerfilePath: {{ $b.file }}}
+  output:
+    to: {kind: ImageStreamTag, name: "{{ $name }}:{{ $tag }}"}
+  resources:
+    limits: {memory: {{ $b.memory }}}   # the console's yarn install is killed at 2Gi
+{{- end }}

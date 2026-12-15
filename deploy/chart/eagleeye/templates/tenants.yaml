@@ -1,0 +1,20 @@
+# How the operator finds tenants and what it gives each one (files/tenants.yaml, rendered with these
+# values, and the files it includes). Tenants come and go at run time: nothing here lists them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: eagleeye-tenants
+  namespace: {{ .Values.namespaces.system }}
+data:
+  tenants.yaml: |
+{{ tpl (.Files.Get "files/tenants.yaml") . | indent 4 }}
+  publish-remediation.yaml: |
+{{ .Files.Get "files/publish-remediation.yaml" | indent 4 }}
+  refresh-argocd.yaml: |
+{{ .Files.Get "files/refresh-argocd.yaml" | indent 4 }}
+  reset-demo.yaml: |
+{{ .Files.Get "files/reset-demo.yaml" | indent 4 }}
+{{- if .Values.openshell.enabled }}
+  adapt-plan.yaml: |
+{{ .Files.Get "files/adapt-plan.yaml" | indent 4 }}
+{{- end }}

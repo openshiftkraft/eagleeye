@@ -1,0 +1,246 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: promotionflows.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: PromotionFlow
+    listKind: PromotionFlowList
+    plural: promotionflows
+    shortNames:
+    - eeflow
+    singular: promotionflow
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              engines:
+                additionalProperties:
+                  description: EngineSpec declares a workflow engine (or event source)
+                    the workflow's steps are bound to.
+                  properties:
+                    config:
+                      additionalProperties:
+                        type: string
+                      description: 'Config is engine-specific: base URL, namespace,
+                        event source...'
+                      type: object
+                    displayName:
+                      type: string
+                    type:
+                      enum:
+                      - ao
+                      - tekton
+                      - gitlab-ci
+                      - argocd
+                      - gitops-promoter
+                      - events
+                      - tpa
+                      type: string
+                  required:
+                  - type
+                  type: object
+                type: object
+              environments:
+                description: Environments in promotion order; Promotions are the hops,
+                  any DAG (fan-out allowed).
+                items:
+                  description: EnvironmentDef is an environment and the engine that
+                    reports what runs there.
+                  properties:
+                    deploy:
+                      description: |-
+                        Deploy is the engine that deploys and reports it (argocd application...). Refs may use
+                        {{app}}, {{env}} and {{guid}}.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
+                    name:
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+              promotions:
+                items:
+                  description: 'PromotionDef is one hop of the flow: how a release
+                    goes from one environment to the next.'
+                  properties:
+                    by:
+                      description: By is the engine that performs the hop (gitops-promoter,
+                        argocd, gitlab-ci, tekton, ao, events).
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
+                    from:
+                      type: string
+                    gates:
+                      items:
+                        description: 'GateDef is a gate on a promotion: what it is,
+                          and the engine that holds and enforces it.'
+                        properties:
+                          kind:
+                            enum:
+                            - approval
+                            - check
+                            - health
+                            - identity
+                            - policy
+                            - window
+                            type: string
+                          name:
+                            type: string
+                          source:
+                            description: Binding says which engine runs (or holds
+                              the gate of) a step, and what in that engine.
+                            properties:
+                              engine:
+                                description: Engine names an engine declared in the
+                                  Workflow (spec.engines).
+                                type: string
+                              ref:
+                                additionalProperties:
+                                  type: string
+                                description: |-
+                                  Ref identifies the thing in that engine; its keys depend on the engine type
+                                  (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                                type: object
+                            required:
+                            - engine
+                            type: object
+                        required:
+                        - kind
+                        - name
+                        - source
+                        type: object
+                      type: array
+                    to:
+                      type: string
+                  required:
+                  - by
+                  - from
+                  - to
+                  type: object
+                type: array
+            required:
+            - engines
+            - environments
+            type: object
+          status:
+            description: Status is shared by every kind.
+            properties:
+              finishedAt:
+                format: date-time
+                type: string
+              identifiers:
+                additionalProperties:
+                  type: string
+                description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              links:
+                items:
+                  description: Link points to the view or tool where a state, step
+                    or event happens.
+                  properties:
+                    kind:
+                      type: string
+                    label:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
+              reason:
+                type: string
+              source:
+                description: Source records which adapter last wrote an object and
+                  when.
+                properties:
+                  adapter:
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                required:
+                - adapter
+                - observedAt
+                type: object
+              startedAt:
+                format: date-time
+                type: string
+              state:
+                description: State is the one UI vocabulary every adapter maps its
+                  tool's states to (metamodel §3).
+                enum:
+                - Pending
+                - Running
+                - Waiting
+                - Succeeded
+                - Failed
+                - Skipped
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

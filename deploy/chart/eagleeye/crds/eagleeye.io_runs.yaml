@@ -1,0 +1,345 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: runs.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: Run
+    listKind: RunList
+    plural: runs
+    shortNames:
+    - eerun
+    singular: run
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.state
+      name: State
+      type: string
+    - jsonPath: .status.reason
+      name: Reason
+      type: string
+    - jsonPath: .status.advisory
+      name: Advisory
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              actor:
+                description: Actor is who started it.
+                properties:
+                  kind:
+                    enum:
+                    - person
+                    - agent
+                    - platform
+                    type: string
+                  who:
+                    type: string
+                required:
+                - kind
+                type: object
+              app:
+                type: string
+              conductor:
+                description: Conductor is the execution that started it (the first
+                  stage's PipelineRun).
+                properties:
+                  kind:
+                    description: 'Kind of conductor: tekton, ao, aap, gitlab-ci...'
+                    type: string
+                  ref:
+                    description: Ref identifies the execution there (namespace/TaskRun,
+                      an AO execution id...).
+                    type: string
+                  url:
+                    type: string
+                required:
+                - kind
+                - ref
+                type: object
+              flow:
+                description: Flow the run executes.
+                type: string
+              inputs:
+                additionalProperties:
+                  type: string
+                description: Inputs the run started with.
+                type: object
+              parent:
+                description: 'Parent is the run (namespace/name) this one is part
+                  of: a campaign, for an app''s run.'
+                type: string
+              workflow:
+                description: Workflow is the old definition (until the dashboard reads
+                  Flows).
+                type: string
+            type: object
+          status:
+            properties:
+              advisory:
+                type: string
+              appRuns:
+                items:
+                  type: string
+                type: array
+              executions:
+                description: Executions are the engine runs behind this run, in every
+                  engine.
+                items:
+                  description: 'Execution is one run in an engine: an AO execution,
+                    a PipelineRun, a GitLab pipeline...'
+                  properties:
+                    engine:
+                      type: string
+                    flow:
+                      type: string
+                    id:
+                      type: string
+                    startedAt:
+                      format: date-time
+                      type: string
+                    state:
+                      description: State is the one UI vocabulary every adapter maps
+                        its tool's states to (metamodel §3).
+                      enum:
+                      - Pending
+                      - Running
+                      - Waiting
+                      - Succeeded
+                      - Failed
+                      - Skipped
+                      type: string
+                    step:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - engine
+                  - id
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
+              finishedAt:
+                format: date-time
+                type: string
+              identifiers:
+                additionalProperties:
+                  type: string
+                description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              ids:
+                additionalProperties:
+                  type: string
+                description: 'IDs gathered from the run''s steps: later stages and
+                  outside deliverables join by them.'
+                type: object
+              impact:
+                properties:
+                  affected:
+                    format: int32
+                    type: integer
+                  classified:
+                    properties:
+                      ao:
+                        format: int32
+                        type: integer
+                      policyFailures:
+                        format: int32
+                        type: integer
+                      renovate:
+                        format: int32
+                        type: integer
+                    required:
+                    - ao
+                    - policyFailures
+                    - renovate
+                    type: object
+                  sbomLabel:
+                    type: string
+                required:
+                - affected
+                type: object
+              links:
+                items:
+                  description: Link points to the view or tool where a state, step
+                    or event happens.
+                  properties:
+                    kind:
+                      type: string
+                    label:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
+              reason:
+                type: string
+              skipped:
+                description: Skipped are the items (apps) the run considered and left
+                  out, and why.
+                items:
+                  description: SkippedItem is an item a run left out.
+                  properties:
+                    item:
+                      type: string
+                    reason:
+                      type: string
+                  required:
+                  - item
+                  type: object
+                type: array
+              source:
+                description: Source records which adapter last wrote an object and
+                  when.
+                properties:
+                  adapter:
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                required:
+                - adapter
+                - observedAt
+                type: object
+              startedAt:
+                format: date-time
+                type: string
+              state:
+                description: State is the one UI vocabulary every adapter maps its
+                  tool's states to (metamodel §3).
+                enum:
+                - Pending
+                - Running
+                - Waiting
+                - Succeeded
+                - Failed
+                - Skipped
+                type: string
+              steps:
+                items:
+                  description: StepStatus is one workflow step of a Run or AppRun.
+                  properties:
+                    actor:
+                      description: 'Actor is who did something: a person, an agent
+                        (on its own or for a person), or the platform.'
+                      properties:
+                        kind:
+                          enum:
+                          - person
+                          - agent
+                          - platform
+                          type: string
+                        who:
+                          type: string
+                      required:
+                      - kind
+                      type: object
+                    links:
+                      items:
+                        description: Link points to the view or tool where a state,
+                          step or event happens.
+                        properties:
+                          kind:
+                            type: string
+                          label:
+                            type: string
+                          url:
+                            type: string
+                        required:
+                        - kind
+                        - url
+                        type: object
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - url
+                      x-kubernetes-list-type: map
+                    reason:
+                      type: string
+                    ref:
+                      description: Ref is Kind/name of the object behind the step.
+                      type: string
+                    state:
+                      description: State is the one UI vocabulary every adapter maps
+                        its tool's states to (metamodel §3).
+                      enum:
+                      - Pending
+                      - Running
+                      - Waiting
+                      - Succeeded
+                      - Failed
+                      - Skipped
+                      type: string
+                    step:
+                      type: string
+                  required:
+                  - state
+                  - step
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - step
+                x-kubernetes-list-type: map
+              ticket:
+                type: string
+              trigger:
+                properties:
+                  kind:
+                    enum:
+                    - fixedArtifact
+                    - advisory
+                    - change
+                    type: string
+                  receivedAt:
+                    format: date-time
+                    type: string
+                  source:
+                    type: string
+                required:
+                - kind
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

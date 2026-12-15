@@ -1,0 +1,345 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: eagleeye-console-nginx
+  namespace: {{ .Values.namespaces.console }}
+data:
+  nginx.conf: |
+    # Static plugin assets for the console (it fetches plugin-manifest.json and the chunks).
+    error_log /dev/stderr warn;
+    pid /tmp/nginx.pid;
+    events {}
+    http {
+      include /etc/nginx/mime.types;
+      access_log off;
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      server {
+        listen 9443 ssl;
+        listen [::]:9443 ssl;
+        ssl_certificate /var/cert/tls.crt;
+        ssl_certificate_key /var/cert/tls.key;
+        root /opt/app-root/src;
+        location = /plugin-manifest.json { add_header Cache-Control "no-store"; }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eagleeye-console
+  namespace: {{ .Values.namespaces.console }}
+  labels:
+    app: eagleeye-console
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: eagleeye-console
+  template:
+    metadata:
+      labels:
+        app: eagleeye-console
+    spec:
+      serviceAccountName: eagleeye-api
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: plugin
+          image: {{ include "eagleeye.image" (dict "root" . "name" "eagleeye-console") }}
+          ports:
+            - name: plugin
+              containerPort: 9443
+          readinessProbe:
+            httpGet: {path: /plugin-manifest.json, port: plugin, scheme: HTTPS}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: plugin-cert, mountPath: /var/cert, readOnly: true}
+            - {name: nginx, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+        - name: api
+          image: {{ include "eagleeye.image" (dict "root" . "name" "eagleeye-api") }}
+          args: ["--addr=:8443", "--tls-dir=/var/run/tls", "--events-tokens=/var/run/events/tokens"]
+          ports:
+            - name: api
+              containerPort: 8443
+          readinessProbe:
+            httpGet: {path: /healthz, port: api, scheme: HTTPS}
+            periodSeconds: 10
+          resources:
+{{ toYaml .Values.api.resources | indent 12 }}
+          securityContext: *restricted
+          volumeMounts:
+            - {name: api-cert, mountPath: /var/run/tls, readOnly: true}
+            - {name: event-tokens, mountPath: /var/run/events, readOnly: true}
+      volumes:
+        - name: plugin-cert
+          secret:
+            secretName: eagleeye-console-plugin-cert
+        - name: api-cert
+          secret:
+            secretName: eagleeye-console-api-cert
+        - name: nginx
+          configMap:
+            name: eagleeye-console-nginx
+        # 'source token' lines, one per tool allowed to POST /events. Created on the
+        # cluster, never in git: oc create secret generic eagleeye-event-tokens --from-file=tokens=...
+        - name: event-tokens
+          secret:
+            secretName: eagleeye-event-tokens
+            optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: eagleeye-console-plugin
+  namespace: {{ .Values.namespaces.console }}
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: eagleeye-console-plugin-cert
+spec:
+  selector:
+    app: eagleeye-console
+  ports:
+    - {name: https, port: 9443, targetPort: plugin}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: eagleeye-console-api
+  namespace: {{ .Values.namespaces.console }}
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: eagleeye-console-api-cert
+spec:
+  selector:
+    app: eagleeye-console
+  ports:
+    - {name: https, port: 8443, targetPort: api}
+---
+# The console (proxy and asset fetches) talks to this pod; the router only reaches /events (Route).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: eagleeye-console
+  namespace: {{ .Values.namespaces.console }}
+spec:
+  podSelector:
+    matchLabels:
+      app: eagleeye-console
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-console
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/ingress: ""
+      ports:
+        - {port: 8443, protocol: TCP}
+---
+{{- if .Values.intake.enabled }}
+# Event intake for tools without an adapter: only /events is exposed.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: eagleeye-events
+  namespace: {{ .Values.namespaces.console }}
+spec:
+  path: /events
+  to: {kind: Service, name: eagleeye-console-api}
+  port: {targetPort: https}
+  tls: {termination: reencrypt, insecureEdgeTerminationPolicy: Redirect}
+{{- end }}
+---
+{{- if .Values.intake.enabled }}
+# The advisory intake (POST /advisories: OSV records as CloudEvents, per-source tokens), same host.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: eagleeye-advisories
+  namespace: {{ .Values.namespaces.console }}
+spec:
+  path: /advisories
+  to: {kind: Service, name: eagleeye-console-api}
+  port: {targetPort: https}
+  tls: {termination: reencrypt, insecureEdgeTerminationPolicy: Redirect}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eagleeye-api
+  namespace: {{ .Values.namespaces.console }}
+---
+# The event intake writes step, execution and gate status with EagleEye's own identity; reads are
+# done with the viewer's token.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: eagleeye-events
+rules:
+  - apiGroups: [eagleeye.io]
+    resources: [runs, appruns, workflows, gates]
+    verbs: [get, list]
+  - apiGroups: [eagleeye.io]
+    resources: [runs/status, appruns/status, gates/status]
+    verbs: [update]
+  - apiGroups: [eagleeye.io]
+    resources: [gates]
+    verbs: [create]
+  # advisories received on POST /advisories (server-side apply, then status)
+  - apiGroups: [eagleeye.io]
+    resources: [advisories, advisories/status]
+    verbs: [get, list, create, patch, update]
+---
+# Onboarding ("Add application") with EagleEye's own identity: read the template catalog and
+# process templates (processing creates nothing), read the onboarding bot's token and the platform
+# Secrets apps may receive, find Pipelines as Code's webhook URL. What an onboarding creates is
+# created with the user's own token.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eagleeye-onboarding-catalog
+  namespace: eagleeye-templates
+rules:
+  - apiGroups: [template.openshift.io]
+    resources: [templates]
+    verbs: [get, list]
+  - apiGroups: [template.openshift.io]
+    resources: [processedtemplates]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-onboarding-catalog
+  namespace: eagleeye-templates
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-onboarding-catalog}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-api, namespace: {{ .Values.namespaces.console }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eagleeye-onboarding-secrets
+  namespace: {{ .Values.namespaces.system }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list]  # list: the cluster-wide tools (eagleeye-engine-<name>) by type
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-onboarding-secrets
+  namespace: {{ .Values.namespaces.system }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-onboarding-secrets}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-api, namespace: {{ .Values.namespaces.console }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eagleeye-onboarding-pac-route
+  namespace: openshift-pipelines
+rules:
+  - apiGroups: [route.openshift.io]
+    resources: [routes]
+    resourceNames: [pipelines-as-code-controller]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-onboarding-pac-route
+  namespace: openshift-pipelines
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-onboarding-pac-route}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-api, namespace: {{ .Values.namespaces.console }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: eagleeye-events
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: eagleeye-events}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-api, namespace: {{ .Values.namespaces.console }}}
+---
+apiVersion: console.openshift.io/v1
+kind: ConsolePlugin
+metadata:
+  name: eagleeye-console
+spec:
+  displayName: EagleEye
+  i18n:
+    loadType: Preload
+  backend:
+    type: Service
+    service:
+      name: eagleeye-console-plugin
+      namespace: {{ .Values.namespaces.console }}
+      port: 9443
+      basePath: /
+  # /api/proxy/plugin/eagleeye-console/api/... -> eagleeye-api, with the viewer's own token.
+  proxy:
+    - alias: api
+      authorization: UserToken
+      endpoint:
+        type: Service
+        service:
+          name: eagleeye-console-api
+          namespace: {{ .Values.namespaces.console }}
+          port: 8443
+---
+# Anyone with view (or more) on a namespace can read its EagleEye objects.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: eagleeye-view
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: [eagleeye.io]
+    resources: ["*"]
+    verbs: [get, list, watch]
+---
+# Anyone with edit (or admin) on a namespace can remove a campaign of that namespace from the CVE
+# view (annotate its Runs eagleeye.io/hidden; nothing is deleted).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: eagleeye-campaigns
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: [eagleeye.io]
+    resources: [runs]
+    verbs: [patch]
+---
+# Anyone with edit (or admin) on a namespace can onboard an app there: create and update Apps.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: eagleeye-onboard
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - apiGroups: [eagleeye.io]
+    resources: [apps]
+    verbs: [create, update, patch]

@@ -1,0 +1,139 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: advisories.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: Advisory
+    listKind: AdvisoryList
+    plural: advisories
+    shortNames:
+    - eeadv
+    singular: advisory
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.package
+      name: Package
+      type: string
+    - jsonPath: .status.fixedVersion
+      name: Fixed
+      type: string
+    - jsonPath: .status.cve
+      name: CVE
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            type: object
+          status:
+            properties:
+              cve:
+                type: string
+              finishedAt:
+                format: date-time
+                type: string
+              fixedVersion:
+                type: string
+              identifiers:
+                additionalProperties:
+                  type: string
+                description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              links:
+                items:
+                  description: Link points to the view or tool where a state, step
+                    or event happens.
+                  properties:
+                    kind:
+                      type: string
+                    label:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
+              package:
+                type: string
+              published:
+                description: |-
+                  Published is when the CVE was published; UpstreamFixed lists the upstream fixed versions,
+                  FixedVersion being the Lightwell backport the trigger carried.
+                format: date-time
+                type: string
+              reason:
+                type: string
+              severity:
+                type: string
+              source:
+                description: Source records which adapter last wrote an object and
+                  when.
+                properties:
+                  adapter:
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                required:
+                - adapter
+                - observedAt
+                type: object
+              startedAt:
+                format: date-time
+                type: string
+              state:
+                description: State is the one UI vocabulary every adapter maps its
+                  tool's states to (metamodel §3).
+                enum:
+                - Pending
+                - Running
+                - Waiting
+                - Succeeded
+                - Failed
+                - Skipped
+                type: string
+              summary:
+                type: string
+              upstreamFixed:
+                items:
+                  type: string
+                type: array
+              vulnerableVersion:
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

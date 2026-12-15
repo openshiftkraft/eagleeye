@@ -1,0 +1,335 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: workflows.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: Workflow
+    listKind: WorkflowList
+    plural: workflows
+    shortNames:
+    - eewf
+    singular: workflow
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.conductor
+      name: Conductor
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              appSteps:
+                items:
+                  description: StepDef is a step the UI draws and the orchestrator
+                    node it maps to.
+                  properties:
+                    agent:
+                      type: string
+                    auto:
+                      type: string
+                    gate:
+                      description: Binding says which engine runs (or holds the gate
+                        of) a step, and what in that engine.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
+                    name:
+                      type: string
+                    produces:
+                      description: Produces lists Kind or Kind.field filled by this
+                        step.
+                      items:
+                        type: string
+                      type: array
+                    run:
+                      description: Run is what executes the step; Gate the approval
+                        or check that holds it.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
+                    skipWhen:
+                      type: string
+                  required:
+                  - name
+                  - produces
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              conductor:
+                description: |-
+                  A conductor, its flows, and two fixed step lists (until flows come from the conductor's
+                  own definitions).
+                type: string
+              correlation:
+                items:
+                  type: string
+                type: array
+              description:
+                type: string
+              engines:
+                additionalProperties:
+                  description: EngineSpec declares a workflow engine (or event source)
+                    the workflow's steps are bound to.
+                  properties:
+                    config:
+                      additionalProperties:
+                        type: string
+                      description: 'Config is engine-specific: base URL, namespace,
+                        event source...'
+                      type: object
+                    displayName:
+                      type: string
+                    type:
+                      enum:
+                      - ao
+                      - tekton
+                      - gitlab-ci
+                      - argocd
+                      - gitops-promoter
+                      - events
+                      - tpa
+                      type: string
+                  required:
+                  - type
+                  type: object
+                description: Engines are the tools that run the steps, by the name
+                  steps refer to.
+                type: object
+              flows:
+                additionalProperties:
+                  description: Binding says which engine runs (or holds the gate of)
+                    a step, and what in that engine.
+                  properties:
+                    engine:
+                      description: Engine names an engine declared in the Workflow
+                        (spec.engines).
+                      type: string
+                    ref:
+                      additionalProperties:
+                        type: string
+                      description: |-
+                        Ref identifies the thing in that engine; its keys depend on the engine type
+                        (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                      type: object
+                  required:
+                  - engine
+                  type: object
+                description: 'Flows are the conductor''s entry points (AO: start,
+                  merged, deploy workflows).'
+                type: object
+              runSteps:
+                items:
+                  description: StepDef is a step the UI draws and the orchestrator
+                    node it maps to.
+                  properties:
+                    agent:
+                      type: string
+                    auto:
+                      type: string
+                    gate:
+                      description: Binding says which engine runs (or holds the gate
+                        of) a step, and what in that engine.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
+                    name:
+                      type: string
+                    produces:
+                      description: Produces lists Kind or Kind.field filled by this
+                        step.
+                      items:
+                        type: string
+                      type: array
+                    run:
+                      description: Run is what executes the step; Gate the approval
+                        or check that holds it.
+                      properties:
+                        engine:
+                          description: Engine names an engine declared in the Workflow
+                            (spec.engines).
+                          type: string
+                        ref:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Ref identifies the thing in that engine; its keys depend on the engine type
+                            (internal/engine: ao workflow/node/jobTemplate, tekton pipeline/task, gitlab-ci project/job...).
+                          type: object
+                      required:
+                      - engine
+                      type: object
+                    skipWhen:
+                      type: string
+                  required:
+                  - name
+                  - produces
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              skipApp:
+                items:
+                  properties:
+                    reason:
+                      type: string
+                    state:
+                      description: State is the one UI vocabulary every adapter maps
+                        its tool's states to (metamodel §3).
+                      enum:
+                      - Pending
+                      - Running
+                      - Waiting
+                      - Succeeded
+                      - Failed
+                      - Skipped
+                      type: string
+                    when:
+                      type: string
+                  required:
+                  - reason
+                  - when
+                  type: object
+                type: array
+              title:
+                description: Title and Description are what the designer and the views
+                  show.
+                type: string
+            required:
+            - engines
+            type: object
+          status:
+            description: Status is shared by every kind.
+            properties:
+              finishedAt:
+                format: date-time
+                type: string
+              identifiers:
+                additionalProperties:
+                  type: string
+                description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              links:
+                items:
+                  description: Link points to the view or tool where a state, step
+                    or event happens.
+                  properties:
+                    kind:
+                      type: string
+                    label:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
+              reason:
+                type: string
+              source:
+                description: Source records which adapter last wrote an object and
+                  when.
+                properties:
+                  adapter:
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                required:
+                - adapter
+                - observedAt
+                type: object
+              startedAt:
+                format: date-time
+                type: string
+              state:
+                description: State is the one UI vocabulary every adapter maps its
+                  tool's states to (metamodel §3).
+                enum:
+                - Pending
+                - Running
+                - Waiting
+                - Succeeded
+                - Failed
+                - Skipped
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

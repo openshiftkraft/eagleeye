@@ -1,0 +1,228 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: stepruns.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: StepRun
+    listKind: StepRunList
+    plural: stepruns
+    shortNames:
+    - eestep
+    singular: steprun
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.run
+      name: Run
+      type: string
+    - jsonPath: .spec.step
+      name: Step
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              attempt:
+                type: integer
+              conductor:
+                description: ConductorRef points at the execution in the tool that
+                  ran something.
+                properties:
+                  kind:
+                    description: 'Kind of conductor: tekton, ao, aap, gitlab-ci...'
+                    type: string
+                  ref:
+                    description: Ref identifies the execution there (namespace/TaskRun,
+                      an AO execution id...).
+                    type: string
+                  url:
+                    type: string
+                required:
+                - kind
+                - ref
+                type: object
+              inputs:
+                additionalProperties:
+                  type: string
+                type: object
+              name:
+                type: string
+              parent:
+                description: |-
+                  ParentRef is the delegating step a StepRun runs inside: its conductor and execution
+                  (e.g. tekton, team-a/build-deploy-dev-x7k2p-deploy-dev), as eagleeye_parent gave it.
+                properties:
+                  conductor:
+                    type: string
+                  ref:
+                    type: string
+                required:
+                - conductor
+                - ref
+                type: object
+              phase:
+                type: string
+              run:
+                description: Run is the Run this belongs to (same namespace); may
+                  be left out when Parent is set.
+                type: string
+              step:
+                description: Step is the step's id in the Flow (or the tool's own
+                  step name, under a parent).
+                type: string
+            required:
+            - step
+            type: object
+          status:
+            properties:
+              archive:
+                description: ArchiveRef points at the conductor's full record (Tekton
+                  Results...).
+                properties:
+                  kind:
+                    type: string
+                  name:
+                    type: string
+                  url:
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              finishedAt:
+                format: date-time
+                type: string
+              identifiers:
+                additionalProperties:
+                  type: string
+                description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              ids:
+                additionalProperties:
+                  type: string
+                type: object
+              links:
+                items:
+                  description: Link points to the view or tool where a state, step
+                    or event happens.
+                  properties:
+                    kind:
+                      type: string
+                    label:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
+              outputs:
+                additionalProperties:
+                  type: string
+                type: object
+              reason:
+                type: string
+              records:
+                items:
+                  description: |-
+                    Record is a deliverable or event a step left: what, where to see it, who, and the ids that
+                    link it to other records.
+                  properties:
+                    actor:
+                      description: 'Actor is who did something: a person, an agent
+                        (on its own or for a person), or the platform.'
+                      properties:
+                        kind:
+                          enum:
+                          - person
+                          - agent
+                          - platform
+                          type: string
+                        who:
+                          type: string
+                      required:
+                      - kind
+                      type: object
+                    ids:
+                      additionalProperties:
+                        type: string
+                      type: object
+                    role:
+                      type: string
+                    title:
+                      type: string
+                    url:
+                      type: string
+                  type: object
+                type: array
+              source:
+                description: Source records which adapter last wrote an object and
+                  when.
+                properties:
+                  adapter:
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                required:
+                - adapter
+                - observedAt
+                type: object
+              startedAt:
+                format: date-time
+                type: string
+              state:
+                description: State is the one UI vocabulary every adapter maps its
+                  tool's states to (metamodel §3).
+                enum:
+                - Pending
+                - Running
+                - Waiting
+                - Succeeded
+                - Failed
+                - Skipped
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

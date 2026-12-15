@@ -1,0 +1,97 @@
+# The cluster's tools, used for every tenant. Argo CD's URLs come from the domain; GitLab's token is
+# copied from the lab's Secret by Job eagleeye-engines (never in git).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: eagleeye-engine-argocd
+  namespace: {{ .Values.namespaces.system }}
+stringData:
+  type: argocd
+  url: https://openshift-gitops-server-{{ .Values.argocd.namespace }}.{{ .Values.deployer.domain }}
+  consoleUrl: https://console-openshift-console.{{ .Values.deployer.domain }}
+  namespace: {{ .Values.argocd.namespace }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eagleeye-engines
+  namespace: {{ .Values.namespaces.system }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eagleeye-engines-token
+  namespace: {{ .Values.gitlab.tokenSecret.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ .Values.gitlab.tokenSecret.name }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-engines-token
+  namespace: {{ .Values.gitlab.tokenSecret.namespace }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-engines-token}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-engines, namespace: {{ .Values.namespaces.system }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eagleeye-engines
+  namespace: {{ .Values.namespaces.system }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [eagleeye-engine-gitlab]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-engines
+  namespace: {{ .Values.namespaces.system }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-engines}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-engines, namespace: {{ .Values.namespaces.system }}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: eagleeye-engines
+  namespace: {{ .Values.namespaces.system }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 30   # GitLab's token appears once the lab's GitLab is set up
+  template:
+    spec:
+      serviceAccountName: eagleeye-engines
+      restartPolicy: OnFailure
+      containers:
+        - name: engines
+          image: {{ .Values.cliImage }}
+          env:
+            - {name: NS, value: {{ .Values.namespaces.system | quote }}}
+            - {name: URL, value: {{ include "eagleeye.gitlabUrl" . | quote }}}
+            - {name: POLICY, value: {{ .Values.gitlab.policyFile | quote }}}
+            - {name: TOKEN_NS, value: {{ .Values.gitlab.tokenSecret.namespace | quote }}}
+            - {name: TOKEN_NAME, value: {{ .Values.gitlab.tokenSecret.name | quote }}}
+            - {name: TOKEN_KEY, value: {{ .Values.gitlab.tokenSecret.key | quote }}}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              TOKEN=$(oc get secret "$TOKEN_NAME" -n "$TOKEN_NS" -o go-template="{{`{{index .data \"$TOKEN_KEY\"}}`}}" | base64 -d)
+              [ -n "$TOKEN" ] || { echo "no GitLab token yet in $TOKEN_NS/$TOKEN_NAME"; exit 1; }
+              oc create secret generic eagleeye-engine-gitlab -n "$NS" --from-literal=type=gitlab \
+                --from-literal=url="$URL" --from-literal=token="$TOKEN" --from-literal=policyFile="$POLICY" \
+                --dry-run=client -o yaml | oc apply -f - >/dev/null
+              echo "eagleeye-engine-gitlab: $URL"

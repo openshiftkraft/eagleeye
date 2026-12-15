@@ -1,0 +1,233 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.16.5
+  name: promotions.eagleeye.io
+spec:
+  group: eagleeye.io
+  names:
+    categories:
+    - eagleeye
+    kind: Promotion
+    listKind: PromotionList
+    plural: promotions
+    shortNames:
+    - eepromo
+    singular: promotion
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.app
+      name: App
+      type: string
+    - jsonPath: .spec.from
+      name: From
+      type: string
+    - jsonPath: .spec.to
+      name: To
+      type: string
+    - jsonPath: .spec.release.revision
+      name: Release
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              app:
+                type: string
+              flow:
+                type: string
+              from:
+                type: string
+              release:
+                description: 'ReleaseRef is what is promoted: the commit and the images
+                  built from it.'
+                properties:
+                  change:
+                    type: string
+                  images:
+                    items:
+                      description: Image is a container image a build produced or
+                        an environment runs.
+                      properties:
+                        digest:
+                          type: string
+                        name:
+                          type: string
+                        ref:
+                          type: string
+                        sbom:
+                          description: SBOM is the name of the SBOM object of this
+                            image.
+                          type: string
+                        signed:
+                          description: Signed is unknown (unset) until a signature
+                            source is connected.
+                          type: boolean
+                      required:
+                      - digest
+                      - name
+                      - ref
+                      type: object
+                    type: array
+                  revision:
+                    type: string
+                  run:
+                    description: Run and Change name the EagleEye objects the release
+                      came from, when it came from a run.
+                    type: string
+                  title:
+                    type: string
+                required:
+                - revision
+                type: object
+              to:
+                type: string
+            required:
+            - app
+            - flow
+            - from
+            - release
+            - to
+            type: object
+          status:
+            properties:
+              actor:
+                description: Actor merged or approved the hop.
+                properties:
+                  kind:
+                    enum:
+                    - person
+                    - agent
+                    - platform
+                    type: string
+                  who:
+                    type: string
+                required:
+                - kind
+                type: object
+              execution:
+                description: 'Execution is the hop in its engine: the promotion MR,
+                  the sync, the pipeline...'
+                properties:
+                  engine:
+                    type: string
+                  flow:
+                    type: string
+                  id:
+                    type: string
+                  startedAt:
+                    format: date-time
+                    type: string
+                  state:
+                    description: State is the one UI vocabulary every adapter maps
+                      its tool's states to (metamodel §3).
+                    enum:
+                    - Pending
+                    - Running
+                    - Waiting
+                    - Succeeded
+                    - Failed
+                    - Skipped
+                    type: string
+                  step:
+                    type: string
+                  url:
+                    type: string
+                required:
+                - engine
+                - id
+                type: object
+              finishedAt:
+                format: date-time
+                type: string
+              gates:
+                description: Gates names the Gate objects holding this promotion.
+                items:
+                  type: string
+                type: array
+              identifiers:
+                additionalProperties:
+                  type: string
+                description: Identifiers are shown only behind "Details" in the UI.
+                type: object
+              links:
+                items:
+                  description: Link points to the view or tool where a state, step
+                    or event happens.
+                  properties:
+                    kind:
+                      type: string
+                    label:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - url
+                x-kubernetes-list-type: map
+              reason:
+                type: string
+              source:
+                description: Source records which adapter last wrote an object and
+                  when.
+                properties:
+                  adapter:
+                    type: string
+                  observedAt:
+                    format: date-time
+                    type: string
+                required:
+                - adapter
+                - observedAt
+                type: object
+              startedAt:
+                format: date-time
+                type: string
+              state:
+                description: State is the one UI vocabulary every adapter maps its
+                  tool's states to (metamodel §3).
+                enum:
+                - Pending
+                - Running
+                - Waiting
+                - Succeeded
+                - Failed
+                - Skipped
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

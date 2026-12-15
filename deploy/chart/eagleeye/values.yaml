@@ -1,0 +1,54 @@
+# EagleEye on a Lightwell v2 lab. Installs what is cluster-wide: CRDs, the console plugin and its
+# API, the operator, the cluster's tools (GitLab, Argo CD) and the tenant rules (files/tenants.yaml).
+# Tenants are not listed here: the operator finds them at run time (label lightwell.guid) and sets
+# up each new one on its next round.
+
+# where the images are built from (BuildConfigs, Git source); ref is a commit, tag or branch
+source:
+  repoURL: https://github.com/openshiftkraft/eagleeye.git
+  ref: main
+# the ImageStream tag the builds produce and the Deployments run; empty = source.ref. A new tag
+# starts new builds (Job eagleeye-build); an existing one is reused.
+image:
+  tag: ""
+
+deployer:
+  domain: apps.example.com
+
+namespaces:
+  system: eagleeye-system
+  console: eagleeye-console
+
+operator:
+  interval: 15s
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 512Mi}
+
+api:
+  resources:
+    requests: {cpu: 5m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+# GitLab, read by the operator: the token is copied from this Secret by Job eagleeye-engines
+gitlab:
+  url: ""   # empty = https://gitlab-gitlab.<domain>
+  tokenSecret: {namespace: gitlab, name: root-user-personal-token, key: token}
+  policyFile: .lightwell/policy.json
+
+argocd:
+  namespace: openshift-gitops
+
+# the agent's sandbox in OpenShell (needs Secret eagleeye-engine-openshell); off: the lab's own
+# adapt-plan runs
+openshell:
+  enabled: false
+# QA and PROD by GitOps Promoter (one PromotionStrategy per app, named after it)
+promotion:
+  enabled: false
+# POST /events and /advisories on Routes (tools without an adapter); unused on Lightwell
+intake:
+  enabled: false
+
+# image of the Jobs (oc)
+cliImage: registry.redhat.io/openshift5/ose-cli-rhel9:v5.0

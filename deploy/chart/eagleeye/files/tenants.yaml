@@ -5,7 +5,8 @@
 # tenant is set up on its next round, one that goes away loses it (internal/tenants).
 #
 # Key tenants.yaml of ConfigMap eagleeye-system/eagleeye-tenants; the files under "include" are keys
-# of the same ConfigMap (hack/deploy-lightwell.sh makes it). Variables: ${TENANT} (the guid), every
+# of the same ConfigMap (the chart makes it). The chart renders this file first: its if blocks
+# follow its values (openshell.enabled, promotion.enabled). Variables: ${TENANT} (the guid), every
 # key of tenant-integration (${GUID}, ${TPA_URL}, ${SNOW_URL}...), ${NAMESPACE} (build-<guid>),
 # ${EAGLEEYE_NAMESPACE}, the vars below; lookups ${secret:ns/name/key}, ${route:ns[/name]}.
 selector: lightwell.guid
@@ -15,9 +16,11 @@ settings: tenant-integration
 namespace: build-${TENANT}
 vars:
   SHOWROOM: ${route:user-${TENANT}-showroom}
+{{- if .Values.openshell.enabled }}
   # the OpenShell dashboard and CLI image (hack/openshell/deploy.sh): the agent's sandboxes
   OPENSHELL: ${secret:${EAGLEEYE_NAMESPACE}/eagleeye-engine-openshell/consoleUrl}
   OPENSHELL_CLI: ${secret:${EAGLEEYE_NAMESPACE}/eagleeye-engine-openshell/cliImage}
+{{- end }}
   # what the lab gives its remediation agent (as the lab's own adapt-plan did), in the tenant's
   # adapt-plan Pipeline; the agent's sandbox may reach these and nothing else but its providers
   AGENT_IMAGE: image-registry.openshift-image-registry.svc:5000/lightwell-images/sdlc-opencode:v2-main
@@ -46,6 +49,7 @@ pipelines:
     # remIQ: a failed MR pipeline starts it (mode plan, the MR) and a /approve-plan or /tweak-plan
     # comment on the plan issue (mode apply/tweak, the issue)
     eagleeye.io/refs: "project: bundle-json.project_path; change: bundle-json.mr_iid; issue: bundle-json.issue_iid; mode: mode"
+{{- if .Values.openshell.enabled }}
     # the agent's conversation with the model, written by the OpenShell variant (adapt-plan.yaml)
     eagleeye.io/documents: "Agent conversation: configmap/adapt-transcript-adapt-${run-id}/transcript.md"
     eagleeye.io/live: "Agent: AGENT"
@@ -54,9 +58,14 @@ pipelines:
     # continues once people approved the rules it proposed
     eagleeye.io/sandbox: "${run-id}"
     eagleeye.io/resume: "resume: true"
-# adapt-plan.yaml replaces the lab's adapt-plan (its agent in an OpenShell sandbox); drop it from
-# this list and re-sync the lab's tenant app to put the lab's back
+{{- end }}
+{{- if .Values.openshell.enabled }}
+# adapt-plan.yaml replaces the lab's adapt-plan (its agent in an OpenShell sandbox); without it (and
+# after a re-sync of the lab's tenant app) the lab's own adapt-plan runs
 include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml, adapt-plan.yaml]
+{{- else }}
+include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml]
+{{- end }}
 manifests: |
   # The tenant's Trusted Profile Analyzer: SBOMs named after the apps, the advisories affecting them
   apiVersion: v1
@@ -136,5 +145,7 @@ each:
       metadata: {name: ${NAME}, namespace: ${NAMESPACE}}
       spec:
         gitlabPath: ${PROJECT}
+{{- if .Values.promotion.enabled }}
         # QA then PROD: the app's GitOps Promoter PromotionStrategy (same name, same namespace)
         promotionFlow: ${NAME}
+{{- end }}

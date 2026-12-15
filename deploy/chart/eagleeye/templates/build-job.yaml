@@ -1,0 +1,71 @@
+# Starts the image builds for this tag when the tag is new and no build of it is running, and
+# returns: the Deployments start once the images exist.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eagleeye-build
+  namespace: {{ .Values.namespaces.console }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eagleeye-build
+  namespace: {{ .Values.namespaces.console }}
+rules:
+  - apiGroups: [build.openshift.io]
+    resources: [buildconfigs/instantiate]
+    verbs: [create]
+  - apiGroups: [build.openshift.io]
+    resources: [builds, buildconfigs]
+    verbs: [get, list]
+  - apiGroups: [image.openshift.io]
+    resources: [imagestreamtags]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-build
+  namespace: {{ .Values.namespaces.console }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-build}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-build, namespace: {{ .Values.namespaces.console }}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: eagleeye-build
+  namespace: {{ .Values.namespaces.console }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      serviceAccountName: eagleeye-build
+      restartPolicy: OnFailure
+      containers:
+        - name: build
+          image: {{ .Values.cliImage }}
+          env:
+            - {name: NS, value: {{ .Values.namespaces.console | quote }}}
+            - {name: TAG, value: {{ include "eagleeye.tag" . | quote }}}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              for bc in eagleeye-api eagleeye-console; do
+                if oc get istag "$bc:$TAG" -n "$NS" >/dev/null 2>&1; then
+                  echo "$bc:$TAG exists"; continue
+                fi
+                out=$(oc get bc "$bc" -n "$NS" -o jsonpath='{.spec.output.to.name}')
+                [ "$out" = "$bc:$TAG" ] || { echo "$bc does not build $TAG yet ($out)"; exit 1; }
+                if oc get builds -n "$NS" -l buildconfig="$bc" \
+                    -o jsonpath='{range .items[*]}{.status.phase} {.spec.output.to.name}{"\n"}{end}' |
+                    grep -qE "^(New|Pending|Running) $bc:$TAG\$"; then
+                  echo "$bc:$TAG: already building"; continue
+                fi
+                oc start-build "$bc" -n "$NS" -o name
+              done

@@ -4,10 +4,11 @@ CONTROLLER_GEN ?= $(shell go env GOPATH)/bin/controller-gen
 
 all: generate test build
 
-# deepcopy + CRDs from api/v1alpha1
+# deepcopy + CRDs from api/v1alpha1 (also the chart's copy)
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=config/crd
+	rm -f deploy/chart/eagleeye/crds/*.yaml && cp config/crd/*.yaml deploy/chart/eagleeye/crds/
 
 test:
 	go vet ./...

@@ -1,0 +1,55 @@
+# Adds eagleeye-console to the console's plugins, keeping the others.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eagleeye-plugin
+  namespace: {{ .Values.namespaces.console }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: eagleeye-plugin
+rules:
+  - apiGroups: [operator.openshift.io]
+    resources: [consoles]
+    resourceNames: [cluster]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: eagleeye-plugin
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: eagleeye-plugin}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-plugin, namespace: {{ .Values.namespaces.console }}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: eagleeye-plugin
+  namespace: {{ .Values.namespaces.console }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      serviceAccountName: eagleeye-plugin
+      restartPolicy: OnFailure
+      containers:
+        - name: plugin
+          image: {{ .Values.cliImage }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              plugins=$(oc get console.operator cluster -o jsonpath='{.spec.plugins}')
+              if echo "$plugins" | grep -q '"eagleeye-console"'; then
+                echo "already enabled"
+              elif [ -n "$plugins" ]; then
+                oc patch console.operator cluster --type=json -p '[{"op":"add","path":"/spec/plugins/-","value":"eagleeye-console"}]'
+              else
+                oc patch console.operator cluster --type=merge -p '{"spec":{"plugins":["eagleeye-console"]}}'
+              fi

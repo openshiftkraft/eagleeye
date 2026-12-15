@@ -1,0 +1,177 @@
+# eagleeye-operator in live mode: onboards apps from their repos, observes the engines their
+# workflows declare, rolls up run states. Image: eagleeye-api (it holds every EagleEye binary).
+# Engine settings: Secrets eagleeye-engine-<engine> in eagleeye-system.
+# (its namespace: namespaces.yaml)
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eagleeye-operator
+  namespace: {{ .Values.namespaces.system }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: eagleeye-operator
+rules:
+  - apiGroups: [eagleeye.io]
+    resources: ["*"]
+    verbs: [get, list, watch, create, update, patch, delete]   # delete: projections whose source is gone
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch]   # the namespaces that opted in (eagleeye.io/enabled)
+  - apiGroups: [tekton.dev]
+    resources: [pipelineruns, taskruns, customruns]
+    verbs: [get, list, watch, create]
+  # tenants (ConfigMap eagleeye-tenants): the Pipelines people start are applied per tenant
+  - apiGroups: [tekton.dev]
+    resources: [pipelines, tasks]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [openshift-pipelines.org]
+    resources: [approvaltasks]
+    verbs: [get, list, watch, update]
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [promoter.argoproj.io]
+    resources: [promotionstrategies, changetransferpolicies, commitstatuses, argocdcommitstatuses, pullrequests]
+    verbs: [get, list, watch]
+  - apiGroups: [config.openshift.io]
+    resources: [consoles]
+    verbs: [get]   # links to the console
+  - apiGroups: [route.openshift.io]
+    resources: [routes]
+    verbs: [get, list]   # links to a deployed app (its Route); a tenant's routes (${route:...})
+  # tenants: their settings and the credentials their tools need, by name only; their Pipelines as
+  # Code repositories (one App each); the Roles their Pipelines run with (granting no more than this)
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [tenant-integration]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [oidc-cli, nexus-admin-secret]
+    verbs: [get]
+  - apiGroups: [pipelinesascode.tekton.dev]
+    resources: [repositories]
+    verbs: [get, list]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, create, patch, delete]
+  # agents' tool calls: the MCP gateway's audit log (its pods' logs) and the calls' traces in Tempo
+  # (tenant mcp); see Secret eagleeye-engine-mcp
+  - apiGroups: [""]
+    resources: [pods, pods/log]
+    verbs: [get, list]
+  - apiGroups: [tempo.grafana.com]
+    resources: [mcp]
+    resourceNames: [traces]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: eagleeye-operator
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: eagleeye-operator}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-operator, namespace: {{ .Values.namespaces.system }}}
+---
+# the onboarding template catalog: drawn as the end-to-end flow "delivery-kit"
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eagleeye-operator-templates
+  namespace: eagleeye-templates
+rules:
+  - apiGroups: [template.openshift.io]
+    resources: [templates]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-operator-templates
+  namespace: eagleeye-templates
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-operator-templates}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-operator, namespace: {{ .Values.namespaces.system }}}
+---
+# engine secrets and trusted certificates: only in its own namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eagleeye-operator-secrets
+  namespace: {{ .Values.namespaces.system }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    verbs: [get, list]   # list: the tools configured cluster-wide (eagleeye-engine-<name> with a type)
+  # the tools of each tenant (eagleeye-engine-<name>-<tenant>), made from ConfigMap eagleeye-tenants
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, patch, delete]
+---
+# the cluster's trust bundle (OpenShift fills ca-bundle.crt, including the proxy's trustedCA)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: eagleeye-cluster-ca
+  namespace: {{ .Values.namespaces.system }}
+  labels: {config.openshift.io/inject-trusted-cabundle: "true"}
+---
+# the CA of in-cluster services' certificates (Tempo's gateway...), injected by OpenShift
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: eagleeye-service-ca
+  namespace: {{ .Values.namespaces.system }}
+  annotations: {service.beta.openshift.io/inject-cabundle: "true"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-operator-secrets
+  namespace: {{ .Values.namespaces.system }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-operator-secrets}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-operator, namespace: {{ .Values.namespaces.system }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: eagleeye-operator
+  namespace: {{ .Values.namespaces.system }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: eagleeye-operator}
+  template:
+    metadata:
+      labels: {app: eagleeye-operator}
+    spec:
+      serviceAccountName: eagleeye-operator
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: operator
+          image: {{ include "eagleeye.image" (dict "root" . "name" "eagleeye-api") }}
+          command: ["/usr/local/bin/eagleeye-operator", "--secrets-namespace={{ .Values.namespaces.system }}", "--interval={{ .Values.operator.interval }}"]
+          resources:   # Tekton runs cached from watches
+{{ toYaml .Values.operator.resources | indent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+---
+# pull the eagleeye-api image from eagleeye-console
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eagleeye-operator-image-puller
+  namespace: {{ .Values.namespaces.console }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:image-puller}
+subjects:
+  - {kind: ServiceAccount, name: eagleeye-operator, namespace: {{ .Values.namespaces.system }}}

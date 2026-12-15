@@ -3,19 +3,33 @@ package tenants
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"text/template"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// The Lightwell sample renders for a tenant: every object has a kind, a name and a namespace.
+// The Lightwell tenants (the chart's files/tenants.yaml, rendered as the chart does with and without
+// OpenShell and Promoter) render for a tenant: every object has a kind, a name and a namespace.
 func TestLightwellSample(t *testing.T) {
-	dir := "../../samples/flows/lightwell"
-	b, err := os.ReadFile(filepath.Join(dir, "tenants.yaml"))
+	for _, on := range []bool{false, true} {
+		values := map[string]any{"openshell": map[string]any{"enabled": on}, "promotion": map[string]any{"enabled": on}}
+		t.Run(map[bool]string{false: "lab-only", true: "openshell-promoter"}[on], func(t *testing.T) { lightwell(t, values) })
+	}
+}
+
+func lightwell(t *testing.T, values map[string]any) {
+	dir := "../../deploy/chart/eagleeye/files"
+	raw, err := os.ReadFile(filepath.Join(dir, "tenants.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := Parse(string(b))
+	var b strings.Builder
+	if err := template.Must(template.New("tenants").Parse(string(raw))).Execute(&b, map[string]any{"Values": values}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse(b.String())
 	if err != nil {
 		t.Fatal(err)
 	}
