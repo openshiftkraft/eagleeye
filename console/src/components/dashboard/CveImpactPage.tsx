@@ -178,7 +178,7 @@ const AppImpact: FC<{
 const TARGET_PHASE: Record<string, ['blue' | 'green' | 'orange' | 'red' | 'grey' | 'purple', string]> = {
   pending: ['blue', 'In progress'], publishing: ['blue', 'In progress'], planning: ['blue', 'In progress'], 'plan-review': ['orange', 'Waiting for approval'],
   coding: ['blue', 'In progress'], checks: ['blue', 'In progress'], retrying: ['purple', 'Agent fixing a check'],
-  review: ['orange', 'Waiting for merge'], delivering: ['blue', 'In progress'], remediating: ['blue', 'In progress'],
+  review: ['orange', 'Waiting for merge'], 'promotion-review': ['orange', 'Waiting for approval'], delivering: ['blue', 'In progress'], remediating: ['blue', 'In progress'],
   paused: ['grey', 'Paused'], 'needs-agent': ['purple', 'With the agent'], 'needs-person': ['orange', 'Needs a person'],
   patched: ['green', 'Done'], failed: ['red', 'Failed'], superseded: ['grey', 'Superseded'],
   // done, and what runs now: not known yet, vulnerable again; an app the run left out
@@ -800,7 +800,7 @@ const CSTATES: { key: CState; label: string }[] = [
   { key: 'failed', label: 'Failed' }, { key: 'completed', label: 'Completed' }, { key: 'superseded', label: 'Superseded' },
 ];
 // target phases where a person has to act (approve the agent's plan, review and merge)
-const WAITING_TARGET = ['plan-review', 'review'];
+const WAITING_TARGET = ['plan-review', 'review', 'promotion-review'];
 const cstateOf = (c: Campaign): CState => {
   const p = c.status.phase || '';
   if (p === 'Failed') return 'failed';

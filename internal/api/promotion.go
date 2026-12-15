@@ -227,8 +227,15 @@ func (ix *index) pending(ns, app, env string) *dPending {
 		if e := p.Status.Execution; e != nil {
 			pd.MR = dPendingMR{IID: strings.TrimPrefix(e.ID, "!"), URL: e.URL, OpenedAt: ts(p.Status.StartedAt)}
 		}
+		if p.Status.State == v1alpha1.Waiting {
+			// its gates hold and the tool does not merge it itself: a person merges the promotion
+			pd.AutoMerge = false
+		}
 		if pd.WaitingFor == "" {
 			pd.WaitingFor = "the promotion to run"
+			if !pd.AutoMerge {
+				pd.WaitingFor = "a person to merge it"
+			}
 		}
 		return pd
 	}

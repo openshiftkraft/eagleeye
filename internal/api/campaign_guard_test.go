@@ -79,3 +79,21 @@ func TestRunningFor(t *testing.T) {
 		t.Errorf("a finished campaign: %v", err)
 	}
 }
+
+// A promotion whose gates hold on a branch the tool does not merge itself (Waiting) waits for a
+// person: not auto-merged, with its merge request.
+func TestPendingWaitsForPerson(t *testing.T) {
+	p := &v1alpha1.Promotion{ObjectMeta: metav1.ObjectMeta{Name: "svc-e726cd8-prod", Namespace: "build-t"}}
+	p.Spec.App, p.Spec.To = "svc", "prod"
+	p.Status.State = v1alpha1.Waiting
+	p.Status.Execution = &v1alpha1.Execution{ID: "!4", URL: "https://gitlab/acme/acme-deployment/-/merge_requests/4"}
+	c := fake.NewClientBuilder().WithScheme(decode.Scheme).WithObjects(p).Build()
+	ix, err := load(context.Background(), c, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pd := ix.pending("build-t", "svc", "prod")
+	if pd == nil || pd.AutoMerge || pd.WaitingFor != "a person to merge it" || pd.MR.IID != "4" {
+		t.Errorf("pending = %+v", pd)
+	}
+}

@@ -427,6 +427,11 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 		}
 		resolved = false
 		if built && t.Next == nil {
+			// a promotion into it waiting for a person: merging it is the next step, where it is open
+			if pd := ix.pending(app.Namespace, app.Name, e.Name); pd != nil && !pd.AutoMerge && pd.WaitingFor == "a person to merge it" && pd.MR.URL != "" {
+				t.Next = map[string]any{"env": e.Name, "kind": "merge", "url": pd.MR.URL, "iid": pd.MR.IID}
+				continue
+			}
 			// built: what it waits for is the deployment tool (Argo CD)
 			next := map[string]any{"env": e.Name, "kind": "deploy"}
 			for _, d := range ix.deploymentsOf(app.Namespace, app.Name) {
@@ -457,6 +462,8 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 		t.Note = &dNote{Text: "replaced by merge request !" + n.Status.Identifiers["iid"], URL: linkOf(n.Status.Links, "mr")}
 	case t.MergeRequest.State == "closed":
 		t.Phase, t.Message = "failed", "the merge request was closed"
+	case merged && t.Next != nil && t.Next.(map[string]any)["kind"] == "merge":
+		t.Phase = "promotion-review" // a person approves the promotion into an environment
 	case merged:
 		t.Phase = "delivering"
 	case t.Adapt != nil && len(t.Adapt.Fixes) > 0 && t.Adapt.Fixes[len(t.Adapt.Fixes)-1].State == string(v1alpha1.Running):
