@@ -297,9 +297,19 @@ func (ix *index) chainPromotion(a *v1alpha1.App, r *release, env string, reached
 	if reached {
 		p.State = "merged"
 	}
+	// the promotion that brought the release to an environment (a dry source in a deployment repo:
+	// its revision is that repo's commit, the rollout names the promotion)
+	brought := map[string]bool{}
+	for _, d := range r.deps {
+		for _, h := range d.Status.History {
+			if h.Promotion != "" && h.Revision != "" && strings.HasPrefix(r.SHA, h.Revision) {
+				brought[h.Promotion] = true
+			}
+		}
+	}
 	for _, pr := range all[*v1alpha1.Promotion](ix, "Promotion") {
 		if pr.Namespace != a.Namespace || pr.Spec.App != a.Name || pr.Spec.To != env ||
-			!strings.HasPrefix(r.SHA, pr.Spec.Release.Revision) {
+			!(strings.HasPrefix(r.SHA, pr.Spec.Release.Revision) || brought[pr.Name]) {
 			continue
 		}
 		pf := ix.flowOf(a)

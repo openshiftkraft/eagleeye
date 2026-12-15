@@ -197,8 +197,18 @@ func (a *Adapter) observeEnv(ctx context.Context, eb envBinding) (client.Object,
 		if dry := links.dry[eb.env+"/"+src]; dry != "" {
 			src = dry
 		}
+		promotion := links.promotion[eb.env+"/"+src]
+		if i == len(hist)-1 {
+			// a dry source in another repository (a deployment repo): its commit names no release of
+			// the app; the running image's build does
+			if img := d.Status.Image; img != nil && links.change[src] == "" && links.build[src] == "" &&
+				links.run[src] == "" && links.commit[img.Digest] != "" {
+				src = short(links.commit[img.Digest])
+				d.Status.Identifiers["revision"] = src
+			}
+		}
 		r := v1alpha1.Rollout{At: *at, Revision: src, Health: "", Change: links.change[src],
-			Build: links.build[src], Promotion: links.promotion[eb.env+"/"+src], Run: links.run[src]}
+			Build: links.build[src], Promotion: promotion, Run: links.run[src]}
 		if i == len(hist)-1 {
 			r.Health, r.Image = health, d.Status.Image
 		}
