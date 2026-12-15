@@ -90,6 +90,7 @@ type mergeRequest struct {
 	MergeCommitSHA string     `json:"merge_commit_sha"`
 	SquashSHA      string     `json:"squash_commit_sha"`
 	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 	MergedAt       *time.Time `json:"merged_at"`
 	Labels         []string   `json:"labels"`
 	Author         user       `json:"author"`
@@ -111,7 +112,32 @@ type issue struct {
 	State     string    `json:"state"`
 	WebURL    string    `json:"web_url"`
 	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 	Author    user      `json:"author"`
+}
+
+// unchanged keeps what was read about a merge request or an issue (its commits, the issues it
+// closes, its notes) until GitLab says it changed (updated_at): an unchanged one is not read again
+// every round. Keyed by GitLab and path; one entry per object.
+var unchanged sync.Map
+
+type kept struct {
+	version string
+	value   any
+}
+
+// cachedGet reads path into out, or takes it from the last read while version is the same.
+func cachedGet[T any](ctx context.Context, a *Adapter, path, version string, out *T) error {
+	key := a.BaseURL + path
+	if v, ok := unchanged.Load(key); ok && v.(kept).version == version {
+		*out = v.(kept).value.(T)
+		return nil
+	}
+	if err := a.get(ctx, path, out); err != nil {
+		return err
+	}
+	unchanged.Store(key, kept{version: version, value: *out})
+	return nil
 }
 
 var assisted = regexp.MustCompile(`(?mi)^Assisted-by:\s*(.+)$`)
@@ -195,11 +221,12 @@ func (a *Adapter) observeApp(ctx context.Context, app correlate.AppRef) ([]clien
 	}
 	for _, mr := range mrs {
 		var commits []commit
-		if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/commits", p, mr.IID), &commits); err != nil {
+		version := mr.UpdatedAt.String() + mr.SHA + mr.State
+		if err := cachedGet(ctx, a, fmt.Sprintf("%s/merge_requests/%d/commits", p, mr.IID), version, &commits); err != nil {
 			return nil, err
 		}
 		var issues []issue
-		if err := a.get(ctx, fmt.Sprintf("%s/merge_requests/%d/closes_issues", p, mr.IID), &issues); err != nil {
+		if err := cachedGet(ctx, a, fmt.Sprintf("%s/merge_requests/%d/closes_issues", p, mr.IID), version, &issues); err != nil {
 			return nil, err
 		}
 		objs := Objects(app, prj.WebURL, prj.DefaultBranch, mr, commits, issues)
@@ -387,7 +414,14 @@ func (a *Adapter) releases(ctx context.Context, app correlate.AppRef, p, webURL 
 	}
 	var out []client.Object
 	for _, env := range app.Flow.Spec.Environments {
-		branch := "environment/" + env.Name
+		// the branch its deployer reads, in its repository when that is another project here
+		branch, p, webURL := env.Deploy.Ref["branch"], p, webURL
+		if branch == "" {
+			branch = "environment/" + env.Name
+		}
+		if prj := a.projectOf(env.Deploy.Ref["repoURL"]); prj != "" {
+			p, webURL = "/projects/"+url.PathEscape(prj), strings.TrimRight(a.BaseURL, "/")+"/"+prj
+		}
 		body, err := a.raw(ctx, p+"/repository/branches/"+url.PathEscape(branch))
 		if err != nil {
 			return nil, err
@@ -413,6 +447,16 @@ func (a *Adapter) releases(ctx context.Context, app correlate.AppRef, p, webURL 
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+// projectOf is the project path of a repository URL on this GitLab, or "" for another host.
+func (a *Adapter) projectOf(repoURL string) string {
+	u, err := url.Parse(repoURL)
+	b, err2 := url.Parse(a.BaseURL)
+	if repoURL == "" || err != nil || err2 != nil || u.Host != b.Host {
+		return ""
+	}
+	return strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")
 }
 
 func (a *Adapter) release(ctx context.Context, p, webURL, branch, head string) (*v1alpha1.EnvironmentRelease, error) {
@@ -551,7 +595,7 @@ func (a *Adapter) issues(ctx context.Context, app correlate.AppRef, p, project s
 	var out []*v1alpha1.WorkItem
 	for _, is := range list {
 		var notes []note
-		if err := a.get(ctx, fmt.Sprintf("%s/issues/%d/notes?sort=asc&per_page=100", p, is.IID), &notes); err != nil {
+		if err := cachedGet(ctx, a, fmt.Sprintf("%s/issues/%d/notes?sort=asc&per_page=100", p, is.IID), is.UpdatedAt.String()+is.State, &notes); err != nil {
 			return nil, err
 		}
 		wi := &v1alpha1.WorkItem{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "WorkItem"},

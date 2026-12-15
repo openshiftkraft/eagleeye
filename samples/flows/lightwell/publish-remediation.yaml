@@ -35,7 +35,6 @@ spec:
         coords=${PACKAGE#pkg:maven/}
         group=${coords%%/*}; artifact=${coords#*/}; artifact=${artifact%%@*}
         group_path=${group//.//}
-        since=$(date -u +%FT%TZ)
         # an app already running a backport (1.4.200.rhlw-00001) gets the next one of the same
         # upstream version (1.4.200.rhlw-00002), not a backport of the backport
         VERSION=${VERSION%%.rhlw-*}
@@ -58,22 +57,6 @@ spec:
         printf '%s' "$version" > "$(results.ARTIFACT_VERSION.path)"
         printf '{"role": "artifact", "title": "%s %s", "url": "https://%s/#browse/browse:lightwell-remediated:%s", "ids": {"artifact-version": "%s"}}' \
           "$artifact" "$version" "$host" "$group_path%2F$artifact%2F$version" "$version" > "$(results.EAGLEEYE_RECORD.path)"
-        # Argo CD reads the deployment repo as soon as the apps' fixes are built (refresh-argocd.yaml);
-        # detached, so the publication does not wait for the campaign
-        apps=$(tr ',' '\n' <<<"$APPS" | sed 's/~.*//' | grep . | tr '\n' ' ' || true)
-        if [ -n "$apps" ]; then
-          oc create -f - -o name <<RUN || echo "warning: Argo CD refresh not started"
-        apiVersion: tekton.dev/v1
-        kind: PipelineRun
-        metadata: {generateName: refresh-argocd-after-builds-}
-        spec:
-          pipelineRef: {name: refresh-argocd-after-builds}
-          timeouts: {pipeline: 3h}
-          params:
-            - {name: apps, value: "$apps"}
-            - {name: since, value: "$since"}
-        RUN
-        fi
 ---
 apiVersion: tekton.dev/v1
 kind: Pipeline

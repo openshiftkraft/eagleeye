@@ -103,7 +103,9 @@ func Project(ps map[string]any, statuses []unstructured.Unstructured, apps []uns
 		envName := EnvName(branch)
 		def := v1alpha1.EnvironmentDef{Name: envName}
 		if app, ok := byBranch[branch]; ok {
-			def.Deploy = v1alpha1.Binding{Engine: EngineArgoCD, Ref: map[string]string{"application": app.GetName(), "namespace": app.GetNamespace()}}
+			// the branch and repository it deploys: where the environment's release is read
+			def.Deploy = v1alpha1.Binding{Engine: EngineArgoCD, Ref: map[string]string{"application": app.GetName(), "namespace": app.GetNamespace(),
+				"branch": branch, "repoURL": kube.Str(app.Object, "spec", "source", "repoURL")}}
 		}
 		pf.Spec.Environments = append(pf.Spec.Environments, def)
 		hop := v1alpha1.PromotionDef{From: prev, To: envName,

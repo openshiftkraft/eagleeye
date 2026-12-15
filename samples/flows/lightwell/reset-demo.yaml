@@ -139,7 +139,7 @@ spec:
             sleep 10
           done
         done
-        oc annotate application "$APP" -n "$APP_NS" argocd.argoproj.io/refresh=normal --overwrite
+        [ -z "$APP" ] || oc annotate application "$APP" -n "$APP_NS" argocd.argoproj.io/refresh=normal --overwrite
 ---
 apiVersion: tekton.dev/v1
 kind: Pipeline
@@ -152,7 +152,7 @@ spec:
     - {name: apps, type: string, default: "wire-transfer-svc benefits-mgmt-app report-generator-app"}
     - {name: baseline, type: string, default: v1.0-build}
     - {name: branch-prefix, type: string, default: update-artifact-}
-    - {name: argocd-application, type: string, default: "acme-apps-${GUID}"}
+    - {name: argocd-application, type: string, default: ""}
     - {name: argocd-namespace, type: string, default: openshift-gitops}
   tasks:
     - name: reset

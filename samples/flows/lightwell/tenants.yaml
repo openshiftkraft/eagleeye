@@ -124,7 +124,7 @@ manifests: |
   metadata: {name: eagleeye-refresh-${TENANT}, namespace: openshift-gitops}
   roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-refresh-${TENANT}}
   subjects: [{kind: ServiceAccount, name: pipeline, namespace: build-${TENANT}}]
-# Apps: one per Pipelines as Code repository of the tenant, deployed by the tenant's Argo CD app
+# Apps: one per Pipelines as Code repository of the tenant, promoted QA -> PROD by GitOps Promoter
 each:
   - apiVersion: pipelinesascode.tekton.dev/v1alpha1
     kind: Repository
@@ -136,6 +136,5 @@ each:
       metadata: {name: ${NAME}, namespace: ${NAMESPACE}}
       spec:
         gitlabPath: ${PROJECT}
-        environments:
-          - name: prod
-            deploy: {engine: argocd, ref: {application: acme-apps-${TENANT}, workload: ${NAME}-prod}}
+        # QA then PROD: the app's GitOps Promoter PromotionStrategy (same name, same namespace)
+        promotionFlow: ${NAME}

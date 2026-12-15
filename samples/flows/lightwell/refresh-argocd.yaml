@@ -1,3 +1,4 @@
+# (No application by default: the deployment repository has an Argo CD webhook now.)
 # Asks Argo CD to read the deployment repository as soon as a campaign's apps are built: the tenant's
 # Argo CD app has no Git webhook and polls every ~3 min, so a promoted fix would wait minutes before
 # prod runs it. Started by publish-remediation (detached: the publication does not wait for it) for
@@ -41,7 +42,7 @@ spec:
                 True)
                   seen[$name]=1; built[$app]=1
                   echo "$app: $name built, refreshing $APP"
-                  oc annotate application "$APP" -n "$APP_NS" argocd.argoproj.io/refresh=normal --overwrite ;;
+                  [ -z "$APP" ] || oc annotate application "$APP" -n "$APP_NS" argocd.argoproj.io/refresh=normal --overwrite ;;
                 False) seen[$name]=1; echo "$app: $name failed" ;;
               esac
             done < <(oc get pipelineruns -n "$ns" \
@@ -62,7 +63,7 @@ spec:
   params:
     - {name: apps, type: string}
     - {name: since, type: string}
-    - {name: application, type: string, default: "acme-apps-${GUID}"}
+    - {name: application, type: string, default: ""}
     - {name: namespace, type: string, default: openshift-gitops}
     - {name: timeout-minutes, type: string, default: "120"}
   tasks:
