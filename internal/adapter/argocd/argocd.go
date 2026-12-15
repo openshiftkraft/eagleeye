@@ -176,6 +176,12 @@ func (a *Adapter) observeEnv(ctx context.Context, eb envBinding) (client.Object,
 		if img := a.workloadImage(ctx, kube.Str(app.Object, "spec", "destination", "namespace"), w, eb.app.Name, links); img != nil {
 			d.Status.Image = img
 		}
+	} else if d.Status.Image == nil {
+		// an image deployed by tag (no digest in Argo CD's summary): the digest the pods of the
+		// Application's own Deployment report
+		if ns, w := ownDeployment(app.Object, eb.app.Name); w != "" {
+			d.Status.Image = a.workloadImage(ctx, ns, w, eb.app.Name, links)
+		}
 	}
 
 	hist := kube.Slice(app.Object, "status", "history")
@@ -333,6 +339,27 @@ func (l *links) appSBOM(app, digest string) string {
 }
 
 func lastPath(u string) string { return u[strings.LastIndex(u, "/")+1:] }
+
+// ownDeployment is the Deployment an Application manages for the app: the one named after the
+// app, or its only Deployment.
+func ownDeployment(app map[string]any, name string) (ns, deployment string) {
+	var found [][2]string
+	for _, r := range kube.Slice(app, "status", "resources") {
+		m, _ := r.(map[string]any)
+		if kube.Str(m, "kind") != "Deployment" {
+			continue
+		}
+		d := [2]string{kube.Str(m, "namespace"), kube.Str(m, "name")}
+		if strings.Contains(d[1], name) {
+			return d[0], d[1]
+		}
+		found = append(found, d)
+	}
+	if len(found) == 1 {
+		return found[0][0], found[0][1]
+	}
+	return "", ""
+}
 
 // workloadImage is the image a Deployment runs (an Application deploying several apps): the
 // digest its pods report, and the app's newest SBOM when no SBOM names that digest.
