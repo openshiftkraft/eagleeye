@@ -194,10 +194,10 @@ func (a *Adapter) observeEnv(ctx context.Context, eb envBinding) (client.Object,
 		}
 		// an environment branch commit made by a promotion stands for the release it carries
 		src := short(rev)
-		if dry := links.dry[eb.env+"/"+src]; dry != "" {
+		if dry := links.dry[eb.app.Name+"/"+eb.env+"/"+src]; dry != "" {
 			src = dry
 		}
-		promotion := links.promotion[eb.env+"/"+src]
+		promotion := links.promotion[eb.app.Name+"/"+eb.env+"/"+src]
 		if i == len(hist)-1 {
 			// a dry source in another repository (a deployment repo): its commit names no release of
 			// the app; the running image's build does
@@ -304,9 +304,10 @@ func (a *Adapter) links(ctx context.Context, ns string) (*links, error) {
 		}
 	}
 	for _, p := range promos.Items {
-		l.promotion[p.Spec.To+"/"+short(p.Spec.Release.Revision)] = p.Name
+		// keyed by app too: apps hydrated from one deployment repo share its commits
+		l.promotion[p.Spec.App+"/"+p.Spec.To+"/"+short(p.Spec.Release.Revision)] = p.Name
 		if h := p.Status.Identifiers["hydrated"]; h != "" {
-			l.dry[p.Spec.To+"/"+short(h)] = short(p.Spec.Release.Revision)
+			l.dry[p.Spec.App+"/"+p.Spec.To+"/"+short(h)] = short(p.Spec.Release.Revision)
 		}
 	}
 	for _, s := range sboms.Items {
