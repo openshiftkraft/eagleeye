@@ -921,6 +921,11 @@ func (ix *index) releases(a *v1alpha1.App) []release {
 			if h.Change != "" || seen[short(h.Revision, 8)] {
 				continue
 			}
+			// a revision nothing of the app's names (no build, run or image): a deployment repo's
+			// commit, not a release of the app
+			if h.Build == "" && h.Run == "" && h.Image == nil {
+				continue
+			}
 			seen[short(h.Revision, 8)] = true
 			r := release{rollout: h}
 			r.SHA, r.Short, r.Title, r.At, r.State = h.Revision, short(h.Revision, 8), h.Title, tsv(h.At), "released"
