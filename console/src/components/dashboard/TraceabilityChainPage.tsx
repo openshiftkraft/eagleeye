@@ -37,9 +37,9 @@ import { AgentLive } from './AgentLive';
 import { ARGO_ICON } from './argoIcon';
 import { BOXED, Ext, GateChips, RunLine, TraceLink, When, attestationUrl, digest, envTitle } from './EnvironmentView';
 import { BASE, CHAIN, CVE } from './plugin';
-import { AppPicker, SearchSelect, defaultApp } from './SearchSelect';
+import { AppPicker, ReleasePicker, defaultApp } from './SearchSelect';
 import type {
-  Adapt, AdaptRun, Chain, ChainActor, ChainDeployment, ChainPromotion, ChainRelease, ChainStep, ChainView, TracesConfig,
+  Adapt, AdaptRun, Chain, ChainActor, ChainDeployment, ChainPromotion, ChainStep, ChainView, TracesConfig,
 } from './types';
 
 /** Route of this page: /<plugin>-chain?app=<app>&sha=<commit>. */
@@ -565,20 +565,6 @@ const ReleaseCard: FC<{ c: Chain }> = ({ c }) => {
     </Card>
   );
 };
-
-const releaseDate = (at?: string | null) =>
-  at ? new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
-
-/** Pick a release: newest commit first, searchable by commit, title, author, state or environment. */
-const ReleasePicker: FC<{ releases: ChainRelease[]; value?: string; onPick: (sha: string) => void }> = ({
-  releases, value, onPick,
-}) => (
-  <SearchSelect ariaLabel="Release" placeholder="Search commit, title, author, state" width={460} value={value} onPick={onPick}
-    items={releases.map((r) => ({
-      value: r.sha, text: `${r.short} · ${r.title || ''}`, label: <><code>{r.short}</code> {r.title}</>,
-      description: `${releaseDate(r.at)} · ${r.author || '?'} · ${r.state === 'superseded' ? 'delivered in a later release' : r.state}${r.envs.length ? ` (${r.envs.join(', ')})` : ''}`,
-    }))} />
-);
 
 /** Where the release is, in one line at the top. */
 const StatusLine: FC<{ c: Chain }> = ({ c }) => {

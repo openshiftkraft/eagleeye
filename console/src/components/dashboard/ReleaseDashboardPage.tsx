@@ -21,8 +21,8 @@ import { useCallback, useState } from 'react';
 import type { FC } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { fetchApp, fetchApps, usePolled } from './api';
-import { AppPicker, defaultApp } from './SearchSelect';
+import { fetchApp, fetchApps, fetchChain, usePolled } from './api';
+import { AppPicker, ReleasePicker, defaultApp } from './SearchSelect';
 import { AgentActivityTable, EnvironmentDeployments, EnvironmentCard, EventsTable, Ext, ReleaseIdentityView, envTitle, gridOf } from './EnvironmentView';
 import type { AppView } from './types';
 import { BASE } from './plugin';
@@ -124,6 +124,9 @@ export const ReleaseDashboardPage: FC = () => {
   const selected = app || defaultApp(apps.data);
   const loadApp = useCallback(() => fetchApp(selected as string), [selected]);
   const view = usePolled(selected ? loadApp : null, 3000);
+  // the app's commits, for the commit box (it opens the commit's traceability chain)
+  const loadChain = useCallback(() => fetchChain(selected as string), [selected]);
+  const chain = usePolled(selected ? loadChain : null, 30000);
 
   return (
     <>
@@ -132,7 +135,12 @@ export const ReleaseDashboardPage: FC = () => {
         <Flex alignItems={{ default: 'alignItemsCenter' }}>
           {apps.data && apps.data.length > 0 && (
             <FlexItem>
-              <AppPicker apps={apps.data} value={selected} onPick={(v) => navigate(`${BASE}/${v}`)} />
+              <AppPicker apps={apps.data} value={selected} onPick={(v) => navigate(`${BASE}/${v}`)} namesOnly />
+            </FlexItem>
+          )}
+          {selected && chain.data && chain.data.releases.length > 0 && (
+            <FlexItem>
+              <ReleasePicker releases={chain.data.releases} onPick={(sha) => navigate(chainPath(selected, sha))} />
             </FlexItem>
           )}
           <FlexItem>

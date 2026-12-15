@@ -4,7 +4,7 @@ import {
 import { useState } from 'react';
 import type { FC, ReactNode } from 'react';
 
-import type { AppSummary } from './types';
+import type { AppSummary, ChainRelease } from './types';
 
 export type SearchItem = {
   value: string;
@@ -92,12 +92,36 @@ export const MultiPicker: FC<{
 export const defaultApp = (apps?: AppSummary[]) =>
   (apps?.find((a) => a.promotion === 'gitops-promoter') || apps?.[0])?.name;
 
-/** Pick an application, searchable by name, GitLab project and environments. */
-export const AppPicker: FC<{ apps: AppSummary[]; value?: string; onPick: (app: string) => void }> = ({ apps, value, onPick }) => (
-  <SearchSelect ariaLabel="Application" placeholder="Search applications" width={300} value={value} onPick={onPick}
-    items={apps.map((a) => ({
-      value: a.name, text: a.displayName, label: a.displayName,
-      description: [a.gitlabProject, a.environments.map((e) => e.name).join(' → '),
-        a.promotion === 'gitops-promoter' ? 'GitOps Promoter' : null].filter(Boolean).join(' · '),
+/** Pick an application, searchable by name, GitLab project and environments. With namesOnly, the
+ * list shows the app names alone (the namespace only where two apps share a name). */
+export const AppPicker: FC<{ apps: AppSummary[]; value?: string; onPick: (app: string) => void; namesOnly?: boolean }> = ({
+  apps, value, onPick, namesOnly,
+}) => {
+  const short = (a: AppSummary) => a.name.split('~')[0];
+  const shared = (a: AppSummary) => apps.filter((x) => short(x) === short(a)).length > 1;
+  return (
+    <SearchSelect ariaLabel="Application" placeholder="Search applications" width={300} value={value} onPick={onPick}
+      items={apps.map((a) => {
+        const name = namesOnly && !shared(a) ? short(a) : a.displayName;
+        const details = [a.gitlabProject, a.environments.map((e) => e.name).join(' → '),
+          a.promotion === 'gitops-promoter' ? 'GitOps Promoter' : null].filter(Boolean).join(' · ');
+        return namesOnly
+          ? { value: a.name, text: name, label: name, keywords: [details] }
+          : { value: a.name, text: a.displayName, label: a.displayName, description: details };
+      })} />
+  );
+};
+
+const releaseDate = (at?: string | null) =>
+  at ? new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+
+/** Pick a release: newest commit first, searchable by commit, title, author, state or environment. */
+export const ReleasePicker: FC<{ releases: ChainRelease[]; value?: string; onPick: (sha: string) => void }> = ({
+  releases, value, onPick,
+}) => (
+  <SearchSelect ariaLabel="Release" placeholder="Search commit, title, author, state" width={460} value={value} onPick={onPick}
+    items={releases.map((r) => ({
+      value: r.sha, text: `${r.short} · ${r.title || ''}`, label: <><code>{r.short}</code> {r.title}</>,
+      description: `${releaseDate(r.at)} · ${r.author || '?'} · ${r.state === 'superseded' ? 'delivered in a later release' : r.state}${r.envs.length ? ` (${r.envs.join(', ')})` : ''}`,
     }))} />
 );
