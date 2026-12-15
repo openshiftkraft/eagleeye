@@ -12,5 +12,3 @@ data:
 {{ .Files.Get "files/publish-remediation.yaml" | indent 4 }}
   refresh-argocd.yaml: |
 {{ .Files.Get "files/refresh-argocd.yaml" | indent 4 }}
-  reset-demo.yaml: |
-{{ .Files.Get "files/reset-demo.yaml" | indent 4 }}

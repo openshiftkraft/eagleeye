@@ -60,7 +60,7 @@ pipelines:
     eagleeye.io/resume: "resume: true"
 {{- end }}
 # (the agent's OpenShell adapt-plan is the lab's: bootstrap-tenant sdlc.adaptPlan.runtime openshell)
-include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml]
+include: [publish-remediation.yaml, refresh-argocd.yaml]
 manifests: |
   # The tenant's Trusted Profile Analyzer: SBOMs named after the apps, the advisories affecting them
   apiVersion: v1
@@ -116,7 +116,7 @@ manifests: |
   roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-publish}
   subjects: [{kind: ServiceAccount, name: pipeline, namespace: build-${TENANT}}]
   ---
-  # reset-demo and refresh-argocd ask Argo CD to read the tenant's deployment repo
+  # refresh-argocd (given an application) asks Argo CD to read the tenant's deployment repo
   apiVersion: rbac.authorization.k8s.io/v1
   kind: Role
   metadata: {name: eagleeye-refresh-${TENANT}, namespace: openshift-gitops}
