@@ -17,7 +17,7 @@ namespace: build-${TENANT}
 vars:
   SHOWROOM: ${route:user-${TENANT}-showroom}
 {{- if .Values.openshell.enabled }}
-  # the OpenShell dashboard and CLI image (hack/openshell/deploy.sh): the agent's sandboxes
+  # the OpenShell dashboard and CLI image (the lab's cluster/openshell): the agent's sandboxes
   OPENSHELL: ${secret:${EAGLEEYE_NAMESPACE}/eagleeye-engine-openshell/consoleUrl}
   OPENSHELL_CLI: ${secret:${EAGLEEYE_NAMESPACE}/eagleeye-engine-openshell/cliImage}
 {{- end }}
@@ -50,7 +50,7 @@ pipelines:
     # comment on the plan issue (mode apply/tweak, the issue)
     eagleeye.io/refs: "project: bundle-json.project_path; change: bundle-json.mr_iid; issue: bundle-json.issue_iid; mode: mode"
 {{- if .Values.openshell.enabled }}
-    # the agent's conversation with the model, written by the OpenShell variant (adapt-plan.yaml)
+    # the agent's conversation with the model, written by the lab's OpenShell adapt-plan
     eagleeye.io/documents: "Agent conversation: configmap/adapt-transcript-adapt-${run-id}/transcript.md"
     eagleeye.io/live: "Agent: AGENT"
     eagleeye.io/links: "OpenShell: ${OPENSHELL}/workspaces/${TENANT}/sandboxes/adapt-${run-id}?tab=logs"
@@ -59,13 +59,8 @@ pipelines:
     eagleeye.io/sandbox: "${run-id}"
     eagleeye.io/resume: "resume: true"
 {{- end }}
-{{- if .Values.openshell.enabled }}
-# adapt-plan.yaml replaces the lab's adapt-plan (its agent in an OpenShell sandbox); without it (and
-# after a re-sync of the lab's tenant app) the lab's own adapt-plan runs
-include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml, adapt-plan.yaml]
-{{- else }}
+# (the agent's OpenShell adapt-plan is the lab's: bootstrap-tenant sdlc.adaptPlan.runtime openshell)
 include: [publish-remediation.yaml, refresh-argocd.yaml, reset-demo.yaml]
-{{- end }}
 manifests: |
   # The tenant's Trusted Profile Analyzer: SBOMs named after the apps, the advisories affecting them
   apiVersion: v1

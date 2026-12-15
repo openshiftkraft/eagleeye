@@ -39,8 +39,8 @@ gitlab:
 argocd:
   namespace: openshift-gitops
 
-# the agent's sandbox in OpenShell (needs Secret eagleeye-engine-openshell); off: the lab's own
-# adapt-plan runs
+# the agent's sandboxes in OpenShell (the lab's openshell.enabled and its tenants'
+# sdlc.adaptPlan.runtime openshell; Secret eagleeye-engine-openshell): links, live log, resume
 openshell:
   enabled: false
 # QA and PROD by GitOps Promoter (one PromotionStrategy per app, named after it)

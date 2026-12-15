@@ -14,7 +14,3 @@ data:
 {{ .Files.Get "files/refresh-argocd.yaml" | indent 4 }}
   reset-demo.yaml: |
 {{ .Files.Get "files/reset-demo.yaml" | indent 4 }}
-{{- if .Values.openshell.enabled }}
-  adapt-plan.yaml: |
-{{ .Files.Get "files/adapt-plan.yaml" | indent 4 }}
-{{- end }}
