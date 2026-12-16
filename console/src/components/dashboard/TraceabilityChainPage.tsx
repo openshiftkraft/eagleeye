@@ -254,33 +254,36 @@ const PromotionNode: FC<{ n: number; p: ChainPromotion; now?: ChainStep; stopped
   </Node>
 );
 
-/** The arrow into an environment, with what the promotion into it must pass below it. */
-/** The arrow into an environment, with the gates its promotion waits for: one under the other, in a
- * collapsible "Promotion Gates" (open while one has not passed). */
-const GateArrow: FC<{ gates: ChainPromotion['gates'] }> = ({ gates }) => {
-  const [open, setOpen] = useState<boolean | undefined>(undefined);
-  const expanded = open ?? gates.some((g) => g.phase !== 'success');
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', maxWidth: 220 }}>
-      <ArrowRightIcon />
-      {gates.length > 0 && (
-        <ExpandableSection toggleText="Promotion Gates" isExpanded={expanded} onToggle={(_e, v) => setOpen(v)}
-          style={{ marginTop: 'var(--pf-t--global--spacer--xs)' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 'var(--pf-t--global--spacer--xs)' }}>
-            {gates.map((g) => (
-              <div key={g.key}>
-                <GateLabel g={g} />
-                {!!g.links?.length && (
-                  <div><Muted>{g.links.map((l, i) => <span key={l.title}>{i ? ' · ' : ''}<Ext href={l.url}>{l.title}</Ext></span>)}</Muted></div>
-                )}
-              </div>
-            ))}
-          </div>
-        </ExpandableSection>
-      )}
-    </div>
-  );
-};
+/** The arrow into an environment, with the gates its promotion must pass in a box under it, titled
+ * "Promotion Gates": one under the other, each with its own links. */
+const GateArrow: FC<{ gates: ChainPromotion['gates'] }> = ({ gates }) => (
+  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', maxWidth: 220 }}>
+    <ArrowRightIcon />
+    {gates.length > 0 && (
+      <div style={{
+        marginTop: 'var(--pf-t--global--spacer--sm)', padding: 'var(--pf-t--global--spacer--sm)',
+        border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: 'var(--pf-t--global--border--radius--small)',
+        background: 'var(--pf-t--global--background--color--secondary--default)', minWidth: 160,
+      }}>
+        <div style={{ fontWeight: 'var(--pf-t--global--font--weight--body--bold)', marginBottom: 'var(--pf-t--global--spacer--sm)' }}>
+          Promotion Gates
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--pf-t--global--spacer--sm)' }}>
+          {gates.map((g) => (
+            <div key={g.key}>
+              <GateLabel g={g} />
+              {!!g.links?.length && (
+                <div style={{ marginTop: 'var(--pf-t--global--spacer--xs)', paddingLeft: 'var(--pf-t--global--spacer--xs)' }}>
+                  <Muted>{g.links.map((l, i) => <span key={l.title}>{i ? ' · ' : ''}<Ext href={l.url}>{l.title}</Ext></span>)}</Muted>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+  </div>
+);
 
 const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep; app?: string }> = ({ n, d, now, app }) => (
   <Node n={n} inner title="Deployment" help={HELP.deployment} now={now} actor={{ kind: 'platform', who: 'Argo CD, verify pipeline' }}>
