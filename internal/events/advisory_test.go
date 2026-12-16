@@ -27,3 +27,21 @@ func TestAdvisoryFromOSV(t *testing.T) {
 		t.Errorf("maven purl = %s", a.Status.Package)
 	}
 }
+
+// A record naming several packages: each has its own fixed version (GHSA-3vqj-43w4-2q58).
+func TestAdvisoryOnPackage(t *testing.T) {
+	var o OSV
+	if err := json.Unmarshal([]byte(`{"id":"GHSA-3vqj-43w4-2q58","aliases":["CVE-2022-45688"],"affected":[
+	  {"package":{"ecosystem":"Maven","name":"cn.hutool:hutool-json"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"5.8.25"}]}]},
+	  {"package":{"ecosystem":"Maven","name":"org.json:json"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"20230227"}]}]}]}`), &o); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := AdvisoryOn("sec", o, "pkg:maven/org.json/json")
+	if s := a.Status; s.Package != "pkg:maven/org.json/json" || s.FixedVersion != "20230227" || s.VulnerableVersion != "<20230227" ||
+		len(s.UpstreamFixed) != 1 || s.CVE != "CVE-2022-45688" {
+		t.Errorf("org.json = %+v", s)
+	}
+	if a, _ := AdvisoryOn("sec", o, "pkg:maven/other/x"); a.Status.FixedVersion != "5.8.25" || a.Status.Package != "pkg:maven/cn.hutool/hutool-json" {
+		t.Errorf("fallback = %+v", a.Status)
+	}
+}

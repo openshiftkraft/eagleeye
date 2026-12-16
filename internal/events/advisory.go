@@ -44,18 +44,9 @@ type OSV struct {
 	DatabaseSpecific map[string]any `json:"database_specific"`
 }
 
-// purlType maps OSV ecosystems to package URL types.
-var purlType = map[string]string{"npm": "npm", "Maven": "maven", "PyPI": "pypi", "Go": "golang", "crates.io": "cargo",
-	"NuGet": "nuget", "RubyGems": "gem", "Packagist": "composer"}
-
-// Advisory turns an OSV record into an Advisory in namespace ns, named after its id.
-func Advisory(ns string, o OSV) (*v1alpha1.Advisory, error) {
-	if o.ID == "" || len(o.Affected) == 0 {
-		return nil, fmt.Errorf("an OSV record needs an id and an affected package")
-	}
-	a := &v1alpha1.Advisory{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Advisory"},
-		ObjectMeta: metav1.ObjectMeta{Name: strings.ToLower(o.ID), Namespace: ns}}
-	af := o.Affected[0]
+// affectedPurl is the package URL (no version) of the record's i-th affected package.
+func affectedPurl(o OSV, i int) string {
+	af := o.Affected[i]
 	t := purlType[af.Package.Ecosystem]
 	if t == "" {
 		t = strings.ToLower(af.Package.Ecosystem)
@@ -64,8 +55,37 @@ func Advisory(ns string, o OSV) (*v1alpha1.Advisory, error) {
 	if t == "maven" {
 		name = strings.Replace(name, ":", "/", 1)
 	}
+	return "pkg:" + t + "/" + name
+}
+
+// purlType maps OSV ecosystems to package URL types.
+var purlType = map[string]string{"npm": "npm", "Maven": "maven", "PyPI": "pypi", "Go": "golang", "crates.io": "cargo",
+	"NuGet": "nuget", "RubyGems": "gem", "Packagist": "composer"}
+
+// Advisory turns an OSV record into an Advisory in namespace ns, named after its id, about the
+// record's first affected package.
+func Advisory(ns string, o OSV) (*v1alpha1.Advisory, error) {
+	return AdvisoryOn(ns, o, "")
+}
+
+// AdvisoryOn is Advisory about the affected package with that package URL (no version), with that
+// package's own versions: a record can name several packages, each fixed in its own version. The
+// first affected package when none has that URL.
+func AdvisoryOn(ns string, o OSV, purl string) (*v1alpha1.Advisory, error) {
+	if o.ID == "" || len(o.Affected) == 0 {
+		return nil, fmt.Errorf("an OSV record needs an id and an affected package")
+	}
+	a := &v1alpha1.Advisory{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Advisory"},
+		ObjectMeta: metav1.ObjectMeta{Name: strings.ToLower(o.ID), Namespace: ns}}
+	af, pkg := o.Affected[0], affectedPurl(o, 0)
+	for i := range o.Affected {
+		if p := affectedPurl(o, i); purl != "" && strings.EqualFold(p, purl) {
+			af, pkg = o.Affected[i], p
+			break
+		}
+	}
 	s := &a.Status
-	s.Package, s.CVE, s.Summary = "pkg:"+t+"/"+name, o.ID, o.Summary
+	s.Package, s.CVE, s.Summary = pkg, o.ID, o.Summary
 	for _, al := range o.Aliases {
 		if strings.HasPrefix(al, "CVE-") {
 			s.CVE = al

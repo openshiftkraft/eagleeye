@@ -333,7 +333,7 @@ func (a *Adapter) advisories(ctx context.Context, tok, ns string, s sbom, seen m
 			}
 			osvCache.Store(adv.UUID+adv.Modified, o)
 		}
-		x, err := events.Advisory(ns, o)
+		x, err := events.AdvisoryOn(ns, o, pkg) // the versions of the package TPA matched
 		if err != nil {
 			continue
 		}
