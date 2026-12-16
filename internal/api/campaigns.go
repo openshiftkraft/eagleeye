@@ -227,7 +227,7 @@ func (ix *index) flowTarget(f *v1alpha1.Flow, r *v1alpha1.Run, project string) d
 				change = ch
 				mr.Title, mr.State = ch.Status.Title, ch.Status.MRState
 				if m := ch.Status.Merge; m != nil {
-					mr.MergedBy, mr.MergedAt = m.Actor, ts(m.At)
+					mr.MergedBy, mr.MergedAt = mergerOf(m), ts(m.At)
 				}
 				if mc := ch.Status.MergeCommit; mc != nil {
 					mr.MergeCommit = mc.SHA

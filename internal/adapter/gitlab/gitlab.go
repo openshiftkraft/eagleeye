@@ -95,6 +95,8 @@ type mergeRequest struct {
 	Labels         []string   `json:"labels"`
 	Author         user       `json:"author"`
 	MergedBy       *user      `json:"merged_by"`
+	// merged by GitLab once its pipeline succeeded (auto-merge, set by MergedBy)
+	MergeWhenPipelineSucceeds bool `json:"merge_when_pipeline_succeeds"`
 }
 
 type commit struct {
@@ -531,6 +533,11 @@ func Objects(app correlate.AppRef, projectURL, defaultBranch string, mr mergeReq
 			by = mr.MergedBy.Username
 		}
 		ch.Status.Merge = &v1alpha1.Merge{By: "person", Actor: by, At: mt(mr.MergedAt)}
+		mergedBy := v1alpha1.Actor{Kind: "person", Who: by}
+		if mr.MergeWhenPipelineSucceeds { // GitLab merged it when the pipeline succeeded: who set that is Actor
+			ch.Status.Merge.By = "automation"
+			mergedBy = v1alpha1.Actor{Kind: "platform", Who: "GitLab auto-merge"}
+		}
 		sha, title := mr.MergeCommitSHA, fmt.Sprintf("Merge branch '%s' into '%s'", mr.SourceBranch, mr.TargetBranch)
 		if sha == "" && mr.SquashSHA != "" {
 			sha, title = mr.SquashSHA, mr.Title
@@ -544,7 +551,7 @@ func Objects(app correlate.AppRef, projectURL, defaultBranch string, mr mergeReq
 				at = metav1.NewTime(*mr.MergedAt)
 			}
 			ch.Status.MergeCommit = &v1alpha1.Commit{SHA: sha, URL: projectURL + "/-/commit/" + sha, Title: title,
-				Actor: v1alpha1.Actor{Kind: "person", Who: by}, At: at}
+				Actor: mergedBy, At: at}
 			ch.Status.Identifiers["mergeCommitSha"] = sha
 		}
 	}

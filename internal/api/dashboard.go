@@ -1069,7 +1069,7 @@ func (ix *index) chain(a *v1alpha1.App, r *release) *dChain {
 		if mc := ch.Status.MergeCommit; mc != nil {
 			c.Main = dMain{dCommit: commitOf(*mc), Actor: actorOf(mc.Actor, "", conductor)}
 			if ch.Status.Merge != nil {
-				c.Main.MergedBy = ch.Status.Merge.Actor
+				c.Main.MergedBy = mergerOf(ch.Status.Merge)
 			}
 			steps = append(steps, dStep{Key: "change", State: "done"}, dStep{Key: "main", State: "done"})
 		} else {
@@ -1766,7 +1766,7 @@ func (ix *index) campaign(r *v1alpha1.Run) dCampaign {
 				mr.Author = ch.Status.Commits[0].Actor.Who
 			}
 			if m := ch.Status.Merge; m != nil {
-				mr.MergedBy, mr.MergedAt = m.Actor, ts(m.At)
+				mr.MergedBy, mr.MergedAt = mergerOf(m), ts(m.At)
 			}
 			if mc := ch.Status.MergeCommit; mc != nil {
 				mr.MergeCommit = mc.SHA

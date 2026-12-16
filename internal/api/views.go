@@ -292,7 +292,7 @@ func (ix *index) appRuns(app *v1alpha1.App) []AppRunRef {
 				r.Change = &ch.Status.Links[0]
 			}
 			if ch.Status.Merge != nil {
-				r.MergedBy = ch.Status.Merge.Actor
+				r.MergedBy = mergerOf(ch.Status.Merge)
 			}
 		}
 		out = append(out, r)

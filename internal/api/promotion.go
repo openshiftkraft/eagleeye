@@ -192,10 +192,21 @@ func (ix *index) promoView(ns, name string) *dPromoView {
 
 // pending is the open promotion into env: what it carries and what it waits for.
 // mergerOf is who merged the merge request at url, as the GitLab reader recorded it.
+// mergerOf says who merged: the person, or GitLab's auto-merge and who set it.
+func mergerOf(m *v1alpha1.Merge) string {
+	if m.By != "automation" {
+		return m.Actor
+	}
+	if m.Actor == "" {
+		return "auto-merge"
+	}
+	return "auto-merge (set by " + m.Actor + ")"
+}
+
 func (ix *index) mergerOf(ns, url string) string {
 	for _, ch := range all[*v1alpha1.Change](ix, "Change") {
 		if ch.Namespace == ns && url != "" && linkOf(ch.Status.Links, "mr") == url && ch.Status.Merge != nil {
-			return ch.Status.Merge.Actor
+			return mergerOf(ch.Status.Merge)
 		}
 	}
 	return ""

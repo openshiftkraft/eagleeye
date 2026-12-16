@@ -132,7 +132,10 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				objs := a.promotion(ck, app, hop, active, kube.Str(env, "active", "hydrated", "sha"),
 					phases(kube.Slice(env, "active", "commitStatuses"), from), v1alpha1.Succeeded, pr)
 				if ext, _ := kube.Map(ctp, "status", "pullRequest")["externallyMergedOrClosed"].(bool); ext && !autoMerge(ps.Object, kube.Str(env, "branch")) {
-					objs[0].(*v1alpha1.Promotion).Status.Actor = &v1alpha1.Actor{Kind: "person"} // who: from the SCM (the GitLab reader)
+					// who: the author of the commit the merge made on the environment branch (else the
+					// GitLab reader, by its merge request)
+					who, _, _ := strings.Cut(kube.Str(env, "active", "hydrated", "author"), " <")
+					objs[0].(*v1alpha1.Promotion).Status.Actor = &v1alpha1.Actor{Kind: "person", Who: strings.TrimSpace(who)}
 				}
 				out = append(out, objs...)
 			}

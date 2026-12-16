@@ -360,7 +360,7 @@ func (ix *index) joinedTarget(r *v1alpha1.Run, w *v1alpha1.WorkItem, v string, a
 			mr.Labels = strings.Split(l, ",")
 		}
 		if m := ch.Status.Merge; m != nil {
-			mr.MergedBy, mr.MergedAt = m.Actor, ts(m.At)
+			mr.MergedBy, mr.MergedAt = mergerOf(m), ts(m.At)
 		}
 		if mc := ch.Status.MergeCommit; mc != nil {
 			mr.MergeCommit, mr.MergeCommitURL = mc.SHA, mc.URL
