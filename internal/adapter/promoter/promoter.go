@@ -265,8 +265,9 @@ func (a *Adapter) promotion(ck *checks, app correlate.AppRef, hop v1alpha1.Promo
 			p.Status.State = v1alpha1.Waiting
 		}
 	}
-	if pr != nil {
-		id := kube.Str(pr, "id")
+	// a promotion the promoter made through a merge request (not the environment's first render,
+	// committed onto its branch when it was set up: no merge request, an empty record)
+	if id := kube.Str(pr, "id"); pr != nil && id != "" {
 		p.Status.StartedAt, p.Status.FinishedAt = kube.Time(pr, "prCreationTime"), kube.Time(pr, "prMergeTime")
 		p.Status.Execution = &v1alpha1.Execution{Engine: a.Engine, ID: "!" + id, URL: kube.Str(pr, "url"), State: p.Status.State}
 		if u := kube.Str(pr, "url"); u != "" {

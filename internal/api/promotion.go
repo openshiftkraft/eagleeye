@@ -328,10 +328,12 @@ func (ix *index) chainPromotion(a *v1alpha1.App, r *release, env string, reached
 		pf := ix.flowOf(a)
 		p.Gates = ix.gatesOf(pr)
 		if e := pr.Status.Execution; e != nil {
-			p.MR = map[string]any{"iid": strings.TrimPrefix(e.ID, "!"), "url": e.URL, "title": pr.Spec.Release.Title,
-				"mergedAt": ts(pr.Status.FinishedAt), "openedAt": ts(pr.Status.StartedAt)}
-			if pr.Status.Actor != nil {
-				p.MR.(map[string]any)["mergedBy"] = pr.Status.Actor.Who
+			if e.URL != "" { // promoted through a merge request
+				p.MR = map[string]any{"iid": strings.TrimPrefix(e.ID, "!"), "url": e.URL, "title": pr.Spec.Release.Title,
+					"mergedAt": ts(pr.Status.FinishedAt), "openedAt": ts(pr.Status.StartedAt)}
+				if pr.Status.Actor != nil {
+					p.MR.(map[string]any)["mergedBy"] = pr.Status.Actor.Who
+				}
 			}
 			p.Actor = dActor{Kind: "platform", Who: engineDisplay(pf, e.Engine, e.Engine)}
 		}

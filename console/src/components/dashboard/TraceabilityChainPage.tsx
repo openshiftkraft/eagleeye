@@ -248,7 +248,9 @@ const PromotionNode: FC<{ n: number; p: ChainPromotion; now?: ChainStep; stopped
     actor={p.state === 'merged' ? p.actor : { kind: 'platform', who: 'GitOps Promoter' }}>
     {p.mr?.url && <Ext href={p.mr.url}>!{p.mr.iid}</Ext>}{' '}
     {p.repoUrl && <div><Ext href={p.repoUrl}>promote commit in {p.repo}</Ext></div>}
-    {p.state === 'merged' && !p.repoUrl && <div><Muted>merged by {p.mr?.mergedBy} <When at={p.mr?.mergedAt} /></Muted></div>}
+    {p.state === 'merged' && !p.repoUrl && (p.mr?.url
+      ? <div><Muted>merged by {p.mr.mergedBy} <When at={p.mr.mergedAt} /></Muted></div>
+      : <div><Muted>deployed without a merge request</Muted></div>)}
   </Node>
 );
 
