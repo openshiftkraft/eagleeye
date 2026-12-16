@@ -670,7 +670,7 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
           {c.status.progress && <Field name="Environments patched">{c.status.progress}</Field>}
           <Field name="Requested by">{c.spec.requestedBy || '?'}</Field>
           <Field name="Started"><When at={c.created} /></Field>
-          <Field name="Campaign"><Link to={runLink}>{c.name}</Link></Field>
+          <Field name="Campaign">{c.name}</Field>
           {c.spec.stepMode && <Field name="Mode">step by step</Field>}
           {docTitles.map((t) => (
             <Field key={t} name={t}>
