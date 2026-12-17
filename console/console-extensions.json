@@ -4,7 +4,7 @@
     "properties": {
       "id": "eagleeye",
       "perspective": "admin",
-      "name": "%plugin__eagleeye-console~EagleEye (Experimental)%",
+      "name": "%plugin__eagleeye-console~EagleEye%",
       "insertAfter": "home"
     }
   },
