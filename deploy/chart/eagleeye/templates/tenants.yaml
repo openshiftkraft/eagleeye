@@ -10,5 +10,3 @@ data:
 {{ tpl (.Files.Get "files/tenants.yaml") . | indent 4 }}
   publish-remediation.yaml: |
 {{ .Files.Get "files/publish-remediation.yaml" | indent 4 }}
-  refresh-argocd.yaml: |
-{{ .Files.Get "files/refresh-argocd.yaml" | indent 4 }}

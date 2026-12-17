@@ -185,6 +185,7 @@ metadata:
   name: eagleeye-api
   namespace: {{ .Values.namespaces.console }}
 ---
+{{- if .Values.intake.enabled }}
 # The event intake writes step, execution and gate status with EagleEye's own identity; reads are
 # done with the viewer's token.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -205,6 +206,7 @@ rules:
   - apiGroups: [eagleeye.io]
     resources: [advisories, advisories/status]
     verbs: [get, list, create, patch, update]
+{{- end }}
 ---
 # Onboarding ("Add application") with EagleEye's own identity: read the template catalog and
 # process templates (processing creates nothing), read the onboarding bot's token and the platform
@@ -271,6 +273,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-onboar
 subjects:
   - {kind: ServiceAccount, name: eagleeye-api, namespace: {{ .Values.namespaces.console }}}
 ---
+{{- if .Values.intake.enabled }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -278,6 +281,7 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: eagleeye-events}
 subjects:
   - {kind: ServiceAccount, name: eagleeye-api, namespace: {{ .Values.namespaces.console }}}
+{{- end }}
 ---
 apiVersion: console.openshift.io/v1
 kind: ConsolePlugin

@@ -52,6 +52,17 @@ openshell:
 # QA and PROD by GitOps Promoter (one PromotionStrategy per app, named after it)
 promotion:
   enabled: false
+# what every tenant's agent and CVE view get (files/tenants.yaml)
+tenants:
+  # the image of the lab's remediation agent, the collector its sandbox sends telemetry to, and the
+  # Dev Spaces workspace a run opens in
+  agentImage: image-registry.openshift-image-registry.svc:5000/lightwell-images/sdlc-opencode:v2-main
+  telemetry: http://lightwell-collector.lightwell-observability.svc.cluster.local:4318
+  devspacesWorkspace: acme-labs
+  # the advisories the CVE view shows (the workshop's: commons-text for benefits-mgmt-app, h2 for
+  # wire-transfer-svc...); "true" shows every high and critical one affecting the apps
+  advisories: CVE-2022-42889,CVE-2022-23221,CVE-2022-45868,CVE-2019-14379,CVE-2024-1597,CVE-2022-45688
+
 # POST /events and /advisories on Routes (tools without an adapter); unused on Lightwell
 intake:
   enabled: false

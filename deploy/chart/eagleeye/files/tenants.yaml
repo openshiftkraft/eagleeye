@@ -23,14 +23,14 @@ vars:
 {{- end }}
   # what the lab gives its remediation agent (as the lab's own adapt-plan did), in the tenant's
   # adapt-plan Pipeline; the agent's sandbox may reach these and nothing else but its providers
-  AGENT_IMAGE: image-registry.openshift-image-registry.svc:5000/lightwell-images/sdlc-opencode:v2-main
+  # (values.yaml tenants)
+  AGENT_IMAGE: {{ .Values.tenants.agentImage }}
   MAVEN_MIRROR: http://nexus.${NEXUS_NAMESPACE}.svc.cluster.local:8081/repository/maven-public
-  TELEMETRY: http://lightwell-collector.lightwell-observability.svc.cluster.local:4318
-  DEVSPACES_WORKSPACE: acme-labs
+  TELEMETRY: {{ .Values.tenants.telemetry }}
+  DEVSPACES_WORKSPACE: {{ .Values.tenants.devspacesWorkspace }}
   DEVSPACES_NAMESPACE: user-${TENANT}-devspaces
-  # the advisories the CVE view shows (the workshop's: commons-text for benefits-mgmt-app, h2 for
-  # wire-transfer-svc...); "true" shows every high and critical one affecting the apps
-  ADVISORIES: CVE-2022-42889,CVE-2022-23221,CVE-2022-45868,CVE-2019-14379,CVE-2024-1597,CVE-2022-45688
+  # the advisories the CVE view shows (values.yaml tenants.advisories)
+  ADVISORIES: {{ .Values.tenants.advisories }}
 # the Pipelines people start from EagleEye (as themselves) and what they need
 # the lab's own Pipelines (its GitOps owns them: never written), read as EagleEye flows
 pipelines:
@@ -65,7 +65,7 @@ pipelines:
     eagleeye.io/resume: "resume: true"
 {{- end }}
 # (the agent's OpenShell adapt-plan is the lab's: bootstrap-tenant sdlc.adaptPlan.runtime openshell)
-include: [publish-remediation.yaml, refresh-argocd.yaml]
+include: [publish-remediation.yaml]
 manifests: |
   # The tenant's Trusted Profile Analyzer: SBOMs named after the apps, the advisories affecting them
   apiVersion: v1
@@ -119,19 +119,6 @@ manifests: |
   kind: RoleBinding
   metadata: {name: eagleeye-publish, namespace: tpa-${TENANT}}
   roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-publish}
-  subjects: [{kind: ServiceAccount, name: pipeline, namespace: build-${TENANT}}]
-  ---
-  # refresh-argocd (given an application) asks Argo CD to read the tenant's deployment repo
-  apiVersion: rbac.authorization.k8s.io/v1
-  kind: Role
-  metadata: {name: eagleeye-refresh-${TENANT}, namespace: openshift-gitops}
-  rules:
-    - {apiGroups: [argoproj.io], resources: [applications], resourceNames: [acme-apps-${TENANT}], verbs: [get, patch]}
-  ---
-  apiVersion: rbac.authorization.k8s.io/v1
-  kind: RoleBinding
-  metadata: {name: eagleeye-refresh-${TENANT}, namespace: openshift-gitops}
-  roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: eagleeye-refresh-${TENANT}}
   subjects: [{kind: ServiceAccount, name: pipeline, namespace: build-${TENANT}}]
 # Apps: one per Pipelines as Code repository of the tenant, promoted QA -> PROD by GitOps Promoter
 each:

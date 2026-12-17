@@ -63,7 +63,9 @@ func lightwell(t *testing.T, values map[string]any) {
 			t.Errorf("%s %s: no namespace", o.GetKind(), o.GetName())
 		}
 	}
-	if len(objs) < 10 {
-		t.Fatalf("objects: %d", len(objs))
+	// TPA and Snow Secrets, the publish Roles in the tenant's Nexus and TPA namespaces, the publish
+	// Task and Pipeline, one App per repository
+	if len(objs) != 9 {
+		t.Fatalf("objects: %d, want 9", len(objs))
 	}
 }
