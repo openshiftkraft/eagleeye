@@ -322,14 +322,17 @@ const DeploymentNode: FC<{ n: number; d?: ChainDeployment; now?: ChainStep; app?
 );
 
 /** A run on the red path, linked to where it ran, with its state. */
-const AdaptRunLine: FC<{ r?: AdaptRun; what: string }> = ({ r, what }) => {
+const AdaptRunLine: FC<{ r?: AdaptRun; what: string; traces?: boolean }> = ({ r, what, traces }) => {
   if (!r) return null;
   const color = r.state === 'Succeeded' ? 'green' : r.state === 'Failed' ? 'red' : 'blue';
   const word = r.state === 'Succeeded' ? 'passed' : r.state === 'Failed' ? 'failed' : 'running';
   const link = r.url?.startsWith('/') ? <Link to={r.url}>{what}</Link> : <Ext href={r.url || ''}>{what}</Ext>;
   // an agent's run: what it did, live while it goes on
   const log = r.run ? <> · <AgentLive key={r.run} run={r.run} inline label="Agent Sandbox logs" /></> : null;
-  return <div>{link} <Label isCompact color={color}>{word}</Label> <Muted><When at={r.at} /></Muted>{log}</div>;
+  // and its traces on the console's Observe -> Traces (the run's "Traces" link)
+  const t = traces ? r.links?.find((l) => l.title === 'Traces')?.url : undefined;
+  const tr = t ? <> · {t.startsWith('/') ? <Link to={t}>Traces</Link> : <Ext href={t}>Traces</Ext>}</> : null;
+  return <div>{link} <Label isCompact color={color}>{word}</Label> <Muted><When at={r.at} /></Muted>{log}{tr}</div>;
 };
 
 /** One part of the red path: a short title, then its lines. */
@@ -368,7 +371,7 @@ const AgentFixNode: FC<{ n: number; a: Adapt; traces?: TracesConfig | null; acti
   if (a.fixes?.length) {
     sections.push({
       key: 'fix', title: a.fixes.length > 1 ? `Fix (${a.fixes.length} runs)` : 'Fix',
-      body: a.fixes.map((f) => <AdaptRunLine key={f.name} r={f} what={f.mode && f.mode !== 'apply' ? `run (${f.mode})` : 'run'} />),
+      body: a.fixes.map((f) => <AdaptRunLine key={f.name} r={f} traces what={f.mode && f.mode !== 'apply' ? `run (${f.mode})` : 'run'} />),
     });
   }
   if (a.checks) sections.push({ key: 'checks', title: 'Checks of the fix', body: <AdaptRunLine r={a.checks} what="run" /> });
