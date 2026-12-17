@@ -344,7 +344,7 @@ const RedPathSection: FC<{ title: string; children: ReactNode }> = ({ title, chi
 
 /** The red path between the merge request and main: failed checks, the agent's plan (issue), who
  *  approved it, the agent's fix runs, the checks of the fix; one section each, separated. */
-const AgentFixNode: FC<{ n: number; a: Adapt; traces?: TracesConfig | null }> = ({ n, a, traces }) => {
+const AgentFixNode: FC<{ n: number; a: Adapt; traces?: TracesConfig | null; activity?: string }> = ({ n, a, traces, activity }) => {
   const sections: { key: string; title: string; body: ReactNode }[] = [];
   if (a.failed) sections.push({ key: 'failed', title: 'Checks', body: <AdaptRunLine r={a.failed} what="run" /> });
   if (a.issue) {
@@ -385,6 +385,11 @@ const AgentFixNode: FC<{ n: number; a: Adapt; traces?: TracesConfig | null }> = 
           </div>
         ))}
       </div>
+      {activity && (
+        <div style={{ marginTop: 'var(--pf-t--global--spacer--sm)' }}>
+          <Link to={activity}>Agent activity</Link>
+        </div>
+      )}
     </Node>
   );
 };
@@ -416,7 +421,7 @@ const NextHint: FC<{ steps: ChainStep[] }> = ({ steps }) => {
   return <Muted>next: {left.join(' → ')}</Muted>;
 };
 
-const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> = ({ c, traces, app }) => {
+const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string; dashboard?: string }> = ({ c, traces, app, dashboard }) => {
   const tools = useTools();
   const mr = c.mergeRequest;
   const step = (key: string) => c.steps.find((s) => s.key === key);
@@ -474,7 +479,9 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string }> =
     </Node>,
   ];
   // the red path on a line of its own, under the change
-  const agent = c.adapt ? <AgentFixNode n={++n} a={c.adapt} traces={traces} /> : undefined;
+  // the agent's runs on this app, all of them, on the Release Dashboard's Agent activity tab
+  const agent = c.adapt ? <AgentFixNode n={++n} a={c.adapt} traces={traces}
+    activity={dashboard ? `${BASE}/${dashboard}?tab=agent` : undefined} /> : undefined;
 
   const mainN = ++n;
   // Build and sign ends the change: Delivery holds only the environments, on one line
@@ -673,7 +680,7 @@ export const TraceabilityChainPage: FC = () => {
               which includes this change and reached {v.chain.supersededBy.envs.map(envTitle).join(', ')}</>} />
         )}
         {v?.chain && <ReleaseCard c={v.chain} />}
-        {v?.chain && <ChainLanes c={v.chain} traces={v.traces} app={v.displayName || v.app} />}
+        {v?.chain && <ChainLanes c={v.chain} traces={v.traces} app={v.displayName || v.app} dashboard={v.app} />}
       </PageSection>
     </>
   );

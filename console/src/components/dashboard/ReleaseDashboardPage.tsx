@@ -20,7 +20,7 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { DocumentTitle, ListPageHeader, Timestamp } from '@openshift-console/dynamic-plugin-sdk';
 import { useCallback, useState } from 'react';
 import type { FC } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { fetchApp, fetchApps, fetchChain, usePolled } from './api';
 import { AppPicker, ReleasePicker, defaultApp } from './SearchSelect';
@@ -66,7 +66,9 @@ const AgentRunsTable: FC<{ view: AppView }> = ({ view }) => {
 
 /** Everything about one app: environments side by side, then each environment's trail. */
 export const AppOverview: FC<{ view: AppView }> = ({ view }) => {
-  const [tab, setTab] = useState<string | number>(view.environments[0]?.name ?? 'agent');
+  // ?tab=agent (the Traceability chain's "Agent activity" link) opens that tab
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<string | number>(params.get('tab') || view.environments[0]?.name || 'agent');
   return (
     <>
       <div style={gridOf('340px')}>
