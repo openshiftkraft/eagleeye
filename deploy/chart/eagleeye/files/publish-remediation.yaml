@@ -44,15 +44,31 @@ spec:
         pass=$(oc get secret nexus-admin-secret -n "$ns" -o jsonpath='{.data.password}' | base64 -d)
         # (probed: maven-metadata.xml lists only the last version published; a version published
         # again is an UPDATE in Nexus, which does not start the flow)
-        n=1
-        while [ "$(curl -sk -o /dev/null -w '%{http_code}' -u "admin:$pass" \
-          "https://$host/repository/lightwell-remediated/$group_path/$artifact/$VERSION.$(printf 'rhlw-%05d' $n)/$artifact-$VERSION.$(printf 'rhlw-%05d' $n).pom")" = 200 ]; do
-          n=$((n + 1))
-        done
-        suffix=$(printf 'rhlw-%05d' $n)
+        published() {
+          [ "$(curl -sk -o /dev/null -w '%{http_code}' -u "admin:$pass" \
+            "https://$host/repository/lightwell-remediated/$group_path/$artifact/$VERSION.$1/$artifact-$VERSION.$1.pom")" = 200 ]
+        }
+        # the module's prepared Lightwell builds of this version (the tenant's public rhlw-seed repo,
+        # which the script takes the jar from): the newest is published when it is not yet; else
+        # the next free rhlw-NNNNN, a restamp of upstream
+        domain=${host#nexus-$ns.}
+        seed=$(curl -sfk "https://gitlab-gitlab.$domain/acme-$GUID/rhlw-seed/-/raw/main/$group_path/$artifact/maven-metadata.xml" 2>/dev/null |
+          grep -oE "<version>$VERSION\.[^<]+</version>" | sed -E 's#</?version>##g' | sort -V | tail -1) || true
+        if [ -n "$seed" ] && ! published "${seed#"$VERSION".}"; then
+          suffix=${seed#"$VERSION".}
+        else
+          n=1
+          while published "$(printf 'rhlw-%05d' $n)"; do
+            n=$((n + 1))
+          done
+          suffix=$(printf 'rhlw-%05d' $n)
+        fi
         unset pass
         echo "publishing $group:$artifact:$VERSION.$suffix"
-        curl -sSLk "$SCRIPT_URL" | bash -s -- "$group:$artifact:$VERSION" "$suffix" "$artifact"
+        # (the script's terminal width probe exits without a terminal, as in this pod, since
+        # upstream #34: it is made optional here until the script's own fix is published)
+        curl -sSLk "$SCRIPT_URL" | sed -E 's#^(TERM_WIDTH=.*stty size </dev/tty.*)$#\1 || true#' |
+          bash -s -- "$group:$artifact:$VERSION" "$suffix" "$artifact"
         version="$VERSION.$suffix"
         printf '%s' "$version" > "$(results.ARTIFACT_VERSION.path)"
         printf '{"role": "artifact", "title": "%s %s", "url": "https://%s/#browse/browse:lightwell-remediated:%s", "ids": {"artifact-version": "%s"}}' \
