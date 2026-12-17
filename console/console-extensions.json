@@ -4,7 +4,7 @@
     "properties": {
       "id": "eagleeye",
       "perspective": "admin",
-      "name": "%plugin__eagleeye-console~EagleEye%",
+      "name": "%plugin__eagleeye-console~EagleEye (Experimental)%",
       "insertAfter": "home"
     }
   },
@@ -15,7 +15,8 @@
       "perspective": "admin",
       "section": "eagleeye",
       "name": "%plugin__eagleeye-console~Release Dashboard%",
-      "href": "/eagleeye/release-dashboard"
+      "href": "/eagleeye/release-dashboard",
+      "insertAfter": "eagleeye-traceability-chain"
     }
   },
   {
@@ -25,8 +26,7 @@
       "perspective": "admin",
       "section": "eagleeye",
       "name": "%plugin__eagleeye-console~CVE Remediation%",
-      "href": "/eagleeye/cve-remediation",
-      "insertAfter": "eagleeye-release-dashboard"
+      "href": "/eagleeye/cve-remediation"
     }
   },
   {
@@ -48,7 +48,7 @@
       "section": "eagleeye",
       "name": "%plugin__eagleeye-console~Runs%",
       "href": "/eagleeye/runs",
-      "insertAfter": "eagleeye-traceability-chain"
+      "insertAfter": "eagleeye-release-dashboard"
     }
   },
   {
