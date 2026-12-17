@@ -1073,7 +1073,9 @@ export const CveImpactPage: FC = () => {
             {campaigns.length === 0 ? <Muted>{sel.length ? 'No campaign for the selected CVEs.' : 'No campaign yet.'}</Muted>
               : cShown.length === 0 && <Muted>No campaign matches.</Muted>}
             {cShown.map((c) => (
-              <div key={c.status.runs?.[0] || c.name} id={c.status.runs?.[0] ? campaignAnchor(c.status.runs[0]) : undefined}>
+              // keyed by the campaign's name: its first run changes as it moves (publish, then the intake),
+              // and a new key would remount its card, opening every section the person collapsed
+              <div key={c.name} id={c.status.runs?.[0] ? campaignAnchor(c.status.runs[0]) : undefined}>
                 {(c.status.runs || []).map((x) => <span key={x} id={campaignAnchor(x)} />)}
                 <CampaignCard c={c} apps={v.apps} canPatch={v.canPatch} onChange={view.reload} />
               </div>
