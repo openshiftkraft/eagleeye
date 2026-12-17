@@ -16,6 +16,7 @@ import {
   Title,
 } from '@patternfly/react-core';
 import { SyncAltIcon } from '@patternfly/react-icons';
+import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import { DocumentTitle, ListPageHeader, Timestamp } from '@openshift-console/dynamic-plugin-sdk';
 import { useCallback, useState } from 'react';
 import type { FC } from 'react';
@@ -23,10 +24,45 @@ import { Link, useNavigate, useParams } from 'react-router';
 
 import { fetchApp, fetchApps, fetchChain, usePolled } from './api';
 import { AppPicker, ReleasePicker, defaultApp } from './SearchSelect';
-import { AgentActivityTable, EnvironmentDeployments, EnvironmentCard, EventsTable, Ext, ReleaseIdentityView, envTitle, gridOf } from './EnvironmentView';
+import { AgentActivityTable, EnvironmentDeployments, EnvironmentCard, EventsTable, Ext, ReleaseIdentityView, When, envTitle, gridOf } from './EnvironmentView';
 import type { AppView } from './types';
 import { BASE } from './plugin';
 import { chainPath } from './TraceabilityChainPage';
+
+/** The agent's runs on the app's code: what it worked on, how it went, where to see it (sandbox, traces). */
+const AgentRunsTable: FC<{ view: AppView }> = ({ view }) => {
+  const runs = view.agentRuns || [];
+  if (!runs.length) return null;
+  return (
+    <Table aria-label="agent runs" variant="compact" style={{ marginBottom: 24 }}>
+      <Thead>
+        <Tr>
+          <Th>When</Th>
+          <Th>Agent run</Th>
+          <Th>On</Th>
+          <Th>State</Th>
+          <Th>See it in</Th>
+        </Tr>
+      </Thead>
+      <Tbody>
+        {runs.map((r) => (
+          <Tr key={r.run || r.name}>
+            <Td dataLabel="When"><When at={r.at} /></Td>
+            <Td dataLabel="Agent run">{r.url ? <Link to={r.url}>{r.mode || r.name}</Link> : r.mode || r.name}</Td>
+            <Td dataLabel="On">
+              {r.change && <Ext href={`${view.gitlabUrl}/-/merge_requests/${r.change}`}>!{r.change}</Ext>}
+              {r.issue && <> <Ext href={`${view.gitlabUrl}/-/issues/${r.issue}`}>#{r.issue}</Ext></>}
+            </Td>
+            <Td dataLabel="State">{r.state}</Td>
+            <Td dataLabel="See it in">
+              {(r.links || []).map((l, i) => <span key={l.title}>{i ? ' · ' : ''}<Ext href={l.url}>{l.title}</Ext></span>)}
+            </Td>
+          </Tr>
+        ))}
+      </Tbody>
+    </Table>
+  );
+};
 
 /** Everything about one app: environments side by side, then each environment's trail. */
 export const AppOverview: FC<{ view: AppView }> = ({ view }) => {
@@ -105,6 +141,7 @@ export const AppOverview: FC<{ view: AppView }> = ({ view }) => {
                 user, which tool with which arguments, and what came of it. Expand a call for details;
                 its trace opens in Observe → Traces.
               </Content>
+              <AgentRunsTable view={view} />
               <AgentActivityTable calls={view.agentActivity} traces={view.traces} />
             </PageSection>
           </Tab>,

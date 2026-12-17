@@ -226,3 +226,28 @@ func (ix *index) adaptOf(app *v1alpha1.App, project, iid string, check *v1alpha1
 	}
 	return a
 }
+
+// dAgentRun is one run of an agent on an app's code: the merge request or issue it worked on.
+type dAgentRun struct {
+	dAdaptRun
+	Change string `json:"change,omitempty"`
+	Issue  string `json:"issue,omitempty"`
+}
+
+// agentRuns are the runs in app's namespace whose flow names app's project (the runs adaptOf
+// reads), newest first.
+func (ix *index) agentRuns(app *v1alpha1.App) []dAgentRun {
+	out := []dAgentRun{}
+	for _, r := range all[*v1alpha1.Run](ix, "Run") {
+		if r.Namespace != app.Namespace {
+			continue
+		}
+		refs := ix.refsOf(r)
+		if refs == nil || app.Spec.GitlabPath == "" || refOf(r, refs, "project") != app.Spec.GitlabPath {
+			continue
+		}
+		out = append(out, dAgentRun{dAdaptRun: ix.adaptRun(r), Change: refOf(r, refs, "change"), Issue: refOf(r, refs, "issue")})
+	}
+	slices.SortFunc(out, func(x, y dAgentRun) int { return strings.Compare(y.At, x.At) })
+	return out
+}

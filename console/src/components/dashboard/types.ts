@@ -176,6 +176,8 @@ export type AppView = {
   environments: Environment[];
   compare: { from: string; to: string; ahead: Commit[] }[];
   agentActivity: AgentCall[];
+  /** the agent's runs on the app's code, newest first */
+  agentRuns?: (AdaptRun & { change?: string; issue?: string })[];
   traces?: TracesConfig;
   promotion?: { type: 'gitops-promoter'; namespace: string; strategy: string; argoUrl?: string };
   releaseIdentity?: { environments: EnvRelease[]; diffs: ManifestDiff[] };

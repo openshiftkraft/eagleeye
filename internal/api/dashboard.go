@@ -236,14 +236,17 @@ type dCompare struct {
 }
 
 type dAppView struct {
-	App             string            `json:"app"`
-	DisplayName     string            `json:"displayName"`
-	GitlabProject   string            `json:"gitlabProject"`
-	GitlabURL       string            `json:"gitlabUrl"`
-	GeneratedAt     string            `json:"generatedAt"`
-	Environments    []dEnvironment    `json:"environments"`
-	Compare         []dCompare        `json:"compare"`
-	AgentActivity   []dAgentCall      `json:"agentActivity"`
+	App           string         `json:"app"`
+	DisplayName   string         `json:"displayName"`
+	GitlabProject string         `json:"gitlabProject"`
+	GitlabURL     string         `json:"gitlabUrl"`
+	GeneratedAt   string         `json:"generatedAt"`
+	Environments  []dEnvironment `json:"environments"`
+	Compare       []dCompare     `json:"compare"`
+	AgentActivity []dAgentCall   `json:"agentActivity"`
+	// AgentRuns are the agent's runs on the app's code (its flow runs naming the app's project),
+	// newest first, with where each is seen (its sandbox, its traces)
+	AgentRuns       []dAgentRun       `json:"agentRuns"`
 	Traces          *dTraces          `json:"traces,omitempty"`
 	Promotion       *dPromotionMeta   `json:"promotion,omitempty"`
 	ReleaseIdentity *dReleaseIdentity `json:"releaseIdentity,omitempty"`
@@ -617,6 +620,7 @@ func DashboardApp(ctx context.Context, c client.Reader, key string) (*dAppView, 
 		App: key, DisplayName: a.Name, GitlabProject: a.Spec.GitlabPath, GitlabURL: gitlabURL,
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339), Environments: []dEnvironment{}, Compare: []dCompare{},
 		AgentActivity: ix.agentActivity(a.Namespace, a.Name), Traces: ix.tracesOf(a.Namespace, a.Name), Errors: []string{},
+		AgentRuns: ix.agentRuns(a),
 	}
 	deps := ix.deploymentsOf(a.Namespace, a.Name)
 	for _, d := range deps {
