@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/openshiftkraft/eagleeye/api/v1alpha1"
 )
@@ -113,6 +115,7 @@ func (ix *index) adaptRun(r *v1alpha1.Run) dAdaptRun {
 // link naming a param the run does not have is left out).
 func (ix *index) linksOf(r *v1alpha1.Run) []dLink {
 	var out []dLink
+	params := linkParams(r, time.Now())
 	for _, f := range all[*v1alpha1.Flow](ix, "Flow") {
 		if f.Namespace != r.Namespace || f.Name != r.Spec.Flow {
 			continue
@@ -124,7 +127,7 @@ func (ix *index) linksOf(r *v1alpha1.Run) []dLink {
 			}
 			slices.Sort(titles)
 			for _, t := range titles {
-				if u := withParams(st.Links[t], r.Spec.Inputs); !strings.Contains(u, "${") {
+				if u := withParams(st.Links[t], params); !strings.Contains(u, "${") {
 					out = append(out, dLink{Title: t, URL: u})
 				}
 			}
@@ -250,4 +253,24 @@ func (ix *index) agentRuns(app *v1alpha1.App) []dAgentRun {
 	}
 	slices.SortFunc(out, func(x, y dAgentRun) int { return strings.Compare(y.At, x.At) })
 	return out
+}
+
+// linkParams are what a run's links can name: its params, and the time it ran, in Unix
+// milliseconds ("run.start-ms", "run.end-ms": from a minute before it started to five minutes
+// after it finished, or from now while it runs), for a tool to open on that time.
+func linkParams(r *v1alpha1.Run, now time.Time) map[string]string {
+	params := make(map[string]string, len(r.Spec.Inputs)+2)
+	for k, v := range r.Spec.Inputs {
+		params[k] = v
+	}
+	if r.Status.StartedAt == nil {
+		return params
+	}
+	end := now
+	if r.Status.FinishedAt != nil {
+		end = r.Status.FinishedAt.Time
+	}
+	params["run.start-ms"] = strconv.FormatInt(r.Status.StartedAt.Add(-time.Minute).UnixMilli(), 10)
+	params["run.end-ms"] = strconv.FormatInt(end.Add(5*time.Minute).UnixMilli(), 10)
+	return params
 }
