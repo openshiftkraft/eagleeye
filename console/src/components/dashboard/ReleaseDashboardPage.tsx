@@ -45,7 +45,7 @@ export const AppOverview: FC<{ view: AppView }> = ({ view }) => {
         .filter((c) => c.ahead.length > 0)
         .map((c) => (
           <Alert key={`${c.from}-${c.to}`} variant="info" isInline style={{ marginTop: 16 }}
-            title={`${envTitle(c.to)} has ${c.ahead.length} commit(s) not yet in ${envTitle(c.from)}`}>
+            title={`${envTitle(c.from)} has ${c.ahead.length} commit(s) not yet in ${envTitle(c.to)}`}>
             <List isPlain>
               {c.ahead.map((cm) => (
                 <ListItem key={cm.sha}>

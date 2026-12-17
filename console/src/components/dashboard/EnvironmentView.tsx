@@ -321,7 +321,7 @@ export const EnvironmentCard: FC<{ env: Environment; ahead?: number; aheadOf?: s
                   <Content component="small">
                     deployed <When at={cur.deployedAt} />
                     {ahead !== undefined && aheadOf && (
-                      <> · {ahead === 0 ? `same as ${envTitle(aheadOf)}` : `${ahead} commit(s) ahead of ${envTitle(aheadOf)}`}</>
+                      <> · {ahead === 0 ? `same as ${envTitle(aheadOf)}` : `${ahead} commit(s) behind ${envTitle(aheadOf)}`}</>
                     )}
                   </Content>
                 </Content>
