@@ -18,6 +18,25 @@ export const fetchChain = (app: string, sha?: string): Promise<ChainView> =>
 export const fetchSbom = (digest: string): Promise<SbomView> =>
   consoleFetchJSON(`${API}/sbom?digest=${encodeURIComponent(digest)}`);
 
+/** Links built from the cluster-wide tool Secrets (only their public URLs). */
+export type Tools = { rekorSearch?: string };
+let tools: Promise<Tools> | undefined;
+/** The tool links, read once per page load. */
+export const useTools = (): Tools => {
+  const [t, setT] = useState<Tools>({});
+  useEffect(() => {
+    let live = true;
+    tools ??= (consoleFetchJSON(`/api/proxy/plugin/${PLUGIN}/api/api/tools`) as Promise<Tools>)
+      .catch(() => { tools = undefined; return {}; });
+    tools.then((v) => live && setT(v));
+    return () => { live = false; };
+  }, []);
+  return t;
+};
+/** An image's entries (signature, attestation) in the transparency log's search page, by its digest. */
+export const rekorUrl = (t: Tools, digest?: string | null) =>
+  t.rekorSearch && digest ? `${t.rekorSearch}/?hash=${encodeURIComponent(digest)}` : undefined;
+
 export const fetchCve = (): Promise<CveView> => consoleFetchJSON(`${API}/cve`);
 
 export const startCampaign = (body: { advisories: string[]; targets: string[]; stepMode: boolean }):

@@ -69,6 +69,7 @@ func HandlerWith(readerFor ReaderFor, o *Onboarding) http.Handler {
 	mux.HandleFunc("GET /api/apps/{namespace}/{name}", one(readerFor, GetApp))
 	mux.HandleFunc("GET /api/tickets", list(readerFor, ListTickets))
 	dashboardRoutes(mux, readerFor, o.WriterFor)
+	toolRoutes(mux, readerFor, &ToolLinks{Own: o.Own, Namespace: o.PlatformNamespace})
 	flowRoutes(mux, readerFor)
 	documentRoutes(mux, readerFor)
 	liveRoutes(mux, readerFor, o.ConfigFor)

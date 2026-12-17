@@ -39,6 +39,12 @@ gitlab:
 argocd:
   namespace: openshift-gitops
 
+# the transparency log of the cluster's Trusted Artifact Signer: a signed image's shield opens its
+# entries (signature, attestation) in Rekor's search page (Secret eagleeye-engine-rekor)
+rekor:
+  namespace: trusted-artifact-signer
+  searchUrl: ""   # empty = https://rekor-search-ui-<namespace>.<domain>
+
 # the agent's sandboxes in OpenShell (the lab's openshell.enabled and its tenants'
 # sdlc.adaptPlan.runtime openshell; Secret eagleeye-engine-openshell): links, live log, resume
 openshell:

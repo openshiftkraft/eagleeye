@@ -42,9 +42,10 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import type { FC, ReactNode, CSSProperties } from 'react';
 
+import { rekorUrl, useTools } from './api';
+
 import type {
   AgentCall,
-  Attestation,
   CallTrace,
   Component,
   Deployment,
@@ -95,12 +96,12 @@ const runStatus = (s?: string) => {
 
 // Console pages, relative so they open in whichever console serves the plugin.
 const projectUrl = (ns: string) => `/k8s/cluster/projects/${ns}`;
-export const attestationUrl = (a: Attestation) => `/k8s/ns/${a.namespace}/imagestreamtags/${a.imageStreamTag}`;
 
 export const envTitle = (name: string) => name.toUpperCase();
 
-/** Shield icon: signed provenance (links to the Chains attestation), or a warning when absent. */
-const Provenance: FC<{ signed?: boolean | null; attestation?: Attestation | null }> = ({ signed, attestation }) => {
+/** Shield icon: signed provenance (links to the image's entries in the transparency log), or a warning when absent. */
+const Provenance: FC<{ signed?: boolean | null; digest?: string | null }> = ({ signed, digest: d }) => {
+  const rekor = rekorUrl(useTools(), d);
   if (signed !== true) {
     return (
       <Tooltip content={signed === false ? 'Not signed' : 'No provenance on record'}>
@@ -111,9 +112,9 @@ const Provenance: FC<{ signed?: boolean | null; attestation?: Attestation | null
   }
   const icon = <ShieldAltIcon color="var(--pf-t--global--icon--color--status--success--default)" />;
   return (
-    <Tooltip content="Signed provenance">
-      {attestation ? (
-        <a href={attestationUrl(attestation)} target="_blank" rel="noopener noreferrer"
+    <Tooltip content={rekor ? 'Signed provenance: open its transparency log entries' : 'Signed provenance'}>
+      {rekor ? (
+        <a href={rekor} target="_blank" rel="noopener noreferrer"
           aria-label="signed provenance" onClick={(e) => e.stopPropagation()}>
           {icon}
         </a>
@@ -143,7 +144,7 @@ const ComponentBox: FC<{ c: Component; namespace: string }> = ({ c, namespace })
           <strong>{c.name}</strong>
         </FlexItem>
         <FlexItem>
-          <Provenance signed={c.signed} attestation={c.attestation} />
+          <Provenance signed={c.signed} digest={c.digest} />
         </FlexItem>
       </Flex>
       <Content component="small">
@@ -444,7 +445,7 @@ const ImagesSection: FC<{ run: PipelineRunSummary | null }> = ({ run }) => (
                 <code>{digest(i.digest)}</code>
               </Td>
               <Td dataLabel="Provenance">
-                <Provenance signed={i.signed} attestation={i.attestation} />
+                <Provenance signed={i.signed} digest={i.digest} />
               </Td>
             </Tr>
           ))}

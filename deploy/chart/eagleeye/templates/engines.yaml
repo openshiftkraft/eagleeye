@@ -12,6 +12,15 @@ stringData:
   namespace: {{ .Values.argocd.namespace }}
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: eagleeye-engine-rekor
+  namespace: {{ .Values.namespaces.system }}
+stringData:
+  type: rekor
+  url: {{ .Values.rekor.searchUrl | default (printf "https://rekor-search-ui-%s.%s" .Values.rekor.namespace .Values.deployer.domain) }}
+---
+apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: eagleeye-engines
