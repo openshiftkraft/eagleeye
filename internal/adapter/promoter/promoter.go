@@ -124,11 +124,7 @@ func (a *Adapter) Observe(ctx context.Context) ([]client.Object, error) {
 				}
 			}
 			if active != "" {
-				pr := merged[active]
-				// merged by a person in the SCM: the promoter keeps that PR in its status, not its history
-				if cur := kube.Map(ctp, "status", "pullRequest"); len(pr) == 0 && kube.Str(cur, "id") != "" && proposed == active {
-					pr = cur
-				}
+				pr := activePR(merged[active], kube.Map(ctp, "status", "pullRequest"), proposed == active)
 				objs := a.promotion(ck, app, hop, active, kube.Str(env, "active", "hydrated", "sha"),
 					phases(kube.Slice(env, "active", "commitStatuses"), from), v1alpha1.Succeeded, pr)
 				if ext, _ := kube.Map(ctp, "status", "pullRequest")["externallyMergedOrClosed"].(bool); ext && !autoMerge(ps.Object, kube.Str(env, "branch")) {
@@ -314,3 +310,23 @@ func (a *Adapter) checks(ctx context.Context, ns, appNamespace string) *checks {
 
 // annLinks on a CommitStatus: where else the check is seen ("Title: url; Title: url").
 const annLinks = "eagleeye.io/links"
+
+// activePR is the merge request of the active promotion: its history entry's, else the policy's
+// current one while nothing newer is proposed. The promoter keeps a PR merged by a person in its
+// status, not its history, and a PR it merged itself in both, the history entry with only its merge
+// time (no id, no url): the current one then gives them, the history its merge time.
+func activePR(hist, cur map[string]any, settled bool) map[string]any {
+	if kube.Str(hist, "id") != "" || kube.Str(cur, "id") == "" || !settled {
+		return hist
+	}
+	pr := map[string]any{}
+	for k, v := range hist {
+		pr[k] = v
+	}
+	for k, v := range cur {
+		if _, ok := pr[k]; !ok {
+			pr[k] = v
+		}
+	}
+	return pr
+}
