@@ -56,7 +56,9 @@ pipelines:
     # the agent's conversation with the model, written by the lab's OpenShell adapt-plan
     eagleeye.io/documents: "Agent conversation: configmap/adapt-transcript-adapt-${run-id}/transcript.md"
     eagleeye.io/live: "Agent: AGENT"
-    eagleeye.io/links: "OpenShell: ${OPENSHELL}/workspaces/${TENANT}/sandboxes/adapt-${run-id}?tab=logs"
+    # and its traces on the console's Observe -> Traces (the lab's Tempo lightwell, tenant lightwell):
+    # the sandbox tags them lightwell.run=<run-id>
+    eagleeye.io/links: "OpenShell: ${OPENSHELL}/workspaces/${TENANT}/sandboxes/adapt-${run-id}?tab=logs; Traces: /observe/traces?namespace=lightwell-observability&name=lightwell&tenant=lightwell&limit=100&q=%7B%20resource.lightwell.run%20%3D%20%22${run-id}%22%20%7D"
     # the agent's sandbox (labelled eagleeye.io/sandbox=<run-id>), and how a run it was blocked in
     # continues once people approved the rules it proposed
     eagleeye.io/sandbox: "${run-id}"

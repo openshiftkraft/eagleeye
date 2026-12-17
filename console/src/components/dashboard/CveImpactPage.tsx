@@ -222,6 +222,11 @@ const adaptSteps = (ad: Adapt, ph: string, lastFix: AdaptRun | undefined, runVar
   // what an agent's run does: live while it goes on, its log after
   const live = (r?: AdaptRun) => !!r?.run;
   const going = (r?: AdaptRun) => r?.state === 'Running' || r?.state === 'Pending';
+  // the agent's traces (its run's "Traces" link: OpenShift's Observe -> Traces, this run's spans)
+  const traces = (r?: AdaptRun) => {
+    const url = r?.links?.find((l) => l.title === 'Traces')?.url;
+    return url ? <Ext href={url}>Traces</Ext> : undefined;
+  };
   return [
     {
       title: 'Checks', key: 'checks', href: ad.failed?.url || checksUrl(mr),
@@ -230,6 +235,7 @@ const adaptSteps = (ad: Adapt, ph: string, lastFix: AdaptRun | undefined, runVar
     },
     {
       title: 'Plan', key: 'plan', href: ad.issue?.url || ad.plan?.url,
+      extra: traces(ad.plan),
       variant: ad.issue ? 'success' : runVariant(ad.plan?.state), current: ph === 'agent-planning',
       description: ph === 'agent-planning' ? spin('the agent is writing the plan') : undefined, descHref: ad.plan?.url,
     },
@@ -245,7 +251,8 @@ const adaptSteps = (ad: Adapt, ph: string, lastFix: AdaptRun | undefined, runVar
       extra: live(lastFix) ? <>
         <AgentLive key={`live-${lastFix!.run}`} run={lastFix!.run!} label={going(lastFix) ? 'Live' : 'Log'} />
         <AgentSandbox key={`sandbox-${lastFix!.run}`} run={lastFix!.run!} />
-      </> : undefined,
+        {traces(lastFix)}
+      </> : traces(lastFix),
       variant: runVariant(lastFix?.state), current: ph === 'fixing',
       description: ph === 'fixing' ? spin('the agent is fixing the change') : lastFix?.state === 'Failed' ? 'failed' : undefined,
       descHref: lastFix?.links?.[0]?.url || lastFix?.url,
