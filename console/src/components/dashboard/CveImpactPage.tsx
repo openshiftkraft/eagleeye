@@ -222,7 +222,8 @@ const adaptSteps = (ad: Adapt, ph: string, lastFix: AdaptRun | undefined, runVar
   // what an agent's run does: live while it goes on, its log after
   const live = (r?: AdaptRun) => !!r?.run;
   const going = (r?: AdaptRun) => r?.state === 'Running' || r?.state === 'Pending';
-  // the agent's traces (its run's "Traces" link: OpenShift's Observe -> Traces, this run's spans)
+  // the agent's traces (its fix run's "Traces" link: OpenShift's Observe -> Traces, this run's spans;
+  // the plan is an analysis, with no agent and no traces)
   const traces = (r?: AdaptRun) => {
     const url = r?.links?.find((l) => l.title === 'Traces')?.url;
     return url ? <Ext href={url}>Traces</Ext> : undefined;
@@ -235,7 +236,6 @@ const adaptSteps = (ad: Adapt, ph: string, lastFix: AdaptRun | undefined, runVar
     },
     {
       title: 'Plan', key: 'plan', href: ad.issue?.url || ad.plan?.url,
-      extra: traces(ad.plan),
       variant: ad.issue ? 'success' : runVariant(ad.plan?.state), current: ph === 'agent-planning',
       description: ph === 'agent-planning' ? spin('the agent is writing the plan') : undefined, descHref: ad.plan?.url,
     },

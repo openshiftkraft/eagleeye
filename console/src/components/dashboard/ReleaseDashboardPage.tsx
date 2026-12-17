@@ -55,7 +55,8 @@ const AgentRunsTable: FC<{ view: AppView }> = ({ view }) => {
             </Td>
             <Td dataLabel="State">{r.state}</Td>
             <Td dataLabel="See it in">
-              {(r.links || []).map((l, i) => <span key={l.title}>{i ? ' · ' : ''}<Ext href={l.url}>{l.title}</Ext></span>)}
+              {/* a plan is an analysis, with no agent and no traces */}
+              {(r.links || []).filter((l) => r.mode !== 'plan' || l.title !== 'Traces').map((l, i) => <span key={l.title}>{i ? ' · ' : ''}<Ext href={l.url}>{l.title}</Ext></span>)}
             </Td>
           </Tr>
         ))}
