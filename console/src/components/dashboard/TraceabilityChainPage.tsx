@@ -331,8 +331,9 @@ const AdaptRunLine: FC<{ r?: AdaptRun; what: string; traces?: boolean }> = ({ r,
   const log = r.run ? <> · <AgentLive key={r.run} run={r.run} inline label="Agent Sandbox logs" /></> : null;
   // and its traces on the console's Observe -> Traces (the run's "Traces" link)
   const t = traces ? r.links?.find((l) => l.title === 'Traces')?.url : undefined;
-  const tr = t ? <> · {t.startsWith('/') ? <Link to={t}>Traces</Link> : <Ext href={t}>Traces</Ext>}</> : null;
-  return <div>{link} <Label isCompact color={color}>{word}</Label> <Muted><When at={r.at} /></Muted>{log}{tr}</div>;
+  // (on its own line, right below the sandbox logs)
+  const tr = t ? <div>· {t.startsWith('/') ? <Link to={t}>Traces</Link> : <Ext href={t}>Traces</Ext>}</div> : null;
+  return <><div>{link} <Label isCompact color={color}>{word}</Label> <Muted><When at={r.at} /></Muted>{log}</div>{tr}</>;
 };
 
 /** One part of the red path: a short title, then its lines. */
