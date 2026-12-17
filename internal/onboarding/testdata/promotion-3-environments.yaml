@@ -367,7 +367,7 @@ objects:
                               problems.append(f"{name} {ref.split('@')[1][:19]} is not the image CI built for {dry[:8]} ({built[:19] or 'none'})")
                           open("$(results.image-ref.path)", "w").write(ref)
                       # Tekton Chains signs right after the image TaskRuns; wait for its attestation.
-                      run = next((l.split(": ")[1].strip() for l in open("manifests/all.yaml") if "tasks-app/pipelinerun:" in l), "")
+                      run = next((l.split(": ")[1].strip() for l in open("manifests/all.yaml") if "delivery-kit/pipelinerun:" in l), "")
                       for _ in range(36):
                           tr = json.loads(subprocess.run(["oc", "get", "taskrun", "-l", f"tekton.dev/pipelineRun={run}", "-o", "json"],
                                                          capture_output=True, text=True).stdout or '{"items": []}')["items"]
@@ -541,7 +541,7 @@ objects:
         resources:
           - ../../base
         commonAnnotations:
-          tasks-app/environment: ${ENV_1}   # annotation keys of the delivery kit (shared with tasks-app)
+          delivery-kit/environment: ${ENV_1}   # annotation keys of the delivery kit (shared with the delivery kit)
   - apiVersion: v1
     kind: ConfigMap
     metadata:
@@ -559,7 +559,7 @@ objects:
         resources:
           - ../../base
         commonAnnotations:
-          tasks-app/environment: ${ENV_2}   # annotation keys of the delivery kit (shared with tasks-app)
+          delivery-kit/environment: ${ENV_2}   # annotation keys of the delivery kit (shared with the delivery kit)
   - apiVersion: v1
     kind: ConfigMap
     metadata:
@@ -577,7 +577,7 @@ objects:
         resources:
           - ../../base
         commonAnnotations:
-          tasks-app/environment: ${ENV_3}   # annotation keys of the delivery kit (shared with tasks-app)
+          delivery-kit/environment: ${ENV_3}   # annotation keys of the delivery kit (shared with the delivery kit)
   - apiVersion: eagleeye.io/v1alpha1
     kind: App
     metadata:

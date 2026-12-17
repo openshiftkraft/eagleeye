@@ -201,9 +201,8 @@ const To: FC<{ href?: string; children: ReactNode }> = ({ href, children }) =>
   !href ? <>{children}</> : href.startsWith('/') ? <Link to={href}>{children}</Link>
     : <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
 
-// an agent run: a Job of the prototype's controller, a console path given by the API (a TaskRun), or
-// the run in its own tool (an AAP job, an AO execution: a URL)
-const jobPath = (name?: string) => (!name ? undefined : /^(\/|https?:\/\/)/.test(name) ? name : `/k8s/ns/cve-response/jobs/${name}/pods`);
+// an agent run: a console path given by the API (a TaskRun), or the run in its own tool (a URL)
+const jobPath = (name?: string) => (name && /^(\/|https?:\/\/)/.test(name) ? name : undefined);
 
 /** A change's red path, each step linking to where it happens: the checks that failed (their
  *  pipeline run), the agent's plan (its issue), the approval (the comment), the agent's fix (its
@@ -603,7 +602,7 @@ const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targe
   );
 };
 
-/** One field of the campaign header: "Requested by jaafar". */
+/** One field of the campaign header: "Requested by alice". */
 const Field: FC<{ name: string; children: ReactNode }> = ({ name, children }) => (
   <FlexItem><Muted>{name}</Muted> {children}</FlexItem>
 );

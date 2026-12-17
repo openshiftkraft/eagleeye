@@ -91,8 +91,8 @@ func (localProcessor) Process(_ context.Context, t *unstructured.Unstructured) (
 var all = []string{"platform-namespaces", "build-npm", "deploy-web", "promotion-3-environments", "verify-http"}
 
 func request() Request {
-	return Request{Templates: all, Params: map[string]string{"APP_NAME": "inventory", "GITLAB_PROJECT": "eagleeye-samples/inventory",
-		"NAMESPACE_PREFIX": "eagleeye-inventory", "GITLAB_PROJECT_ID": "42", "GITLAB_GROUP": "eagleeye-samples",
+	return Request{Templates: all, Params: map[string]string{"APP_NAME": "inventory", "GITLAB_PROJECT": "example-org/inventory",
+		"NAMESPACE_PREFIX": "eagleeye-inventory", "GITLAB_PROJECT_ID": "42", "GITLAB_GROUP": "example-org",
 		"GITLAB_REPO_NAME": "inventory", "COSIGN_PUBLIC_KEY": "-----BEGIN PUBLIC KEY-----"}}
 }
 
@@ -140,7 +140,7 @@ func TestPlan(t *testing.T) {
 			t.Errorf("file %s missing from the MR (have %d files)", f, len(p.Files))
 		}
 	}
-	if !strings.Contains(p.Files["ci/environments.json"], `"gitlabProject": "eagleeye-samples/inventory"`) {
+	if !strings.Contains(p.Files["ci/environments.json"], `"gitlabProject": "example-org/inventory"`) {
 		t.Errorf("environments.json = %s", p.Files["ci/environments.json"])
 	}
 	if want := []string{"environment/dev", "environment/prod", "environment/qa"}; !slices.Equal(p.Branches, want) {

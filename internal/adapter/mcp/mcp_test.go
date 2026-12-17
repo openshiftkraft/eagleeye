@@ -34,16 +34,16 @@ func TestSessionID(t *testing.T) {
 }
 
 func TestProjectOf(t *testing.T) {
-	projects := map[string]bool{"eagleeye-samples/stock-service": true}
-	c := &Call{ResultURL: "https://gitlab.example/eagleeye-samples/stock-service/-/merge_requests/4"}
-	if p := projectOf(c, projects); p != "eagleeye-samples/stock-service" {
+	projects := map[string]bool{"example-org/payments": true}
+	c := &Call{ResultURL: "https://gitlab.example/example-org/payments/-/merge_requests/4"}
+	if p := projectOf(c, projects); p != "example-org/payments" {
 		t.Errorf("from result: %q", p)
 	}
-	c = &Call{Arguments: map[string]string{"project_id": "eagleeye-samples%2Fstock-service"}}
-	if p := projectOf(c, projects); p != "eagleeye-samples/stock-service" {
+	c = &Call{Arguments: map[string]string{"project_id": "example-org%2Fpayments"}}
+	if p := projectOf(c, projects); p != "example-org/payments" {
 		t.Errorf("from arguments: %q", p)
 	}
-	if p := projectOf(&Call{ResultURL: "https://gitlab.example/jc/stock-service/-/issues/1"}, projects); p != "" {
+	if p := projectOf(&Call{ResultURL: "https://gitlab.example/other-org/payments/-/issues/1"}, projects); p != "" {
 		t.Errorf("another project's call attributed to %q", p)
 	}
 }

@@ -29,13 +29,13 @@ func TestState(t *testing.T) {
 }
 
 func TestReleaseChange(t *testing.T) {
-	const p = "eagleeye-samples%2Flw-demo-help-app"
+	const p = "example-org%2Flw-demo-help-app"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		enc := json.NewEncoder(w)
 		switch strings.TrimPrefix(r.URL.EscapedPath(), "/api/v4/projects/"+p) {
 		case "/merge_requests/3":
 			enc.Encode(map[string]any{"iid": 3, "title": "Add help endpoint", "state": "merged", "source_branch": "feature/help",
-				"target_branch": "main", "web_url": "https://gl/eagleeye-samples/lw-demo-help-app/-/merge_requests/3", "sha": "head1",
+				"target_branch": "main", "web_url": "https://gl/example-org/lw-demo-help-app/-/merge_requests/3", "sha": "head1",
 				"merge_commit_sha": "merge9", "created_at": "2026-10-30T14:00:00Z", "merged_at": "2026-10-30T15:30:00Z",
 				"author": map[string]string{"username": "dev1"}, "merged_by": map[string]string{"username": "lead1"}})
 		case "/merge_requests/3/commits":
@@ -51,8 +51,8 @@ func TestReleaseChange(t *testing.T) {
 
 	tp, _ := onboard.LoadTemplates(os.DirFS("../../onboard/testdata"))
 	app := &v1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "lw-demo-help-app", Namespace: "eagleeye-apps"},
-		Spec: v1alpha1.AppSpec{GitlabPath: "eagleeye-samples/lw-demo-help-app",
-			Source: &v1alpha1.AppSource{GitlabProject: "eagleeye-samples/lw-demo-help-app"}}}
+		Spec: v1alpha1.AppSpec{GitlabPath: "example-org/lw-demo-help-app",
+			Source: &v1alpha1.AppSource{GitlabProject: "example-org/lw-demo-help-app"}}}
 	sync := onboard.Sync(context.Background(), onboard.Files{".eagleeye/app.yaml": "workflow: {template: release}\n"}, tp, app)
 	app.Spec.Workflow = sync.App.Spec.Workflow
 	sync.Workflow.Namespace = "eagleeye-apps"

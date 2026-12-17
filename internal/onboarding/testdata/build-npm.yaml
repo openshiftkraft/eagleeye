@@ -645,7 +645,7 @@ objects:
                 f.write("apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"
                         f"resources:\n  - ../../overlays/{a.env}\n"
                         "commonAnnotations:\n"
-                        f"  tasks-app/git-revision: {a.dry}\n  tasks-app/pipelinerun: {a.run}\n"
+                        f"  delivery-kit/git-revision: {a.dry}\n  delivery-kit/pipelinerun: {a.run}\n"
                         "images:\n" + "".join(
                             f"  - name: {name}\n    newName: {ref.split('@')[0]}\n    digest: {ref.split('@')[1]}\n"
                             for name, ref in sorted(images.items())))

@@ -25,7 +25,7 @@ func stepNames(steps []v1alpha1.StepDef) string { return strings.Join(workflow.S
 
 func TestResolveWorkflowOverrides(t *testing.T) {
 	tp := tmpl(t)
-	vars := map[string]string{"app": "lw-demo-help-app", "project": "eagleeye-samples/lw-demo-help-app"}
+	vars := map[string]string{"app": "lw-demo-help-app", "project": "example-org/lw-demo-help-app"}
 	sp, err := ResolveWorkflow(tp.Workflows["release"], &WorkflowOverrides{
 		Engines: map[string]v1alpha1.EngineSpec{"tpa-scan": {Type: "events", Config: map[string]string{"source": "tpa-scan-{{app}}"}}},
 		AppSteps: []StepOverride{
@@ -45,7 +45,7 @@ func TestResolveWorkflowOverrides(t *testing.T) {
 	if checks.Run.Ref["pipeline"] != "pr-checks" || strings.Join(checks.Produces, ",") != "Check" {
 		t.Errorf("Checks = %+v (run replaced, produces kept)", checks)
 	}
-	if sp.AppSteps[1].Run.Ref["project"] != "eagleeye-samples/lw-demo-help-app" {
+	if sp.AppSteps[1].Run.Ref["project"] != "example-org/lw-demo-help-app" {
 		t.Errorf("Change ref = %v", sp.AppSteps[1].Run.Ref)
 	}
 	if sp.Engines["tekton"].Config["namespaces"] != "lw-demo-help-app-ci" || sp.Engines["tpa-scan"].Config["source"] != "tpa-scan-lw-demo-help-app" {
@@ -113,8 +113,8 @@ func (m memRepo) Commit(context.Context, string, string) (string, error) { retur
 
 func app() *v1alpha1.App {
 	return &v1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "lw-demo-help-app", Namespace: "eagleeye-apps", Generation: 2},
-		Spec: v1alpha1.AppSpec{GitlabPath: "eagleeye-samples/lw-demo-help-app",
-			Source: &v1alpha1.AppSource{GitlabProject: "eagleeye-samples/lw-demo-help-app"}}}
+		Spec: v1alpha1.AppSpec{GitlabPath: "example-org/lw-demo-help-app",
+			Source: &v1alpha1.AppSource{GitlabProject: "example-org/lw-demo-help-app"}}}
 }
 
 func cond(a *v1alpha1.App, typ string) metav1.Condition {
@@ -169,7 +169,7 @@ appSteps:
 		t.Fatal(r.Errors)
 	}
 	if r.Flow != nil || stepNames(r.Workflow.Spec.AppSteps) != "Build,Release" ||
-		r.Workflow.Spec.Engines["gl"].Config["projects"] != "eagleeye-samples/lw-demo-help-app" {
+		r.Workflow.Spec.Engines["gl"].Config["projects"] != "example-org/lw-demo-help-app" {
 		t.Errorf("workflow = %+v", r.Workflow.Spec)
 	}
 }

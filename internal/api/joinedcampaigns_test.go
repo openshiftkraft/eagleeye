@@ -143,7 +143,7 @@ func TestAdaptOf(t *testing.T) {
 	issue.Status.Number, issue.Status.Title, issue.Status.StartedAt = "#1", "fix: adapt", at(6)
 	issue.Status.Identifiers = map[string]string{"author": "agent-bot"}
 	issue.Status.MentionedIn = []string{"!2"}
-	issue.Status.Commands = []v1alpha1.Command{{Command: "approve-plan", By: "jc", At: *at(19), URL: "u#note_1"}}
+	issue.Status.Commands = []v1alpha1.Command{{Command: "approve-plan", By: "alice", At: *at(19), URL: "u#note_1"}}
 	check := &v1alpha1.Check{ObjectMeta: om("svc-mr-2-pipeline"), Spec: v1alpha1.CheckSpec{Change: "svc-mr-2", Kind: "prPipeline"}}
 	check.Status.Runs = []v1alpha1.CheckRun{{Name: "pr-1", State: v1alpha1.Failed, StartedAt: at(3)}, {Name: "pr-2", State: v1alpha1.Succeeded, StartedAt: at(22)}}
 	ix := testIndex(map[string][]client.Object{"Flow": {flow}, "Run": {plan, fix, other}, "WorkItem": {issue}})
@@ -158,7 +158,7 @@ func TestAdaptOf(t *testing.T) {
 	if a.Issue == nil || a.Issue.IID != "#1" || a.Issue.Author != "agent-bot" {
 		t.Fatalf("issue: %+v", a.Issue)
 	}
-	if a.Approval == nil || a.Approval.Command != "/approve-plan" || a.Approval.By != "jc" {
+	if a.Approval == nil || a.Approval.Command != "/approve-plan" || a.Approval.By != "alice" {
 		t.Fatalf("approval: %+v", a.Approval)
 	}
 	if len(a.Fixes) != 1 || a.Fixes[0].Name != "fix-1" {

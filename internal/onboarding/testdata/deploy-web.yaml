@@ -120,7 +120,7 @@ objects:
           "_comment": "Manifest fields allowed to differ between environments of the same release (release-identity gate, ci/release.py). Keys: '*' (every object) or '<Kind>/<name>'; values: dotted paths, '*' matches any list item or map key. Anything else that differs blocks the promotion.",
           "*": [
             "metadata.namespace",
-            "metadata.annotations.tasks-app/environment",
-            "spec.template.metadata.annotations.tasks-app/environment"
+            "metadata.annotations.delivery-kit/environment",
+            "spec.template.metadata.annotations.delivery-kit/environment"
           ]
         }

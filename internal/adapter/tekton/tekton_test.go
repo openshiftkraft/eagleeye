@@ -51,8 +51,8 @@ func onboarded(t *testing.T) []client.Object {
 		t.Fatal(err)
 	}
 	app := &v1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "lw-demo-help-app", Namespace: "eagleeye-apps"},
-		Spec: v1alpha1.AppSpec{GitlabPath: "eagleeye-samples/lw-demo-help-app",
-			Source: &v1alpha1.AppSource{GitlabProject: "eagleeye-samples/lw-demo-help-app"}}}
+		Spec: v1alpha1.AppSpec{GitlabPath: "example-org/lw-demo-help-app",
+			Source: &v1alpha1.AppSource{GitlabProject: "example-org/lw-demo-help-app"}}}
 	res := onboard.Sync(context.Background(), onboard.Files{
 		".eagleeye/app.yaml": "workflow: {template: release}\npromotion: {template: three-envs}\n"}, tp, app)
 	if len(res.Errors) > 0 {

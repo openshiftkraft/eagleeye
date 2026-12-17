@@ -54,7 +54,7 @@ func child(name, task string) map[string]any {
 func TestBridgeJoinsStages(t *testing.T) {
 	f := sampleFlow(t)
 	stage1 := obj("PipelineRun", "issue-to-branch-abc", map[string]string{labelPipeline: "issue-to-branch"},
-		map[string]string{annActor: "jc"}, "2026-11-03T10:00:00Z", map[string]any{
+		map[string]string{annActor: "alice"}, "2026-11-03T10:00:00Z", map[string]any{
 			"spec": map[string]any{"params": []any{map[string]any{"name": "ISSUE_IID", "value": "12"}}},
 			"status": map[string]any{"startTime": "2026-11-03T10:00:01Z", "conditions": []any{cond("True", "Succeeded")},
 				"childReferences": []any{child("issue-to-branch-abc-create-branch", "create-branch")}},
@@ -95,7 +95,7 @@ func TestBridgeJoinsStages(t *testing.T) {
 	}
 	r := runs[0]
 	if r.Name != "issue-to-branch-abc" || r.Spec.Flow != "issue-to-dev" || r.Spec.Inputs["ISSUE_IID"] != "12" ||
-		r.Spec.Actor == nil || r.Spec.Actor.Who != "jc" || r.Spec.Conductor.URL != "https://console/k8s/ns/team-a/tekton.dev~v1~PipelineRun/issue-to-branch-abc" {
+		r.Spec.Actor == nil || r.Spec.Actor.Who != "alice" || r.Spec.Conductor.URL != "https://console/k8s/ns/team-a/tekton.dev~v1~PipelineRun/issue-to-branch-abc" {
 		t.Errorf("run = %+v", r.Spec)
 	}
 	if len(r.Status.Executions) != 2 || r.Status.State != v1alpha1.Running || r.Status.IDs["branch"] != "12-fix-help" ||
