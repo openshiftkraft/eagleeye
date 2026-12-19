@@ -69,7 +69,7 @@ func Advisory(ns string, o OSV) (*v1alpha1.Advisory, error) {
 }
 
 // AdvisoryOn is Advisory about the affected package with that package URL (no version), with that
-// package's own versions: a record can name several packages, each fixed in its own version. The
+// package's own versions: a record can name several packages, and one package once per release line. The
 // first affected package when none has that URL.
 func AdvisoryOn(ns string, o OSV, purl string) (*v1alpha1.Advisory, error) {
 	if o.ID == "" || len(o.Affected) == 0 {
@@ -77,10 +77,10 @@ func AdvisoryOn(ns string, o OSV, purl string) (*v1alpha1.Advisory, error) {
 	}
 	a := &v1alpha1.Advisory{TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Advisory"},
 		ObjectMeta: metav1.ObjectMeta{Name: strings.ToLower(o.ID), Namespace: ns}}
-	af, pkg := o.Affected[0], affectedPurl(o, 0)
+	pkg := affectedPurl(o, 0)
 	for i := range o.Affected {
 		if p := affectedPurl(o, i); purl != "" && strings.EqualFold(p, purl) {
-			af, pkg = o.Affected[i], p
+			pkg = p
 			break
 		}
 	}
@@ -91,19 +91,30 @@ func AdvisoryOn(ns string, o OSV, purl string) (*v1alpha1.Advisory, error) {
 			s.CVE = al
 		}
 	}
-	for _, r := range af.Ranges {
-		for _, e := range r.Events {
-			if v := e["fixed"]; v != "" {
-				s.UpstreamFixed = append(s.UpstreamFixed, v)
+	// a record names a package once per release line it is fixed on: every entry counts
+	var vulnerable []string
+	for i, af := range o.Affected {
+		if !strings.EqualFold(affectedPurl(o, i), pkg) {
+			continue
+		}
+		for _, r := range af.Ranges {
+			if r.Type == "GIT" { // commits, not versions
+				continue
 			}
-			if v := e["introduced"]; v != "" && v != "0" {
-				s.VulnerableVersion = ">=" + v
+			for _, vr := range versionRanges(r.Events) {
+				s.Ranges = append(s.Ranges, vr)
+				if vr.Fixed != "" {
+					s.UpstreamFixed = append(s.UpstreamFixed, vr.Fixed)
+				}
+				if t := rangeText(vr); t != "" {
+					vulnerable = append(vulnerable, t)
+				}
 			}
 		}
 	}
+	s.VulnerableVersion = strings.Join(vulnerable, " || ")
 	if len(s.UpstreamFixed) > 0 {
 		s.FixedVersion = s.UpstreamFixed[0]
-		s.VulnerableVersion = strings.TrimPrefix(s.VulnerableVersion+",<"+s.FixedVersion, ",")
 	}
 	if sev, ok := o.DatabaseSpecific["severity"].(string); ok {
 		s.Severity = sev
@@ -131,6 +142,41 @@ func AdvisoryOn(ns string, o OSV, purl string) (*v1alpha1.Advisory, error) {
 	}
 	s.State = v1alpha1.Running
 	return a, nil
+}
+
+// versionRanges reads a range's events, in order: each "introduced" opens a range, "fixed" or
+// "last_affected" closes it.
+func versionRanges(events []map[string]string) []v1alpha1.VersionRange {
+	var out []v1alpha1.VersionRange
+	open := false
+	for _, e := range events {
+		if v := e["introduced"]; v != "" {
+			out, open = append(out, v1alpha1.VersionRange{Introduced: v}), true
+		}
+		fixed, last := e["fixed"], e["last_affected"]
+		if fixed == "" && last == "" {
+			continue
+		}
+		if !open {
+			out = append(out, v1alpha1.VersionRange{})
+		}
+		out[len(out)-1].Fixed, out[len(out)-1].LastAffected, open = fixed, last, false
+	}
+	return out
+}
+
+// rangeText is a range for people: ">=42.3.0,<42.3.9".
+func rangeText(r v1alpha1.VersionRange) string {
+	var parts []string
+	if r.Introduced != "" && r.Introduced != "0" {
+		parts = append(parts, ">="+r.Introduced)
+	}
+	if r.Fixed != "" {
+		parts = append(parts, "<"+r.Fixed)
+	} else if r.LastAffected != "" {
+		parts = append(parts, "<="+r.LastAffected)
+	}
+	return strings.Join(parts, ",")
 }
 
 // Advisories receives OSV records as CloudEvents (any type; data is the OSV record) from the

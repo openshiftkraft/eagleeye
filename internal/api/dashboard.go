@@ -1563,6 +1563,10 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 	for _, r := range all[*v1alpha1.Run](ix, "Run") {
 		addBackport(strings.ReplaceAll(r.Status.IDs["package"], "/", ":"), r.Status.IDs["fix"])
 	}
+	pubs := ix.publications()
+	for _, p := range pubs {
+		addBackport(strings.ReplaceAll(p.pkg, "/", ":"), p.version)
+	}
 	for _, adv := range all[*v1alpha1.Advisory](ix, "Advisory") {
 		_, ga, _ := parsePurl(adv.Status.Package + "@")
 		addBackport(ga, adv.Status.FixedVersion)
@@ -1632,15 +1636,17 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 			if ver == "" {
 				continue
 			}
+			vulnerable, fix := affected(adv, ver)
+			delivered := remediated[ver] || isPublished(pubs, d.Namespace, adv.Status.Package, ver)
 			row := dImpactRow{
 				App: key, Component: d.Spec.App, Environment: d.Spec.Environment, Namespace: envNamespace(d),
 				Image: img.Ref, Digest: img.Digest, Package: ga, Ecosystem: ecosystem(adv.Status.Package), Version: ver, State: "vulnerable",
-				FixVersion: adv.Status.FixedVersion, FixKind: "upstream",
+				FixVersion: fix, FixKind: "upstream",
 				Evidence: dEvidence{Source: "sbom", SBOM: s.Name, Revision: d.Status.Identifiers["revision"]},
 			}
-			if remediated[ver] {
+			if delivered {
 				row.FixVersion, row.FixKind = ver, "lightwell-backport" // the version a remediation delivered: fixed
-			} else if strings.Contains(adv.Status.FixedVersion, ".rhlw-") {
+			} else if strings.Contains(fix, ".rhlw-") {
 				row.FixKind = "lightwell-backport"
 			} else {
 				// a backport on the line it runs fixes it without an upgrade
@@ -1650,7 +1656,7 @@ func DashboardCVE(ctx context.Context, c client.Reader) (*dCveView, error) {
 					}
 				}
 			}
-			if remediated[ver] || !versionBelow(ver, adv.Status.FixedVersion) {
+			if delivered || !vulnerable {
 				row.State = "fixed"
 				da.SummaryCounts.Fixed++
 			} else {

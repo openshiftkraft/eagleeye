@@ -179,6 +179,16 @@ type AdvisoryStatus struct {
 	// FixedVersion being the Lightwell backport the trigger carried.
 	Published     *metav1.Time `json:"published,omitempty"`
 	UpstreamFixed []string     `json:"upstreamFixed,omitempty"`
+	// Ranges are the affected versions of the package, one per release line it is fixed on.
+	Ranges []VersionRange `json:"ranges,omitempty"`
+}
+
+// VersionRange is a range of affected versions: from Introduced ("0" or empty: the first), up to
+// Fixed (not affected) or LastAffected (affected); neither: every later version.
+type VersionRange struct {
+	Introduced   string `json:"introduced,omitempty"`
+	Fixed        string `json:"fixed,omitempty"`
+	LastAffected string `json:"lastAffected,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -73,6 +73,11 @@ func (ix *index) joinedCampaigns() []dCampaign {
 					break
 				}
 			}
+			if start == nil { // the publication still runs: its version is recorded when it ends
+				if start = publishing(runs, joined, r, sf.Name, sst, &f.Spec.Stages[0]); start != nil {
+					joined[start.Name] = true
+				}
+			}
 			out = append(out, ix.joinedCampaign(f, r, v, start, sst))
 		}
 		// published, not yet joined (or failed before)
@@ -101,6 +106,27 @@ func (ix *index) joinedCampaigns() []dCampaign {
 		}
 	}
 	return mergeCampaigns(out)
+}
+
+// publishing is the publication, still running, that run r joins (by its stage jst): the one of the
+// same package (its param from advisory.package), of the version r's is built on when several run.
+func publishing(runs []*v1alpha1.Run, joined map[string]bool, r *v1alpha1.Run, flow string, sst, jst *v1alpha1.FlowStage) *v1alpha1.Run {
+	pkg := joinedPackage(r, jst)
+	var out *v1alpha1.Run
+	for _, s := range runs {
+		if pkg == "" || s.Namespace != r.Namespace || s.Spec.Flow != flow || joined[s.Name] ||
+			(s.Status.State != v1alpha1.Running && s.Status.State != v1alpha1.Pending) || ts(s.Status.StartedAt) > ts(r.Status.StartedAt) ||
+			purlPath(s.Spec.Inputs[paramFrom(sst, "advisory.package")]) != pkg {
+			continue
+		}
+		if base := s.Spec.Inputs[paramFrom(sst, "impact.version")]; base != "" && strings.HasPrefix(r.Spec.Inputs[jst.JoinsOn], base) {
+			return s
+		}
+		if out == nil {
+			out = s
+		}
+	}
+	return out
 }
 
 // mergeCampaigns: one campaign per name and namespace. A campaign whose apps run different

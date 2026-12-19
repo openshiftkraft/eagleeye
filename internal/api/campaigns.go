@@ -349,6 +349,7 @@ func (ix *index) targetEnvironments(t *dTarget, app *v1alpha1.App, inputs map[st
 			}
 		}
 	}
+	pubs := ix.publications()
 	for _, d := range ix.deploymentsOf(app.Namespace, app.Name) {
 		total++
 		e := dTargetEnv{Name: d.Spec.Environment, Namespace: envNamespace(d), State: "unknown", Versions: []string{},
@@ -359,7 +360,7 @@ func (ix *index) targetEnvironments(t *dTarget, app *v1alpha1.App, inputs map[st
 		if adv != nil {
 			if s, ver := ix.sbomVersion(d.Namespace, d.Status.Image, adv.Status.Package); s != nil && ver != "" {
 				e.Versions, e.State = append(e.Versions, ver), "vulnerable"
-				if !versionBelow(ver, adv.Status.FixedVersion) {
+				if vulnerable, _ := affected(adv, ver); !vulnerable || isPublished(pubs, d.Namespace, adv.Status.Package, ver) {
 					e.State = "patched"
 					patched++
 				}
@@ -512,8 +513,9 @@ func StartCampaign(ctx context.Context, rd client.Reader, w client.Client, req s
 			}
 		}
 		for _, f := range fixes {
+			_, fixed := affected(f.adv, f.version) // on the release line the apps run
 			values := map[string]string{"advisory": strings.Join(f.cves, ","), "advisory.package": f.adv.Status.Package,
-				"advisory.fixed": f.adv.Status.FixedVersion, "impact.version": f.version, "impact.apps": strings.Join(f.apps, ","),
+				"advisory.fixed": fixed, "impact.version": f.version, "impact.apps": strings.Join(f.apps, ","),
 				"campaign": campaign}
 			if err := start(values); err != nil {
 				return nil, err

@@ -45,3 +45,24 @@ func TestAdvisoryOnPackage(t *testing.T) {
 		t.Errorf("fallback = %+v", a.Status)
 	}
 }
+
+// A record naming one package once per release line (GHSA-24rp-q3w6-vc56): every line is kept.
+func TestAdvisoryReleaseLines(t *testing.T) {
+	var o OSV
+	if err := json.Unmarshal([]byte(`{"id":"GHSA-24rp-q3w6-vc56","aliases":["CVE-2024-1597"],"affected":[
+	  {"package":{"ecosystem":"Maven","name":"org.postgresql:postgresql"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"42.2.28"}]}]},
+	  {"package":{"ecosystem":"Maven","name":"org.postgresql:postgresql"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"42.3.0"},{"fixed":"42.3.9"}]}]},
+	  {"package":{"ecosystem":"Maven","name":"other:x"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"last_affected":"1.2"}]}]}]}`), &o); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := AdvisoryOn("sec", o, "pkg:maven/org.postgresql/postgresql")
+	s := a.Status
+	if len(s.Ranges) != 2 || s.Ranges[1].Introduced != "42.3.0" || s.Ranges[1].Fixed != "42.3.9" || len(s.UpstreamFixed) != 2 ||
+		s.VulnerableVersion != "<42.2.28 || >=42.3.0,<42.3.9" {
+		t.Errorf("postgresql = %+v", s)
+	}
+	a, _ = AdvisoryOn("sec", o, "pkg:maven/other/x")
+	if s := a.Status; len(s.Ranges) != 1 || s.Ranges[0].LastAffected != "1.2" || s.FixedVersion != "" || s.VulnerableVersion != "<=1.2" {
+		t.Errorf("last affected = %+v", s)
+	}
+}

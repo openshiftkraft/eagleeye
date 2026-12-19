@@ -92,6 +92,22 @@ spec:
                   FixedVersion being the Lightwell backport the trigger carried.
                 format: date-time
                 type: string
+              ranges:
+                description: Ranges are the affected versions of the package, one
+                  per release line it is fixed on.
+                items:
+                  description: |-
+                    VersionRange is a range of affected versions: from Introduced ("0" or empty: the first), up to
+                    Fixed (not affected) or LastAffected (affected); neither: every later version.
+                  properties:
+                    fixed:
+                      type: string
+                    introduced:
+                      type: string
+                    lastAffected:
+                      type: string
+                  type: object
+                type: array
               reason:
                 type: string
               severity:
