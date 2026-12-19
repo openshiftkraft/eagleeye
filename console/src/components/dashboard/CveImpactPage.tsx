@@ -822,6 +822,8 @@ export const CveImpactPage: FC = () => {
   // every 3 seconds: steps and statuses show as they happen
   const view = usePolled<CveView>(fetchCve, 3000);
   const v = view.data;
+  // the CVEs selected, by CVE id: the advisory naming one changes while it is remediated (the fix's own
+  // advisory takes the place of the first), and a selection by its name would lose its campaigns
   const [picked, setPicked] = useState<string[] | null>(null);
   const [targets, setTargets] = useState<string[]>([]);
   // filters live in the URL: a filtered list can be shared
@@ -877,14 +879,14 @@ export const CveImpactPage: FC = () => {
   const pages = Math.max(1, Math.ceil(shown.length / perPage));
   const pageNo = Math.min(page, pages); // filters can shrink the list under the current page
   const pageRows = shown.slice((pageNo - 1) * perPage, pageNo * perPage);
-  const selAdvs = advisories.filter((a) => sel.includes(a.name));
+  const selAdvs = advisories.filter((a) => sel.includes(a.id));
   const rows = selAdvs.flatMap((a) => a.impact.map((r) => ({ ...r, cve: a.id })));
   // impacted = still runs a vulnerable version somewhere; an app fixed everywhere is no longer listed
   const affectedApps = (v?.apps || []).filter((app) => rows.some((r) => r.app === app.name && r.state === 'vulnerable'));
   // every campaign until CVEs are selected, then only theirs
   const recorded = v?.campaigns || [];
   const campaigns = (optimistic && !recorded.some((c) => c.name === optimistic.name) ? [optimistic, ...recorded] : recorded).filter((c) => !sel.length
-    || c.spec.advisories.some((a) => sel.includes(a) || selAdvs.some((x) => x.id.toLowerCase() === a.toLowerCase())))
+    || c.spec.advisories.some((a) => sel.some((id) => id.toLowerCase() === a.toLowerCase()) || selAdvs.some((x) => x.name === a)))
     .sort((x, y) => campaignRank(x) - campaignRank(y) || (y.created || '').localeCompare(x.created || ''));
   const cveIds = (c: Campaign) => c.spec.advisories.map((n) => advisories.find((a) => a.name === n)?.id || n);
   const cMatching = campaigns.filter((c) => (!capps.length || c.spec.targets.some((t) => capps.includes(t.app))) &&
@@ -893,7 +895,7 @@ export const CveImpactPage: FC = () => {
   const cFiltered = !!(cq || capps.length || params.has('cstate'));
   const clearCampaignFilters = () => setParams((p) => { ['cq', 'cstate', 'capp'].forEach((k) => p.delete(k)); return p; }, { replace: true });
   const setTab = (t: string) => setParam('tab', t === 'campaigns' ? t : '');
-  const toggleAdv = (name: string, on: boolean) => setPicked(on ? [...sel, name] : sel.filter((n) => n !== name));
+  const toggleAdv = (id: string, on: boolean) => setPicked(on ? [...sel, id] : sel.filter((n) => n !== id));
   // an advisory's impact: select it and go to its apps (vulnerable) or its campaigns (fixed)
   // ?run=<namespace>/<run> (from a flow page): that run's campaign, its CVEs selected and scrolled to
   const [search] = useSearchParams();
@@ -904,13 +906,13 @@ export const CveImpactPage: FC = () => {
     const c = run && run !== opened ? recorded.find((x) => x.status.runs?.includes(run)) : undefined;
     if (!run || !c) return;
     setOpened(run);
-    setPicked(advisories.filter((a) => c.spec.advisories.some((x) => x === a.name || x.toLowerCase() === a.id.toLowerCase())).map((a) => a.name));
+    setPicked(advisories.filter((a) => c.spec.advisories.some((x) => x === a.name || x.toLowerCase() === a.id.toLowerCase())).map((a) => a.id));
     setTab('campaigns');
     // once the tab has rendered
     setTimeout(() => document.getElementById(campaignAnchor(run))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
   }, [fromRun, opened, recorded, advisories]);
-  const focus = (name: string, section: string) => {
-    setPicked([name]);
+  const focus = (id: string, section: string) => {
+    setPicked([id]);
     setTab(section === 'remediation-campaigns' ? 'campaigns' : 'advisories');
     setTimeout(() => document.getElementById(section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
   };
@@ -987,7 +989,7 @@ export const CveImpactPage: FC = () => {
                 <Tbody>
                   {pageRows.map((a, i) => (
                     <Tr key={a.name}>
-                      <Td select={{ rowIndex: i, isSelected: sel.includes(a.name), onSelect: (_e, on) => toggleAdv(a.name, on) }} />
+                      <Td select={{ rowIndex: i, isSelected: sel.includes(a.id), onSelect: (_e, on) => toggleAdv(a.id, on) }} />
                       <Td>
                         <strong>{a.id}</strong>{' '}
                         {a.source === 'lightwell' && <Label isCompact color="purple">Lightwell</Label>}
@@ -1004,11 +1006,11 @@ export const CveImpactPage: FC = () => {
                       ))}</Td>
                       <Td>
                         {(a.summaryCounts.vulnerable || 0) > 0 ? (
-                          <Label isCompact color="red" isClickable onClick={() => focus(a.name, 'impacted-apps')}>
+                          <Label isCompact color="red" isClickable onClick={() => focus(a.id, 'impacted-apps')}>
                             {a.summaryCounts.affectedApps?.length} app(s), {a.summaryCounts.vulnerable} running
                           </Label>
                         ) : (a.summaryCounts.fixed || 0) > 0 ? (
-                          <Label isCompact color="green" isClickable onClick={() => focus(a.name, 'remediation-campaigns')}>fixed everywhere</Label>
+                          <Label isCompact color="green" isClickable onClick={() => focus(a.id, 'remediation-campaigns')}>fixed everywhere</Label>
                         ) : <Label isCompact color="grey">not affected</Label>}
                       </Td>
                       <Td><Muted><When at={a.received || a.published} /></Muted></Td>
