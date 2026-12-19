@@ -604,7 +604,12 @@ const TargetsTable: FC<{ targets: CampaignTarget[]; apps: CveApp[] }> = ({ targe
 
 /** One field of the campaign header: "Requested by alice". */
 const Field: FC<{ name: string; children: ReactNode }> = ({ name, children }) => (
-  <FlexItem><Muted>{name}</Muted> {children}</FlexItem>
+  <FlexItem>
+    <Flex direction={{ default: 'column' }} rowGap={{ default: 'rowGapNone' }}>
+      <div><Muted><strong>{name}</strong></Muted></div>
+      <div>{children}</div>
+    </Flex>
+  </FlexItem>
 );
 
 /** A document of a run, named by its run when an agent's run wrote it. */
@@ -672,7 +677,7 @@ const CampaignCard: FC<{ c: Campaign; apps: CveApp[]; canPatch: boolean; onChang
           <ShieldAltIcon /> {c.spec.advisories.map((a) => a.toUpperCase()).join(', ')}{' '}
           <Link to={runLink}><Label isCompact isClickable color={PHASE[phase] || 'blue'}>{PHASE_TEXT[phase] || phase}</Label></Link>
         </CardTitle>
-        <Flex spaceItems={{ default: 'spaceItemsLg' }} style={{ marginTop: 4 }}>
+        <Flex alignItems={{ default: 'alignItemsFlexStart' }} spaceItems={{ default: 'spaceItemsLg' }} style={{ marginTop: 4 }}>
           {c.status.progress && <Field name="Environments patched">{c.status.progress}</Field>}
           <Field name="Requested by">{c.spec.requestedBy || '?'}</Field>
           <Field name="Started"><When at={c.created} /></Field>
