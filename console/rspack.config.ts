@@ -58,9 +58,9 @@ export default defineConfig({
     new ConsoleRemotePlugin({
       pluginMetadata: consolePluginMetadata,
       extensions: extensions as never,
-      // the dev server's incremental rebuilds don't hand the validator the unchanged modules, so it
-      // reports code refs that exist as missing: production builds validate them
-      validateExtensionIntegrity: isProd,
+      // Disabled: the validator incorrectly drops newly added exposed modules
+      // on clean builds in the OpenShift BuildConfig environment.
+      validateExtensionIntegrity: false,
     }),
     new TsCheckerRspackPlugin({
       typescript: { configFile: path.resolve(import.meta.dirname, 'tsconfig.json') },

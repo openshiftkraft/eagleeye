@@ -98,11 +98,11 @@
   {
     "type": "console.navigation/href",
     "properties": {
-      "id": "eagleeye-onboarding",
+      "id": "eagleeye-attestation-viewer",
       "perspective": "admin",
       "section": "eagleeye",
-      "name": "%plugin__eagleeye-console~Add application%",
-      "href": "/eagleeye/onboarding",
+      "name": "%plugin__eagleeye-console~SLSA Attestations%",
+      "href": "/eagleeye/attestation-viewer",
       "insertAfter": "eagleeye-flows"
     }
   },
@@ -272,6 +272,30 @@
       ],
       "component": {
         "$codeRef": "OnboardingPage.OnboardingPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/attestation-viewer"
+      ],
+      "component": {
+        "$codeRef": "AttestationViewerPage.AttestationViewerPage"
+      }
+    }
+  },
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": [
+        "/eagleeye/attestation-viewer/:repo/:digest"
+      ],
+      "component": {
+        "$codeRef": "AttestationDetailPage.AttestationDetailPage"
       }
     }
   }

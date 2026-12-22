@@ -11,6 +11,7 @@ source:
 # starts new builds (Job eagleeye-build); an existing one is reused.
 image:
   tag: ""
+  registry: ""
 
 deployer:
   domain: apps.example.com
