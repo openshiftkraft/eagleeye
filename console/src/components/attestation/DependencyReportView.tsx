@@ -114,11 +114,11 @@ function StatCard({ title, value, color }: { title: string; value: number; color
       textAlign: 'center',
       padding: '16px 24px',
       borderRadius: '8px',
-      backgroundColor: '#f0f0f0',
+      backgroundColor: 'var(--pf-t--global--background--color--secondary--default)',
       minWidth: '120px',
     }}>
       <div style={{ fontSize: '28px', fontWeight: 700, color }}>{value}</div>
-      <div style={{ fontSize: '12px', color: '#6a6e73', marginTop: '4px' }}>{title}</div>
+      <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '4px' }}>{title}</div>
     </div>
   );
 }
@@ -145,14 +145,14 @@ export function DependencyReportView({ attestations, repoName, digestHash, rekor
   }, [repoName, digestHash]);
 
   if (attestations.length === 0) {
-    return <p style={{ padding: '16px', color: '#6a6e73' }}>No dependency signatures attestation found.</p>;
+    return <p style={{ padding: '16px', color: 'var(--pf-t--global--text--color--subtle)' }}>No dependency signatures attestation found.</p>;
   }
 
   const att = attestations[0];
   const predicate = att.payload?.predicate as DependencyReport | undefined;
 
   if (!predicate || !predicate.dependencies) {
-    return <p style={{ padding: '16px', color: '#6a6e73' }}>Attestation found but no dependency report in predicate.</p>;
+    return <p style={{ padding: '16px', color: 'var(--pf-t--global--text--color--subtle)' }}>Attestation found but no dependency report in predicate.</p>;
   }
 
   const report = predicate;
@@ -391,7 +391,7 @@ export function DependencyReportView({ attestations, repoName, digestHash, rekor
                       </Label>
                     </Td>
                     <Td dataLabel="Signature">
-                      <span style={{ fontSize: '12px', color: '#6a6e73' }}>{dep.signature}</span>
+                      <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>{dep.signature}</span>
                     </Td>
                   </Tr>
                 );

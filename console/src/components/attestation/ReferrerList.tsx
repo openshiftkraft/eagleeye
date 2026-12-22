@@ -57,7 +57,7 @@ export function ReferrerList({ referrers, repository, digest, tenant }: Props) {
   const [loadingPayload, setLoadingPayload] = useState<string | null>(null);
 
   if (referrers.length === 0) {
-    return <p style={{ padding: '16px', color: '#6a6e73' }}>No OCI referrers found for this image.</p>;
+    return <p style={{ padding: '16px', color: 'var(--pf-t--global--text--color--subtle)' }}>No OCI referrers found for this image.</p>;
   }
 
   const handleToggle = async (referrerDigest: string) => {
@@ -111,7 +111,7 @@ export function ReferrerList({ referrers, repository, digest, tenant }: Props) {
                   <code style={{ fontSize: '12px' }}>{shortDigest(ref.digest)}</code>
                 </Td>
                 <Td dataLabel="Predicate Type">
-                  <span style={{ fontSize: '12px', color: '#6a6e73' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                     {ref.annotations?.['dev.sigstore.bundle.predicateType'] || '-'}
                   </span>
                 </Td>
@@ -127,7 +127,7 @@ export function ReferrerList({ referrers, repository, digest, tenant }: Props) {
                         <JsonTreeView data={payloadCache[ref.digest]} />
                       </div>
                     ) : (
-                      <p style={{ padding: '8px', color: '#6a6e73' }}>Could not load payload.</p>
+                      <p style={{ padding: '8px', color: 'var(--pf-t--global--text--color--subtle)' }}>Could not load payload.</p>
                     )}
                   </Td>
                 </Tr>

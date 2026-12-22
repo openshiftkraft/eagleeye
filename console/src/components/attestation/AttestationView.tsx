@@ -69,11 +69,11 @@ function StatBox({ title, value }: { title: string; value: string | number }) {
       textAlign: 'center',
       padding: '16px 24px',
       borderRadius: '8px',
-      backgroundColor: '#f0f0f0',
+      backgroundColor: 'var(--pf-t--global--background--color--secondary--default)',
       minWidth: '100px',
     }}>
-      <div style={{ fontSize: '28px', fontWeight: 700, color: '#151515' }}>{value}</div>
-      <div style={{ fontSize: '12px', color: '#6a6e73', marginTop: '4px' }}>{title}</div>
+      <div style={{ fontSize: '28px', fontWeight: 700, color: 'var(--pf-t--global--text--color--regular)' }}>{value}</div>
+      <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '4px' }}>{title}</div>
     </div>
   );
 }
@@ -148,7 +148,7 @@ export function AttestationView({ attestations, repoName, digestHash, rekorUiUrl
   }, [repoName, digestHash, tenant]);
 
   if (attestations.length === 0) {
-    return <p style={{ padding: '16px', color: '#6a6e73' }}>No attestations of this type found.</p>;
+    return <p style={{ padding: '16px', color: 'var(--pf-t--global--text--color--subtle)' }}>No attestations of this type found.</p>;
   }
 
   return (

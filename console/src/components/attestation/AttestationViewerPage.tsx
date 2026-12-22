@@ -149,8 +149,8 @@ export const AttestationViewerPage: FC = () => {
             )}
             {imagesWithTags.length > 0 && (
               <>
-                <div style={{ fontSize: '16px', fontWeight: 600, color: '#151515', marginBottom: '16px' }}>
-                  <RegistryIcon style={{ marginRight: '8px', color: '#6a6e73' }} />
+                <div style={{ fontSize: '16px', fontWeight: 600, color: 'var(--pf-t--global--text--color--regular)', marginBottom: '16px' }}>
+                  <RegistryIcon style={{ marginRight: '8px', color: 'var(--pf-t--global--text--color--subtle)' }} />
                   Registry: {imagesWithTags[0]?.registry}
                 </div>
 
@@ -173,7 +173,7 @@ export const AttestationViewerPage: FC = () => {
                             style={{ cursor: 'pointer' }}
                           >
                             <Td dataLabel="Image">
-                              <CubeIcon style={{ marginRight: '8px', color: '#6a6e73' }} />
+                              <CubeIcon style={{ marginRight: '8px', color: 'var(--pf-t--global--text--color--subtle)' }} />
                               <span style={{ fontWeight: 600 }}>{img.repository}</span>
                             </Td>
                             <Td dataLabel="Tags">
@@ -193,7 +193,7 @@ export const AttestationViewerPage: FC = () => {
                     <CardTitle>
                       <Split hasGutter>
                         <SplitItem>
-                          <CubeIcon style={{ marginRight: '8px', color: '#6a6e73' }} />
+                          <CubeIcon style={{ marginRight: '8px', color: 'var(--pf-t--global--text--color--subtle)' }} />
                         </SplitItem>
                         <SplitItem isFilled>
                           <span style={{ fontWeight: 600, fontSize: '16px' }}>{selectedImage.repository}</span>
@@ -246,7 +246,7 @@ export const AttestationViewerPage: FC = () => {
                                 <span style={{ fontSize: '13px' }}>{formatDate(tag.created)}</span>
                               </Td>
                               <Td dataLabel="Digest">
-                                <code style={{ fontSize: '12px', color: '#151515' }}>
+                                <code style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)' }}>
                                   {shortDigest(tag.digest)}
                                 </code>
                               </Td>
@@ -256,8 +256,8 @@ export const AttestationViewerPage: FC = () => {
                                   to={`/eagleeye/attestation-viewer/${encodeURIComponent(selectedImage.repository)}/${tag.digest}${tenant ? `?tenant=${tenant}` : ''}`}
                                   style={{ textDecoration: 'none' }}
                                 >
-                                  <SearchIcon style={{ color: '#06c' }} />
-                                  <span style={{ marginLeft: '4px', color: '#06c', fontSize: '13px' }}>
+                                  <SearchIcon style={{ color: 'var(--pf-t--global--color--brand--default)' }} />
+                                  <span style={{ marginLeft: '4px', color: 'var(--pf-t--global--color--brand--default)', fontSize: '13px' }}>
                                     View attestations
                                   </span>
                                 </Link>
@@ -271,7 +271,7 @@ export const AttestationViewerPage: FC = () => {
                 ) : (
                   <Card>
                     <CardBody>
-                      <p style={{ color: '#6a6e73', textAlign: 'center', padding: '24px' }}>
+                      <p style={{ color: 'var(--pf-t--global--text--color--subtle)', textAlign: 'center', padding: '24px' }}>
                         Select an image above
                       </p>
                     </CardBody>

@@ -223,7 +223,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({ data, defaultExpande
           font-size: 0.85rem;
           line-height: 1.6;
           overflow-x: auto;
-          background: #f5f5f5;
+          background: var(--pf-t--global--background--color--secondary--default);
           border-radius: 6px;
           padding: 12px;
         }
@@ -241,14 +241,14 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({ data, defaultExpande
           display: inline-block;
           width: 1em;
         }
-        .json-key { color: #0451a5; }
-        .json-string { color: #a31515; }
-        .json-number { color: #098658; }
-        .json-bool { color: #0000ff; }
-        .json-null { color: #666666; font-style: italic; }
-        .json-punct { color: #333333; }
-        .json-toggle { color: #333333; }
-        .json-collapsed { color: #666666; font-style: italic; font-size: 0.8em; }
+        .json-key { color: var(--pf-t--global--color--brand--default); }
+        .json-string { color: var(--pf-t--global--text--color--status--danger--default); }
+        .json-number { color: var(--pf-t--global--text--color--status--success--default); }
+        .json-bool { color: var(--pf-t--global--color--brand--default); }
+        .json-null { color: var(--pf-t--global--text--color--subtle); font-style: italic; }
+        .json-punct { color: var(--pf-t--global--text--color--regular); }
+        .json-toggle { color: var(--pf-t--global--text--color--regular); }
+        .json-collapsed { color: var(--pf-t--global--text--color--subtle); font-style: italic; font-size: 0.8em; }
       `}</style>
       <Split hasGutter style={{ marginBottom: '8px' }}>
         <SplitItem>
