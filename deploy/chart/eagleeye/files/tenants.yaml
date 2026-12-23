@@ -6,7 +6,7 @@
 #
 # Key tenants.yaml of ConfigMap eagleeye-system/eagleeye-tenants; the files under "include" are keys
 # of the same ConfigMap (the chart makes it). The chart renders this file first: its if blocks
-# follow its values (openshell.enabled, promotion.enabled). Variables: ${TENANT} (the guid), every
+# follow its values (openshell.enabled, promotion.enabled, attestationViewer.enabled). Variables: ${TENANT} (the guid), every
 # key of tenant-integration (${GUID}, ${TPA_URL}, ${SNOW_URL}...), ${NAMESPACE} (build-<guid>),
 # ${EAGLEEYE_NAMESPACE}, the vars below; lookups ${secret:ns/name/key}, ${route:ns[/name]}.
 selector: lightwell.guid
@@ -135,4 +135,23 @@ each:
 {{- if .Values.promotion.enabled }}
         # QA then PROD: the app's GitOps Promoter PromotionStrategy (same name, same namespace)
         promotionFlow: ${NAME}
+{{- end }}
+{{- if .Values.attestationViewer.enabled }}
+  # The tenant's attestation viewer, when the lab deployed one (tenant attestationViewer.enabled: its
+  # Route and Service in attestation-viewer-<guid>; none, no Secret: no attestation pages for it).
+  # EagleEye calls it in the cluster, for those who can read ${NAMESPACE}; the viewer's image list
+  # names repositories with the Nexus repository (oci/), its other calls without.
+  - apiVersion: route.openshift.io/v1
+    kind: Route
+    namespace: attestation-viewer-${TENANT}
+    vars: {SERVICE: spec.to.name}
+    manifests: |
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: eagleeye-engine-${NAME}-${TENANT}, namespace: ${EAGLEEYE_NAMESPACE}}
+      stringData:
+        type: attestation-viewer
+        url: http://${SERVICE}.attestation-viewer-${TENANT}.svc:8080
+        namespace: ${NAMESPACE}
+        repositoryPrefix: oci/
 {{- end }}
