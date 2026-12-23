@@ -1,56 +1,75 @@
 /**
- * API client for the attestation viewer, routed through the EagleEye
- * console plugin proxy to the per-tenant attestation-viewer service.
+ * The tenants' attestation viewers, through eagleeye-api (/api/attestation-viewer): a tenant is its
+ * EagleEye namespace, and only those the viewer can read and that have a viewer are served.
  */
 import { consoleFetchJSON } from '@openshift-console/dynamic-plugin-sdk';
+import { useEffect, useState } from 'react';
+import type { SetFeatureFlag } from '@openshift-console/dynamic-plugin-sdk';
 import type {
   ImageInfo,
   ReferrerInfo,
   AttestationDetail,
   VerificationResult,
 } from './types';
+import { PLUGIN } from '../dashboard/plugin';
 
-const API = '/api/proxy/plugin/eagleeye-console/api/api/attestation-viewer';
+const API = `/api/proxy/plugin/${PLUGIN}/api/api/attestation-viewer`;
 
-// Append tenant query param when set.
-const t = (url: string, tenant?: string) =>
-  tenant ? `${url}${url.includes('?') ? '&' : '?'}tenant=${tenant}` : url;
+const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
 
-// The attestation-viewer backend expects bare repo names (no oci/ prefix)
-// and bare hex digests (no sha256: prefix).
-const bareRepo = (repo: string) => repo.replace(/^oci\//, '');
-const bareDigest = (digest: string) => digest.replace(/^sha256:/, '');
+/** The namespaces whose attestation viewer the viewer can use. */
+export const fetchTenants = (): Promise<{ tenants: string[] }> => consoleFetchJSON(`${API}/tenants`);
 
-export const fetchTenants = (): Promise<{ tenants: string[] }> =>
-  consoleFetchJSON(`${API}/tenants`);
+let tenants: Promise<string[]> | undefined;
+/** fetchTenants, once per page load. */
+export const attestationTenants = (): Promise<string[]> =>
+  (tenants ??= fetchTenants().then((d) => d.tenants ?? []).catch(() => { tenants = undefined; return []; }));
 
-export const fetchImages = (tenant?: string): Promise<ImageInfo[]> =>
-  consoleFetchJSON(t(`${API}/images`, tenant));
-
-export const fetchReferrers = (repo: string, digest: string, tenant?: string): Promise<ReferrerInfo[]> =>
-  consoleFetchJSON(t(`${API}/referrers/${bareRepo(repo)}/${bareDigest(digest)}`, tenant));
-
-export const fetchAttestations = (repo: string, digest: string, tenant?: string): Promise<AttestationDetail[]> =>
-  consoleFetchJSON(t(`${API}/attestations/${bareRepo(repo)}/${bareDigest(digest)}`, tenant));
-
-export const fetchReferrerPayload = (
-  repo: string,
-  digest: string,
-  refDigest: string,
-  tenant?: string,
-): Promise<Record<string, unknown>> =>
-  consoleFetchJSON(t(`${API}/referrers/${bareRepo(repo)}/${bareDigest(digest)}/payload/${bareDigest(refDigest)}`, tenant));
-
-export const verifyAttestation = async (
-  repo: string,
-  digest: string,
-  type: string,
-  tenant?: string,
-): Promise<VerificationResult> => {
-  const url = t(`${API}/verify/${bareRepo(repo)}/${bareDigest(digest)}?type=${encodeURIComponent(type)}`, tenant);
-  const res = await consoleFetchJSON(url, 'POST');
-  return res as VerificationResult;
+/** The namespaces with a viewer the viewer can use, read once per page load. */
+export const useAttestationTenants = (): string[] => {
+  const [t, setT] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    attestationTenants().then((v) => live && setT(v));
+    return () => { live = false; };
+  }, []);
+  return t;
 };
 
-export const fetchConfig = (tenant?: string): Promise<Record<string, string>> =>
-  consoleFetchJSON(t(`${API}/config`, tenant));
+/** Feature flag EAGLEEYE_ATTESTATIONS (console.flag): the attestation pages show only where a viewer is. */
+export const ATTESTATIONS_FLAG = 'EAGLEEYE_ATTESTATIONS';
+export const attestationsFlag = (setFlag: SetFeatureFlag) => {
+  attestationTenants().then((t) => setFlag(ATTESTATIONS_FLAG, t.length > 0));
+};
+
+/** The page of an image's attestations (repository as its registry names it). */
+export const attestationPage = (namespace: string, repository: string, digest: string) =>
+  `/eagleeye/attestation-viewer/image?${q({ namespace, repository, digest })}`;
+
+export const fetchImages = (namespace: string): Promise<ImageInfo[]> =>
+  consoleFetchJSON(`${API}/images?${q({ namespace })}`);
+
+export const fetchReferrers = (namespace: string, repository: string, digest: string): Promise<ReferrerInfo[]> =>
+  consoleFetchJSON(`${API}/referrers?${q({ namespace, repository, digest })}`);
+
+export const fetchAttestations = (namespace: string, repository: string, digest: string): Promise<AttestationDetail[]> =>
+  consoleFetchJSON(`${API}/attestations?${q({ namespace, repository, digest })}`);
+
+export const fetchReferrerPayload = (
+  namespace: string,
+  repository: string,
+  digest: string,
+  referrer: string,
+): Promise<Record<string, unknown>> =>
+  consoleFetchJSON(`${API}/payload?${q({ namespace, repository, digest, referrer })}`);
+
+export const verifyAttestation = (
+  namespace: string,
+  repository: string,
+  digest: string,
+  type: string,
+): Promise<VerificationResult> =>
+  consoleFetchJSON.post(`${API}/verify?${q({ namespace, repository, digest, type })}`, {}) as Promise<VerificationResult>;
+
+export const fetchConfig = (namespace: string): Promise<Record<string, string>> =>
+  consoleFetchJSON(`${API}/config?${q({ namespace })}`);

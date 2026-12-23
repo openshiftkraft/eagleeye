@@ -5,8 +5,8 @@
  * Top card: image list table. Bottom card: tag detail table for the selected
  * image, with sortable Created column and "View attestations" action links.
  *
- * When the user has access to multiple tenants (e.g. admin), a tenant
- * selector dropdown appears. Tenant users see only their own registry.
+ * A tenant is its EagleEye namespace: when the user can read several that have a viewer (an
+ * admin), a selector appears; a tenant's user sees only their own registry.
  */
 import {
   Card,
@@ -31,11 +31,11 @@ import {
 } from '@patternfly/react-icons';
 import { DocumentTitle, ListPageHeader } from '@openshift-console/dynamic-plugin-sdk';
 import { useCallback, useEffect, useMemo, useState, type FC } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { usePolled } from '../api';
 import { Loading } from '../common';
-import { fetchImages, fetchTenants } from './api';
+import { attestationPage, attestationTenants, fetchImages } from './api';
 import type { ImageInfo } from './types';
 
 function shortDigest(digest: string): string {
@@ -68,20 +68,21 @@ type SortOrder = 'newest' | 'oldest';
 
 export const AttestationViewerPage: FC = () => {
   const [tenants, setTenants] = useState<string[]>([]);
-  const [tenant, setTenant] = useState<string | undefined>();
+  // the namespace chosen, in the URL (?namespace=): the image page's breadcrumb comes back to it
+  const [search, setSearch] = useSearchParams();
+  const tenant = search.get('namespace') ?? undefined;
+  const setTenant = useCallback((ns: string) => setSearch({ namespace: ns }, { replace: true }), [setSearch]);
   const [tenantOpen, setTenantOpen] = useState(false);
   const [selectedRepo, setSelectedRepo] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
   const navigate = useNavigate();
 
   useEffect(() => {
-    fetchTenants()
-      .then((d) => {
-        setTenants(d.tenants ?? []);
-        if (d.tenants?.length === 1) setTenant(d.tenants[0]);
-      })
-      .catch(() => {});
-  }, []);
+    attestationTenants().then((t) => {
+      setTenants(t);
+      if (t.length === 1 && !tenant) setTenant(t[0]);
+    });
+  }, [setTenant, tenant]);
 
   const loader = useCallback(
     () => (tenant ? fetchImages(tenant) : Promise.resolve([])),
@@ -124,7 +125,7 @@ export const AttestationViewerPage: FC = () => {
               onSelect={(_e, val) => { setTenant(val as string); setTenantOpen(false); setSelectedRepo(null); }}
               toggle={(ref) => (
                 <MenuToggle ref={ref} onClick={() => setTenantOpen(!tenantOpen)} isExpanded={tenantOpen}>
-                  {tenant ? `Tenant: ${tenant}` : 'Select tenant'}
+                  {tenant ?? 'Select a namespace'}
                 </MenuToggle>
               )}
             >
@@ -138,7 +139,7 @@ export const AttestationViewerPage: FC = () => {
         )}
 
         {!tenant && tenants.length > 1 && (
-          <EmptyState titleText="Select a tenant" headingLevel="h2" />
+          <EmptyState titleText="Select a namespace" headingLevel="h2" />
         )}
 
         {tenant && (
@@ -216,7 +217,7 @@ export const AttestationViewerPage: FC = () => {
                                 style={{
                                   cursor: 'pointer',
                                   fontWeight: sortOrder === 'oldest' ? 700 : undefined,
-                                  color: sortOrder === 'oldest' ? '#06c' : undefined,
+                                  color: sortOrder === 'oldest' ? 'var(--pf-t--global--text--color--link--default)' : undefined,
                                 }}
                               >
                                 Created{' '}
@@ -236,7 +237,7 @@ export const AttestationViewerPage: FC = () => {
                             <Tr
                               key={tag.name}
                               isClickable
-                              onRowClick={() => navigate(`/eagleeye/attestation-viewer/${encodeURIComponent(selectedImage.repository)}/${tag.digest}${tenant ? `?tenant=${tenant}` : ''}`)}
+                              onRowClick={() => navigate(attestationPage(tenant, selectedImage.repository, tag.digest))}
                               style={{ cursor: 'pointer' }}
                             >
                               <Td dataLabel="Tag">
@@ -253,7 +254,7 @@ export const AttestationViewerPage: FC = () => {
                               <Td dataLabel="Size">{formatSize(tag.size)}</Td>
                               <Td dataLabel="Actions">
                                 <Link
-                                  to={`/eagleeye/attestation-viewer/${encodeURIComponent(selectedImage.repository)}/${tag.digest}${tenant ? `?tenant=${tenant}` : ''}`}
+                                  to={attestationPage(tenant, selectedImage.repository, tag.digest)}
                                   style={{ textDecoration: 'none' }}
                                 >
                                   <SearchIcon style={{ color: 'var(--pf-t--global--color--brand--default)' }} />

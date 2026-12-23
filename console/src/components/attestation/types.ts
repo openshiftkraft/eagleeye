@@ -178,3 +178,6 @@ export interface DependencySummary {
     failed: number;
   };
 }
+
+/** The predicate type of the dependency signature reports (the lab's verify-dependency-signatures task). */
+export const DEPENDENCY_SIGNATURES = 'https://lightwell.redhat.com/dependency-signatures/v1';

@@ -53,7 +53,7 @@ interface Props {
   repoName?: string;
   digestHash?: string;
   rekorUiUrl?: string;
-  tenant?: string;
+  namespace: string;
 }
 
 function buildTypeShortName(buildType?: string): string {
@@ -125,7 +125,7 @@ function cosignPredicateType(predicateType: string): string {
   return predicateType;
 }
 
-export function AttestationView({ attestations, repoName, digestHash, rekorUiUrl, tenant }: Props) {
+export function AttestationView({ attestations, repoName, digestHash, rekorUiUrl, namespace }: Props) {
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
   const [verifyState, setVerifyState] = useState<Record<number, 'idle' | 'verifying' | 'done'>>({});
   const [verifyResults, setVerifyResults] = useState<Record<number, VerificationResult>>({});
@@ -136,7 +136,7 @@ export function AttestationView({ attestations, repoName, digestHash, rekorUiUrl
 
     try {
       const type = cosignPredicateType(predicateType);
-      const result = await verifyAttestation(repoName, digestHash, type, tenant);
+      const result = await verifyAttestation(namespace, repoName, digestHash, type);
       setVerifyResults((prev) => ({ ...prev, [idx]: result }));
     } catch (err) {
       setVerifyResults((prev) => ({
@@ -145,7 +145,7 @@ export function AttestationView({ attestations, repoName, digestHash, rekorUiUrl
       }));
     }
     setVerifyState((prev) => ({ ...prev, [idx]: 'done' }));
-  }, [repoName, digestHash, tenant]);
+  }, [repoName, digestHash, namespace]);
 
   if (attestations.length === 0) {
     return <p style={{ padding: '16px', color: 'var(--pf-t--global--text--color--subtle)' }}>No attestations of this type found.</p>;

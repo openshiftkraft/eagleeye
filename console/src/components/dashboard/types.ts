@@ -23,6 +23,8 @@ export type ImageBuild = {
   namespace: string; // where the pipeline pushed it
   tag?: string | null; // commit SHA
   digest: string;
+  /** its repository path in its registry (its reference without host and tag) */
+  repository?: string;
   signed: boolean;
   attestation?: Attestation | null;
 };

@@ -54,6 +54,7 @@ import {
   QuestionCircleIcon,
   SecurityIcon,
 } from '@patternfly/react-icons';
+import { DEPENDENCY_SIGNATURES } from './types';
 import type { AttestationDetail, DependencyReport, VerificationResult } from './types';
 import { JsonTreeView } from './JsonTreeView';
 import { verifyAttestation } from './api';
@@ -63,21 +64,21 @@ interface Props {
   repoName?: string;
   digestHash?: string;
   rekorUiUrl?: string;
-  tenant?: string;
+  namespace: string;
 }
 
 function statusIcon(status: string) {
   switch (status) {
     case 'integrity_and_identity':
-      return <CheckCircleIcon color="#3e8635" />;
+      return <CheckCircleIcon color="var(--pf-t--global--icon--color--status--success--default)" />;
     case 'integrity_only':
-      return <ExclamationTriangleIcon color="#f0ab00" />;
+      return <ExclamationTriangleIcon color="var(--pf-t--global--icon--color--status--warning--default)" />;
     case 'missing':
-      return <QuestionCircleIcon color="#6a6e73" />;
+      return <QuestionCircleIcon color="var(--pf-t--global--icon--color--subtle)" />;
     case 'failed':
-      return <ExclamationCircleIcon color="#c9190b" />;
+      return <ExclamationCircleIcon color="var(--pf-t--global--icon--color--status--danger--default)" />;
     default:
-      return <QuestionCircleIcon color="#6a6e73" />;
+      return <QuestionCircleIcon color="var(--pf-t--global--icon--color--subtle)" />;
   }
 }
 
@@ -123,7 +124,7 @@ function StatCard({ title, value, color }: { title: string; value: number; color
   );
 }
 
-export function DependencyReportView({ attestations, repoName, digestHash, rekorUiUrl, tenant }: Props) {
+export function DependencyReportView({ attestations, repoName, digestHash, rekorUiUrl, namespace }: Props) {
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
@@ -136,13 +137,13 @@ export function DependencyReportView({ attestations, repoName, digestHash, rekor
     if (!repoName || !digestHash) return;
     setVerifyStatus('verifying');
     try {
-      const result = await verifyAttestation(repoName, digestHash, 'https://lightwell.redhat.com/dependency-signatures/v1', tenant);
+      const result = await verifyAttestation(namespace, repoName, digestHash, DEPENDENCY_SIGNATURES);
       setVerifyResult(result);
     } catch (err) {
       setVerifyResult({ verified: false, certificateIdentity: null, certificateOidcIssuer: null, rekorLogIndex: null, error: String(err) });
     }
     setVerifyStatus('done');
-  }, [repoName, digestHash]);
+  }, [repoName, digestHash, namespace]);
 
   if (attestations.length === 0) {
     return <p style={{ padding: '16px', color: 'var(--pf-t--global--text--color--subtle)' }}>No dependency signatures attestation found.</p>;
@@ -265,16 +266,16 @@ export function DependencyReportView({ attestations, repoName, digestHash, rekor
                 <Title headingLevel="h4" size="md" style={{ marginBottom: '8px' }}>Maven Central ({summary.maven_central?.total ?? 0})</Title>
                 <Flex spaceItems={{ default: 'spaceItemsMd' }}>
                   <FlexItem>
-                    <StatCard title="Fully Verified" value={summary.maven_central?.integrity_and_identity ?? 0} color="#3e8635" />
+                    <StatCard title="Fully Verified" value={summary.maven_central?.integrity_and_identity ?? 0} color="var(--pf-t--global--icon--color--status--success--default)" />
                   </FlexItem>
                   <FlexItem>
-                    <StatCard title="Integrity Only" value={summary.maven_central?.integrity_only ?? 0} color="#f0ab00" />
+                    <StatCard title="Integrity Only" value={summary.maven_central?.integrity_only ?? 0} color="var(--pf-t--global--icon--color--status--warning--default)" />
                   </FlexItem>
                   <FlexItem>
-                    <StatCard title="Missing Sig" value={summary.maven_central?.missing_signature ?? 0} color="#6a6e73" />
+                    <StatCard title="Missing Sig" value={summary.maven_central?.missing_signature ?? 0} color="var(--pf-t--global--icon--color--subtle)" />
                   </FlexItem>
                   <FlexItem>
-                    <StatCard title="Failed" value={summary.maven_central?.failed ?? 0} color="#c9190b" />
+                    <StatCard title="Failed" value={summary.maven_central?.failed ?? 0} color="var(--pf-t--global--icon--color--status--danger--default)" />
                   </FlexItem>
                 </Flex>
               </FlexItem>
@@ -287,13 +288,13 @@ export function DependencyReportView({ attestations, repoName, digestHash, rekor
                 </Title>
                 <Flex spaceItems={{ default: 'spaceItemsMd' }}>
                   <FlexItem>
-                    <StatCard title="Fully Verified" value={summary.lightwell.integrity_and_identity} color="#3e8635" />
+                    <StatCard title="Fully Verified" value={summary.lightwell.integrity_and_identity} color="var(--pf-t--global--icon--color--status--success--default)" />
                   </FlexItem>
                   <FlexItem>
-                    <StatCard title="Missing Sig" value={summary.lightwell.missing_signature} color="#6a6e73" />
+                    <StatCard title="Missing Sig" value={summary.lightwell.missing_signature} color="var(--pf-t--global--icon--color--subtle)" />
                   </FlexItem>
                   <FlexItem>
-                    <StatCard title="Failed" value={summary.lightwell.failed} color="#c9190b" />
+                    <StatCard title="Failed" value={summary.lightwell.failed} color="var(--pf-t--global--icon--color--status--danger--default)" />
                   </FlexItem>
                 </Flex>
               </div>

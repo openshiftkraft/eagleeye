@@ -33,7 +33,7 @@ interface Props {
   referrers: ReferrerInfo[];
   repository: string;
   digest: string;
-  tenant?: string;
+  namespace: string;
 }
 
 function referrerTypeLabel(ref: ReferrerInfo): { text: string; color: 'blue' | 'green' | 'orange' | 'purple' | 'grey' } {
@@ -51,7 +51,7 @@ function shortDigest(digest: string): string {
   return parts.length > 1 ? parts[1].substring(0, 12) : digest.substring(0, 12);
 }
 
-export function ReferrerList({ referrers, repository, digest, tenant }: Props) {
+export function ReferrerList({ referrers, repository, digest, namespace }: Props) {
   const [expandedReferrer, setExpandedReferrer] = useState<string | null>(null);
   const [payloadCache, setPayloadCache] = useState<Record<string, unknown>>({});
   const [loadingPayload, setLoadingPayload] = useState<string | null>(null);
@@ -69,10 +69,9 @@ export function ReferrerList({ referrers, repository, digest, tenant }: Props) {
     setExpandedReferrer(referrerDigest);
 
     if (!payloadCache[referrerDigest]) {
-      const refHash = referrerDigest.replace('sha256:', '');
       setLoadingPayload(referrerDigest);
       try {
-        const data = await fetchReferrerPayload(repository, digest, refHash, tenant);
+        const data = await fetchReferrerPayload(namespace, repository, digest, referrerDigest);
         setPayloadCache((prev) => ({ ...prev, [referrerDigest]: data }));
       } catch (err) {
         // ignore

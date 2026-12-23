@@ -98,12 +98,34 @@
   {
     "type": "console.navigation/href",
     "properties": {
+      "id": "eagleeye-onboarding",
+      "perspective": "admin",
+      "section": "eagleeye",
+      "name": "%plugin__eagleeye-console~Add application%",
+      "href": "/eagleeye/onboarding",
+      "insertAfter": "eagleeye-flows"
+    }
+  },
+  {
+    "type": "console.flag",
+    "properties": {
+      "handler": {
+        "$codeRef": "AttestationApi.attestationsFlag"
+      }
+    }
+  },
+  {
+    "type": "console.navigation/href",
+    "properties": {
       "id": "eagleeye-attestation-viewer",
       "perspective": "admin",
       "section": "eagleeye",
       "name": "%plugin__eagleeye-console~SLSA Attestations%",
       "href": "/eagleeye/attestation-viewer",
-      "insertAfter": "eagleeye-flows"
+      "insertAfter": "eagleeye-onboarding"
+    },
+    "flags": {
+      "required": ["EAGLEEYE_ATTESTATIONS"]
     }
   },
   {
@@ -285,6 +307,9 @@
       "component": {
         "$codeRef": "AttestationViewerPage.AttestationViewerPage"
       }
+    },
+    "flags": {
+      "required": ["EAGLEEYE_ATTESTATIONS"]
     }
   },
   {
@@ -292,11 +317,14 @@
     "properties": {
       "exact": true,
       "path": [
-        "/eagleeye/attestation-viewer/:repo/:digest"
+        "/eagleeye/attestation-viewer/image"
       ],
       "component": {
         "$codeRef": "AttestationDetailPage.AttestationDetailPage"
       }
+    },
+    "flags": {
+      "required": ["EAGLEEYE_ATTESTATIONS"]
     }
   }
 ]

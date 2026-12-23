@@ -32,7 +32,8 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { FC, ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 
-import { fetchApps, fetchChain, usePolled } from './api';
+import { fetchApps, fetchChain, rekorUrl, usePolled, useTools } from './api';
+import { attestationPage, useAttestationTenants } from '../attestation/api';
 import { AgentLive } from './AgentLive';
 import { ARGO_ICON } from './argoIcon';
 import { BOXED, Ext, GateLabel, RunLine, TraceLink, When, digest, envTitle } from './EnvironmentView';
@@ -426,6 +427,9 @@ const NextHint: FC<{ steps: ChainStep[] }> = ({ steps }) => {
 };
 
 const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string; dashboard?: string }> = ({ c, traces, app, dashboard }) => {
+  const tools = useTools();
+  // a signed image opens its attestations where its tenant has a viewer, else the transparency log
+  const viewers = useAttestationTenants();
   const mr = c.mergeRequest;
   const step = (key: string) => c.steps.find((s) => s.key === key);
   const shown = (key: string) => (step(key)?.state ?? 'next') !== 'next';
@@ -500,9 +504,11 @@ const ChainLanes: FC<{ c: Chain; traces?: TracesConfig | null; app?: string; das
               {i.tag ? <Link to={`/k8s/ns/${i.namespace}/imagestreamtags/${i.component}:${i.tag}`}><code>{i.component}@{digest(i.digest)}</code></Link>
                 : <code>{i.component}@{digest(i.digest)}</code>}{' '}
               {i.signed ? (
-                <Link to={`/eagleeye/attestation-viewer/${encodeURIComponent(`oci/${i.component}`)}/${i.digest}?tenant=${i.namespace?.replace('build-', '')}`}>
-                  <Label isCompact isClickable color="green">signed</Label>
-                </Link>
+                i.repository && viewers.includes(i.namespace) ? (
+                  <Link to={attestationPage(i.namespace, i.repository, i.digest)}><Label isCompact isClickable color="green">signed</Label></Link>
+                ) : rekorUrl(tools, i.digest) ? (
+                  <Ext href={rekorUrl(tools, i.digest)!}><Label isCompact isClickable color="green">signed</Label></Ext>
+                ) : <Label isCompact color="green">signed</Label>
               ) : <Label isCompact color="orange">not signed</Label>}
             </ListItem>
           ))}
