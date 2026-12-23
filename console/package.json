@@ -49,7 +49,10 @@
       "SbomPage": "./components/dashboard/SbomPage",
       "FlowsPage": "./components/flows/FlowsPage",
       "FlowPage": "./components/flows/FlowPage",
-      "OnboardingPage": "./components/onboarding/OnboardingPage"
+      "OnboardingPage": "./components/onboarding/OnboardingPage",
+      "AttestationViewerPage": "./components/attestation/AttestationViewerPage",
+      "AttestationDetailPage": "./components/attestation/AttestationDetailPage",
+      "AttestationApi": "./components/attestation/api"
     },
     "dependencies": {
       "@console/pluginAPI": ">=4.22.0-0"

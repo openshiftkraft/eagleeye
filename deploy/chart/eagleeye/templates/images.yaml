@@ -1,5 +1,7 @@
 # The images, built on the cluster from source.repoURL at source.ref (Job eagleeye-build starts the
 # builds when the tag is new). eagleeye-api holds every Go binary (API and operator).
+# Not with image.registry: the images are pulled from there.
+{{- if not .Values.image.registry }}
 {{- $tag := include "eagleeye.tag" . }}
 {{- range $name, $b := dict "eagleeye-console" (dict "context" "console" "file" "Containerfile" "memory" "4Gi") "eagleeye-api" (dict "context" "" "file" "Containerfile.api" "memory" "2Gi") }}
 ---
@@ -35,4 +37,5 @@ spec:
     to: {kind: ImageStreamTag, name: "{{ $name }}:{{ $tag }}"}
   resources:
     limits: {memory: {{ $b.memory }}}   # the console's yarn install is killed at 2Gi
+{{- end }}
 {{- end }}

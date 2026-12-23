@@ -54,6 +54,9 @@ spec:
       containers:
         - name: plugin
           image: {{ include "eagleeye.image" (dict "root" . "name" "eagleeye-console") }}
+          {{- if .Values.image.registry }}
+          imagePullPolicy: Always
+          {{- end }}
           ports:
             - name: plugin
               containerPort: 9443
@@ -72,6 +75,9 @@ spec:
             - {name: nginx, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
         - name: api
           image: {{ include "eagleeye.image" (dict "root" . "name" "eagleeye-api") }}
+          {{- if .Values.image.registry }}
+          imagePullPolicy: Always
+          {{- end }}
           args: ["--addr=:8443", "--tls-dir=/var/run/tls", "--events-tokens=/var/run/events/tokens"]
           ports:
             - name: api

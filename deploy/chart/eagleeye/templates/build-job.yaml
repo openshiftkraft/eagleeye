@@ -1,5 +1,7 @@
 # Starts the image builds for this tag when the tag is new and no build of it is running, and
 # returns: the Deployments start once the images exist.
+# Not with image.registry: the images are pulled from there.
+{{- if not .Values.image.registry }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -70,3 +72,4 @@ spec:
                 fi
                 oc start-build "$bc" -n "$NS" -o name
               done
+{{- end }}

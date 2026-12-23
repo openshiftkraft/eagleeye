@@ -8,9 +8,12 @@ source:
   repoURL: https://github.com/openshiftkraft/eagleeye.git
   ref: main
 # the ImageStream tag the builds produce and the Deployments run; empty = source.ref. A new tag
-# starts new builds (Job eagleeye-build); an existing one is reused.
+# starts new builds (Job eagleeye-build); an existing one is reused. registry: pull the images from
+# <registry>/eagleeye-{api,console}:<tag> instead (built elsewhere: no BuildConfig, no build Job;
+# pulled again at every start, the tag may move).
 image:
   tag: ""
+  registry: ""
 
 deployer:
   domain: apps.example.com
@@ -51,6 +54,11 @@ openshell:
   enabled: false
 # QA and PROD by GitOps Promoter (one PromotionStrategy per app, named after it)
 promotion:
+  enabled: false
+# the tenants' attestation viewers (the lab's tenant attestationViewer.enabled: a Service and Route
+# in attestation-viewer-<guid>): the SLSA Attestations page and a signed image's link to its
+# attestations, for the tenants that have one (Secret eagleeye-engine-attestation-viewer-<guid>)
+attestationViewer:
   enabled: false
 # what every tenant's agent and CVE view get (files/tenants.yaml)
 tenants:

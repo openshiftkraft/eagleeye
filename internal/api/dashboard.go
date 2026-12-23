@@ -112,8 +112,10 @@ type dMR struct {
 }
 
 type dImage struct {
-	Component   string  `json:"component"`
-	Namespace   string  `json:"namespace"`
+	Component string `json:"component"`
+	Namespace string `json:"namespace"`
+	// Repository is the image's repository path in its registry (its reference without host and tag).
+	Repository  string  `json:"repository,omitempty"`
 	Tag         *string `json:"tag"`
 	Digest      string  `json:"digest"`
 	Signed      bool    `json:"signed"`
@@ -413,6 +415,19 @@ func buildStep(b *v1alpha1.Build) dStep {
 	return dStep{Key: "build", State: "current", Doing: "building and signing the images"}
 }
 
+// repositoryOf is an image reference's repository path: "host:5000/oci/app:tag@sha256:..." ->
+// "oci/app" (the first component is a host when it has a dot or a port, or is localhost).
+func repositoryOf(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	if host, rest, ok := strings.Cut(ref, "/"); ok && (strings.ContainsAny(host, ".:") || host == "localhost") {
+		ref = rest
+	}
+	return ref
+}
+
 func runOfBuild(b *v1alpha1.Build) *dRun {
 	r := &dRun{
 		Name: lastSegment(linkOf(b.Status.Links, "pipelineRun")), Pipeline: b.Status.Identifiers["statusName"],
@@ -420,7 +435,8 @@ func runOfBuild(b *v1alpha1.Build) *dRun {
 		URL: linkOf(b.Status.Links, "pipelineRun"), Images: []dImage{}, Tests: b.Status.Identifiers["tests"],
 	}
 	for _, img := range b.Status.Images {
-		r.Images = append(r.Images, dImage{Component: img.Name, Digest: img.Digest, Signed: img.Signed != nil && *img.Signed})
+		r.Images = append(r.Images, dImage{Component: img.Name, Namespace: b.Namespace, Repository: repositoryOf(img.Ref),
+			Digest: img.Digest, Signed: img.Signed != nil && *img.Signed})
 	}
 	return r
 }

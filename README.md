@@ -18,11 +18,12 @@ themselves.
 - **API** (`cmd/eagleeye-api`): serves the views; reads with the viewer's own token, so each person sees
   only the namespaces OpenShift lets them read.
 - **Console plugin** (`console/`): CVE Remediation, Release Dashboard, Traceability Chain, SBOM and
-  Flows pages.
+  Flows pages, and SLSA Attestations where a tenant has an attestation viewer
+  (`attestationViewer.enabled`).
 
 ## Install
 
 With the Helm chart in [`deploy/chart/eagleeye`](deploy/chart/eagleeye): it installs the CRDs, builds
-the images on the cluster from this repository, and deploys the operator, the API and the console
+the images on the cluster from this repository (or pulls them from `image.registry`), and deploys the operator, the API and the console
 plugin. Settings are in [`values.yaml`](deploy/chart/eagleeye/values.yaml): the cluster's domain, the
 source revision, the tools, and how tenants are found (`files/tenants.yaml`).
