@@ -43,6 +43,7 @@ import { Link } from 'react-router';
 import type { FC, ReactNode, CSSProperties } from 'react';
 
 import { rekorUrl, useTools } from './api';
+import { attestationPage, useAttestationTenants } from '../attestation/api';
 
 import type {
   AgentCall,
@@ -99,9 +100,23 @@ const projectUrl = (ns: string) => `/k8s/cluster/projects/${ns}`;
 
 export const envTitle = (name: string) => name.toUpperCase();
 
-/** Shield icon: signed provenance (links to the image's entries in the transparency log), or a warning when absent. */
-const Provenance: FC<{ signed?: boolean | null; digest?: string | null }> = ({ signed, digest: d }) => {
+/**
+ * Shield icon: signed provenance, or a warning when absent.
+ *
+ * When the image's EagleEye namespace has an attestation viewer, the shield
+ * links to the attestation detail page (same pattern as the traceability chain's
+ * "signed" pill). Otherwise it falls back to the Rekor transparency log.
+ */
+const Provenance: FC<{
+  signed?: boolean | null;
+  digest?: string | null;
+  /** EagleEye tenant namespace — used to route through the right attestation viewer. */
+  namespace?: string;
+  /** Image repository path in the registry (e.g. "oci/benefits-mgmt-app"). */
+  repository?: string;
+}> = ({ signed, digest: d, namespace, repository }) => {
   const rekor = rekorUrl(useTools(), d);
+  const viewers = useAttestationTenants();
   if (signed !== true) {
     return (
       <Tooltip content={signed === false ? 'Not signed' : 'No provenance on record'}>
@@ -111,9 +126,16 @@ const Provenance: FC<{ signed?: boolean | null; digest?: string | null }> = ({ s
     );
   }
   const icon = <ShieldAltIcon color="var(--pf-t--global--icon--color--status--success--default)" />;
+  // Link to the attestation viewer when the tenant has one; fall back to Rekor otherwise.
+  const hasViewer = namespace && repository && d && viewers.includes(namespace);
   return (
-    <Tooltip content={rekor ? 'Signed provenance: open its transparency log entries' : 'Signed provenance'}>
-      {rekor ? (
+    <Tooltip content={hasViewer ? 'Signed provenance: open attestations' : rekor ? 'Signed provenance: open its transparency log entries' : 'Signed provenance'}>
+      {hasViewer ? (
+        <Link to={attestationPage(namespace, repository, d)}
+          aria-label="signed provenance" onClick={(e) => e.stopPropagation()}>
+          {icon}
+        </Link>
+      ) : rekor ? (
         <a href={rekor} target="_blank" rel="noopener noreferrer"
           aria-label="signed provenance" onClick={(e) => e.stopPropagation()}>
           {icon}
@@ -144,7 +166,7 @@ const ComponentBox: FC<{ c: Component; namespace: string }> = ({ c, namespace })
           <strong>{c.name}</strong>
         </FlexItem>
         <FlexItem>
-          <Provenance signed={c.signed} digest={c.digest} />
+          <Provenance signed={c.signed} digest={c.digest} namespace={c.namespace} repository={c.repository} />
         </FlexItem>
       </Flex>
       <Content component="small">

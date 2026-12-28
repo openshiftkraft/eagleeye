@@ -158,6 +158,14 @@ type dComponent struct {
 	UpdatedAt   string `json:"updatedAt,omitempty"`
 	Signed      *bool  `json:"signed"`
 	Attestation any    `json:"attestation"`
+	// Namespace is the EagleEye tenant namespace (where the Deployment CR lives).
+	// The console uses it to route attestation viewer requests through the right
+	// tenant's viewer proxy, alongside Repository.
+	Namespace string `json:"namespace,omitempty"`
+	// Repository is the image's path in its registry (reference without host and tag),
+	// e.g. "oci/benefits-mgmt-app". Together with Namespace and Digest, the console
+	// can link the shield icon to the attestation viewer detail page.
+	Repository string `json:"repository,omitempty"`
 }
 
 type dCurrent struct {
@@ -457,8 +465,11 @@ func (ix *index) environment(d *v1alpha1.Deployment, gitlabURL string) dEnvironm
 		if d.Status.Health == "Healthy" {
 			ready = 1
 		}
+		// Namespace and Repository let the console link the shield icon to the
+		// attestation viewer detail page for this image (same fields as dImage).
 		cur.Components = append(cur.Components, dComponent{
 			Name: img.Name, Image: img.Ref, Digest: img.Digest, Ready: ready, Desired: 1,
+			Namespace: d.Namespace, Repository: repositoryOf(img.Ref),
 			UpdatedAt: cur.DeployedAt, Signed: img.Signed,
 		})
 	}
