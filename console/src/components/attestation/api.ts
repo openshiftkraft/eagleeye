@@ -73,3 +73,13 @@ export const verifyAttestation = (
 
 export const fetchConfig = (namespace: string): Promise<Record<string, string>> =>
   consoleFetchJSON(`${API}/config?${q({ namespace })}`);
+
+export const verifySignature = (
+  namespace: string,
+  repository: string,
+  digest: string,
+): Promise<VerificationResult> =>
+  consoleFetchJSON.post(`${API}/verify-signature?${q({ namespace, repository, digest })}`, {}) as Promise<VerificationResult>;
+
+export const fetchTpaLink = (namespace: string, serialNumber: string): Promise<{ url?: string }> =>
+  consoleFetchJSON(`${API}/tpa-link?${q({ namespace, serialNumber })}`);

@@ -39,6 +39,8 @@ interface Props {
 function referrerTypeLabel(ref: ReferrerInfo): { text: string; color: 'blue' | 'green' | 'orange' | 'purple' | 'grey' } {
   const predType = ref.annotations?.['dev.sigstore.bundle.predicateType'] ?? '';
   if (predType.includes('slsa.dev/provenance')) return { text: 'SLSA Provenance', color: 'green' };
+  if (predType.includes('cyclonedx.org/bom')) return { text: 'CycloneDX SBOM', color: 'purple' };
+  if (predType.includes('spdx.dev/Document')) return { text: 'SPDX SBOM', color: 'purple' };
   if (predType.includes('dependency-signatures')) return { text: 'Dependency Signatures', color: 'orange' };
   if (predType.includes('cosign/sign') || predType.includes('sigstore.dev/cosign')) return { text: 'Cosign Signature', color: 'blue' };
   if (ref.artifactType.includes('sigstore')) return { text: 'Sigstore Bundle', color: 'purple' };

@@ -84,6 +84,8 @@ var (
 	sha256Hex     = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	// a predicate type (slsaprovenance, https://.../dependency-signatures/v1)
 	predicateType = regexp.MustCompile(`^[A-Za-z0-9:/._-]{1,200}$`)
+	// a CycloneDX serial number (urn:uuid:...)
+	urnUUID = regexp.MustCompile(`^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 func attestationViewerRoutes(mux *http.ServeMux, readerFor ReaderFor, av *AttestationViewers) {
@@ -136,6 +138,22 @@ func attestationViewerRoutes(mux *http.ServeMux, readerFor ReaderFor, av *Attest
 			return nil, nil, fmt.Errorf("type: want a predicate type")
 		}
 		return []string{"verify", repo, digest}, url.Values{"type": {t}}, nil
+	})
+	// cosign verify (image signature, not attestation) on the viewer
+	av.route(mux, readerFor, "POST /api/attestation-viewer/verify-signature", true, func(q url.Values, v AttestationViewer) ([]string, url.Values, error) {
+		repo, digest, err := imageOf(q, v)
+		if err != nil {
+			return nil, nil, err
+		}
+		return []string{"verify-signature", repo, digest}, nil, nil
+	})
+	// TPA deep link resolution (the viewer has the Keycloak credentials)
+	av.route(mux, readerFor, "GET /api/attestation-viewer/tpa-link", false, func(q url.Values, _ AttestationViewer) ([]string, url.Values, error) {
+		sn := q.Get("serialNumber")
+		if !urnUUID.MatchString(sn) {
+			return nil, nil, fmt.Errorf("serialNumber: want urn:uuid:...")
+		}
+		return []string{"tpa-link"}, url.Values{"serialNumber": {sn}}, nil
 	})
 }
 

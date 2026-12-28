@@ -112,6 +112,10 @@ export type Component = {
   promotedBy?: string;
   signed?: boolean | null;
   attestation?: Attestation | null;
+  /** EagleEye tenant namespace (for routing attestation viewer requests). */
+  namespace?: string;
+  /** Image repository path in the registry (e.g. "oci/benefits-mgmt-app"). */
+  repository?: string;
 };
 
 export type EnvEvent = {

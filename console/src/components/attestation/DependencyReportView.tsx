@@ -374,7 +374,7 @@ export function DependencyReportView({ attestations, repoName, digestHash, rekor
                   <Tr key={idx}>
                     <Td dataLabel="Status">
                       <Tooltip content={sl.tooltip} maxWidth="320px">
-                        <span style={{ cursor: 'help' }}>
+                        <span style={{ cursor: 'help', whiteSpace: 'nowrap' }}>
                           {statusIcon(dep.status)}{' '}
                           <Label color={sl.color} isCompact>{sl.text}</Label>
                         </span>

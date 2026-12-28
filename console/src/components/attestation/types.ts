@@ -181,3 +181,7 @@ export interface DependencySummary {
 
 /** The predicate type of the dependency signature reports (the lab's verify-dependency-signatures task). */
 export const DEPENDENCY_SIGNATURES = 'https://lightwell.redhat.com/dependency-signatures/v1';
+
+export const CYCLONEDX_BOM = 'https://cyclonedx.org/bom';
+export const SPDX_DOCUMENT = 'https://spdx.dev/Document';
+export const COSIGN_SIGN = 'https://sigstore.dev/cosign/sign/v1';
