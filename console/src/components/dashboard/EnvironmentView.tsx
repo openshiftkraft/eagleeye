@@ -467,7 +467,7 @@ const ImagesSection: FC<{ run: PipelineRunSummary | null }> = ({ run }) => (
                 <code>{digest(i.digest)}</code>
               </Td>
               <Td dataLabel="Provenance">
-                <Provenance signed={i.signed} digest={i.digest} />
+                <Provenance signed={i.signed} digest={i.digest} namespace={i.namespace} repository={i.repository} />
               </Td>
             </Tr>
           ))}

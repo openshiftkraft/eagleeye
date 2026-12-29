@@ -250,7 +250,7 @@ export function SbomView({ attestations, namespace, repository, digest, rekorUiU
                 </a>
               </Label>
             ) : (
-              <Tooltip content="Look up this SBOM in Red Hat Trusted Profile Analyzer by its serialNumber." maxWidth="320px">
+              <Tooltip content="Look up this signed SBOM in Red Hat Trusted Profile Analyzer by its serialNumber." maxWidth="320px">
                 <Label
                   color="grey"
                   icon={<QuestionCircleIcon />}
